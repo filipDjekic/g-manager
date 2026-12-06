@@ -36,7 +36,7 @@ public class RecurrenceService {
   List<ReservationResponse> created=new ArrayList<>();List<RecurrenceOccurrenceResponse> skipped=new ArrayList<>();
   for(RecurrenceOccurrenceResponse occurrence:preview.occurrences()){
    if(!occurrence.available()){skipped.add(occurrence);continue;}
-   try{created.add(reservations.createForCustomer(customerId,new CreateReservationRequest(request.employeeId(),request.serviceId(),request.resourceId(),occurrence.startTime(),request.note(),request.locationId(),customerId,request.areaId(),request.durationMinutes()),series.getId()));}
+   try{created.add(reservations.createForCustomer(customerId,new CreateReservationRequest(request.employeeId(),request.serviceId(),occurrence.resourceId(),occurrence.startTime(),request.note(),request.locationId(),customerId,request.areaId(),request.durationMinutes()),series.getId()));}
    catch(ApplicationException exception){if(request.conflictPolicy()==RecurrenceConflictPolicy.ALL_OR_NOTHING
     ||(exception.getStatus()!=HttpStatus.CONFLICT&&exception.getStatus()!=HttpStatus.UNPROCESSABLE_ENTITY&&exception.getStatus()!=HttpStatus.BAD_REQUEST))throw exception;
     skipped.add(new RecurrenceOccurrenceResponse(occurrence.startTime(),occurrence.endTime(),false,exception.getMessage(),
@@ -50,7 +50,6 @@ public class RecurrenceService {
   CatalogItem service=catalogService.getActiveById(request.serviceId());
   if(service.getType()!=ItemType.SERVICE)throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Catalog item is not a service");
   int duration=request.durationMinutes()==null ? service.getDurationMinutes() : resources.reservationDuration(service,request.durationMinutes());
-  if(!userService.isActiveEmployee(request.employeeId()))throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Selected user is not an active employee");
   AuthenticatedUser actor=currentUser.requireCurrentUser();
   Set<UUID> allowed=actor.role()==Role.EMPLOYEE?resourceAccess.assignedResources(actor):null;
   if(actor.role()==Role.EMPLOYEE){
@@ -60,14 +59,21 @@ public class RecurrenceService {
   boolean required=resources.requiresResource(service.getId());
   if(actor.role()==Role.EMPLOYEE&&!required&&request.resourceId()==null)
    throw new ApplicationException(HttpStatus.FORBIDDEN,"Station management is not permitted");
+  var candidates=resources.bookingCandidates(service.getId(),request.resourceId(),request.locationId(),request.areaId()).stream()
+    .filter(value->allowed==null||allowed.contains(value.getId())).toList();
+  boolean gaming=!candidates.isEmpty()&&candidates.stream()
+    .allMatch(value->value.getType().isGaming());
+  UUID employee=gaming?null:request.employeeId();
+  if(!gaming&&(employee==null||!userService.isActiveEmployee(employee)))
+   throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Selected user is not an active employee");
   List<Instant> startTimes=starts(request);
-  var snapshot=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),List.of(request.employeeId()),
+  var snapshot=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),employee==null?List.of():List.of(employee),
    startTimes.getFirst(),startTimes.getLast().plus(duration,ChronoUnit.MINUTES),allowed,
    startTimes.stream().map(start->start.atZone(workingHours.getBusinessZone()).toLocalDate()).collect(java.util.stream.Collectors.toSet()),request.areaId());
   List<RecurrenceOccurrenceResponse> occurrences=new ArrayList<>();
   for(Instant start:startTimes){
    Instant end=start.plus(duration,ChronoUnit.MINUTES);
-   var state=snapshot.assess(request.employeeId(),start,end);var assigned=state.resource();
+   var state=snapshot.assess(employee,start,end);var assigned=state.resource();
    occurrences.add(new RecurrenceOccurrenceResponse(start,end,state.available(),state.reason(),
     assigned==null?null:assigned.id(),assigned==null?null:assigned.code(),assigned==null?null:assigned.name(),
     state.locationId(),state.locationName()));

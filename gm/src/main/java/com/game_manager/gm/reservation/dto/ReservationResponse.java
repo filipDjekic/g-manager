@@ -26,7 +26,7 @@ public record ReservationResponse(
         boolean resourceRequired,
         String serviceName, String customerName, String employeeName,
         boolean canManage, boolean readOnly, boolean canEdit,
-        java.util.List<ReservationStatus> allowedActions
+        java.util.List<ReservationStatus> allowedActions, Instant arrivalDeadline, boolean waitingForLogin
 ) {
     public static ReservationResponse from(Reservation reservation) {
         return from(reservation, null, null, false);
@@ -34,18 +34,18 @@ public record ReservationResponse(
 
     public static ReservationResponse from(Reservation reservation,
             com.game_manager.gm.resource.dto.BookingResourceView resource, String locationName, boolean required) {
-        return from(reservation,resource,locationName,required,null,null,null,false,false,false,java.util.List.of());
+        return from(reservation,resource,locationName,required,null,null,null,false,false,false,java.util.List.of(),null,false);
     }
 
     public static ReservationResponse from(Reservation reservation,
             com.game_manager.gm.resource.dto.BookingResourceView resource, String locationName, boolean required,
             String serviceName,String customerName,String employeeName,boolean canManage,boolean readOnly,
-            boolean canEdit,java.util.List<ReservationStatus> actions) {
+            boolean canEdit,java.util.List<ReservationStatus> actions,Instant arrivalDeadline,boolean waitingForLogin) {
         return new ReservationResponse(
                 reservation.getId(), readOnly ? null : reservation.getCustomerId(), reservation.getEmployeeId(),
                 reservation.getServiceId(), reservation.getLocationId(), reservation.getResourceId(), reservation.getRecurrenceSeriesId(), reservation.getStartTime(), reservation.getEndTime(),
                 reservation.getStatus(), readOnly ? null : reservation.getNote(), reservation.getCreatedAt(),
                 reservation.getUpdatedAt(), reservation.getVersion(), resource == null ? null : resource.code(),
-                resource == null ? null : resource.name(), locationName, required,serviceName,customerName,employeeName,canManage,readOnly,canEdit,actions);
+                resource == null ? null : resource.name(), locationName, required,serviceName,customerName,employeeName,canManage,readOnly,canEdit,actions,arrivalDeadline,waitingForLogin);
     }
 }

@@ -124,6 +124,7 @@ app:
     refresh-token-retention-days: ${REFRESH_TOKEN_RETENTION_DAYS:30}
     audit-retention-days: ${AUDIT_RETENTION_DAYS:365}
   reservations:
+    arrival-grace-minutes: ${RESERVATION_ARRIVAL_GRACE_MINUTES:15}
     cancellation-cutoff-minutes: ${CANCELLATION_CUTOFF_MINUTES:60}
   gaming-session:
     time-accounting-millis: ${GAMING_TIME_ACCOUNTING_MILLIS:10000}

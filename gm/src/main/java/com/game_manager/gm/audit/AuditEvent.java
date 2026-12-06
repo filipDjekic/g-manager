@@ -11,10 +11,10 @@ import java.util.UUID;
 @Table(name = "audit_events")
 public class AuditEvent extends BaseEntity {
     @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "actor_id", nullable = false, length = 36, updatable = false)
+    @Column(name = "actor_id", length = 36, updatable = false)
     private UUID actorId;
     @Enumerated(EnumType.STRING)
-    @Column(name = "actor_role", nullable = false, length = 20, updatable = false)
+    @Column(name = "actor_role", length = 20, updatable = false)
     private Role actorRole;
     @Column(nullable = false, length = 80, updatable = false)
     private String action;

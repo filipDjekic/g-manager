@@ -264,7 +264,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
                     policy.SetSessionActive(true);
                     if(LeaseDeadlinePolicy.MustLock(lease,trusted.Now())) { locallyLocked=false; LockLocal("Login deadline"); return new(false,"Sesija je istekla.",State); }
                     locallyLocked=false; recovery=recovery with { LocallyLocked=false };
-                    State=State with { SessionId=result.SessionId,EndsAt=lease.SessionEndsAt,ServerOffset=lease.IssuedAt-DateTimeOffset.UtcNow,BalanceSeconds=lease.BalanceSeconds };
+                    State=State with { SessionId=result.SessionId,EndsAt=lease.SessionEndsAt,ServerOffset=lease.IssuedAt-DateTimeOffset.UtcNow,BalanceSeconds=lease.BalanceSeconds,AccessUntil=lease.AccessUntil };
                     State=State.Welcome(result.CustomerName);SaveRecovery();
                     return new(true,null,State,policy.VisibleApplications,policy.AutoApplications());
                 }
@@ -366,7 +366,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         if(State.Mode!=ClientMode.Active || State.SessionId!=lease.SessionId)
             State=State.Apply(new(lease.StationId,lease.SessionId,lease.SessionEndsAt,lease.IssuedAt,lease.CommandCursor,"AVAILABLE"),DateTimeOffset.UtcNow);
         else State=State with { EndsAt=lease.SessionEndsAt,ServerOffset=lease.IssuedAt-DateTimeOffset.UtcNow };
-        State=State with { BillingMode=lease.BillingMode, StartedAt=lease.StartedAt, AccessEndReason=lease.AccessEndReason, BalanceSeconds=State.Mode==ClientMode.Active?lease.BalanceSeconds:null };
+        State=State with { BillingMode=lease.BillingMode, StartedAt=lease.StartedAt, AccessEndReason=lease.AccessEndReason, BalanceSeconds=State.Mode==ClientMode.Active?lease.BalanceSeconds:null, AccessUntil=State.Mode==ClientMode.Active?lease.AccessUntil:null };
         }
     }
     void LockLocal(string reason)

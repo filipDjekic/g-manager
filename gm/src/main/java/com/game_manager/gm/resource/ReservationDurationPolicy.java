@@ -5,7 +5,6 @@ import com.game_manager.gm.common.config.GamingSessionProperties;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.resource.PhysicalResourceRepository;
 import com.game_manager.gm.resource.ResourceType;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -13,7 +12,6 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class ReservationDurationPolicy {
-    private static final Set<ResourceType> GAMING = Set.of(ResourceType.GAMING_PC, ResourceType.PLAYSTATION, ResourceType.SIMULATOR);
     private final PhysicalResourceRepository resources;
     private final GamingSessionProperties gaming;
 
@@ -22,7 +20,7 @@ public class ReservationDurationPolicy {
     public Rules rules(CatalogItem service) {
         requireDuration(service);
         boolean variable = resources.findByServiceIdOrderByIdAsc(service.getId()).stream()
-                .anyMatch(resource -> GAMING.contains(resource.getType()));
+                .anyMatch(resource -> resource.getType().isGaming());
         int duration = service.getDurationMinutes();
         return new Rules(variable, variable ? Math.max(30, gaming.minimumDurationMinutes()) : duration,
                 variable ? gaming.maximumDurationMinutes() : duration, duration);

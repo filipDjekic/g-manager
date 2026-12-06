@@ -13,6 +13,7 @@ import { useConfirmDialog } from '../components/ui/useConfirmDialog'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { CustomerPicker } from '../reservations/CustomerPicker'
 import { businessInstantToLocal, businessLocalToInstant, formatBusinessTime, todayInBusinessZone } from '../reservations/dateTime'
+import { isGamingResource } from '../types/resource.types'
 import { useServerNow } from '../gaming/useServerNow'
 import type { ManageWaitlistInput, WaitlistDetail, WaitlistOperationalEntry } from '../types/waitlist.types'
 import { WaitlistIcon } from './waitlistPresentation'
@@ -40,7 +41,6 @@ export function WaitlistEntryDialog({ entry, serverTime, returnFocusRef, onClose
     else confirm({ title: 'Odbaci izmene?', description: 'Uneti podaci nisu sačuvani.', confirmLabel: 'Odbaci izmene', className: 'gm-waitlist-dialog', onConfirm: onClose })
   }
   const services = useQuery({ queryKey: ['catalog', 'waitlist-services'], queryFn: waitlistServices })
-  const employees = useQuery({ queryKey: ['users', 'waitlist-employees'], queryFn: waitlistEmployees })
   const locations = useQuery({ queryKey: ['resources', 'locations'], queryFn: resourceApi.locations })
   const scope = useQuery({ queryKey: ['waitlist', 'management-scope', actor?.id], queryFn: waitlistApi.managementScope, refetchInterval: 15000 })
   const areas = useQuery({ queryKey: ['resources', 'areas', form.locationId], queryFn: () => resourceApi.areas(form.locationId), enabled: !!form.locationId })
@@ -49,8 +49,12 @@ export function WaitlistEntryDialog({ entry, serverTime, returnFocusRef, onClose
   const service = services.data?.find(item => item.id === form.serviceId)
   const all = scope.data?.allResources ?? false
   const candidates = (resources.data ?? []).filter(item => (!form.locationId || item.locationId === form.locationId) && (!form.areaId || item.areaId === form.areaId))
+  const preferred = candidates.find(item => item.id === form.resourceId)
+  const gaming = preferred ? isGamingResource(preferred.type) : !!candidates.length && candidates.every(item => isGamingResource(item.type))
+  const employeeId = gaming ? undefined : form.employeeId || undefined
+  const employees = useQuery({ queryKey: ['users', 'waitlist-employees'], queryFn: waitlistEmployees, enabled: !!service && !gaming })
   const permitted = candidates.filter(item => all || scope.data?.resourceIds.includes(item.id))
-  const flexible = all || Boolean(form.locationId && form.employeeId === actor?.id && scope.data?.locationIds.includes(form.locationId)
+  const flexible = all || Boolean(form.locationId && (gaming || form.employeeId === actor?.id) && scope.data?.locationIds.includes(form.locationId)
     && candidates.every(item => scope.data?.resourceIds.includes(item.id)))
   let start = '', end = '', timeError = ''
   try {
@@ -60,32 +64,32 @@ export function WaitlistEntryDialog({ entry, serverTime, returnFocusRef, onClose
     }
   } catch (cause) { timeError = waitlistError(cause) }
   const availability = useQuery({ queryKey: ['waitlist', 'availability', form.serviceId, form.employeeId, form.locationId, form.areaId, form.resourceId, form.date],
-    queryFn: () => availabilityApi.overview({ serviceId: form.serviceId, employeeId: form.employeeId, locationId: form.locationId || undefined,
+    queryFn: () => availabilityApi.overview({ serviceId: form.serviceId, employeeId, locationId: form.locationId || undefined,
       areaId: form.areaId || undefined, resourceId: form.resourceId || undefined, from: form.date, to: form.date }),
-    enabled: !!start && !!service && !!form.employeeId && !timeError, refetchInterval: 15000, retry: false })
+    enabled: !!start && !!service && (gaming || !!employeeId) && !timeError, refetchInterval: 15000, retry: false })
   const now = useServerNow(availability.data?.serverTime ?? serverTime)
-  const slot = availability.data?.employees.find(item => item.employeeId === form.employeeId)?.slots.find(item => Date.parse(item.startTime) === Date.parse(start))
+  const slot = availability.data?.employees.find(item => item.employeeId === (employeeId ?? null))?.slots.find(item => Date.parse(item.startTime) === Date.parse(start))
   const free = slot?.status === 'AVAILABLE' || error.includes('termin je slobodan')
   const selectedLocation = locations.data?.find(item => item.id === form.locationId)
   const selectedArea = areas.data?.find(item => item.id === form.areaId)
   const directReservation = '/reservations?' + new URLSearchParams({ create: '1', customerId: form.customerId,
     ...(form.resourceId ? { resourceId: form.resourceId } : {}), ...(form.locationId ? { locationId: form.locationId } : {}) })
   const blocked = busy || uncertain
-  const requiredDataLoading = services.isLoading || employees.isLoading || locations.isLoading || scope.isLoading
-  const requiredDataError = services.error || employees.error || locations.error || scope.error
+  const requiredDataLoading = services.isLoading || !gaming && employees.isLoading || locations.isLoading || scope.isLoading
+  const requiredDataError = services.error || !gaming && employees.error || locations.error || scope.error
   const sourceChanged = entry && conflict
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting.current || sourceChanged) return
     setError('')
     const input = pending.current ?? {
-      customerId: form.customerId, serviceId: form.serviceId, employeeId: form.employeeId,
+      customerId: form.customerId, serviceId: form.serviceId, employeeId,
       locationId: form.locationId || undefined, areaId: form.areaId || undefined, resourceId: form.resourceId || undefined,
       desiredStart: start, internalNote: form.note.trim() || undefined, customerConsent: form.consent, version: entry?.version,
     }
     if (!pending.current) {
       const selectedEmployee = employees.data?.find(item => item.id === form.employeeId && item.active)
-      if (!customer.data?.customer.active || !service?.active || !selectedEmployee || !start || !end || timeError || Date.parse(start) <= now) {
+      if (!customer.data?.customer.active || !service?.active || !gaming && !selectedEmployee || !start || !end || timeError || Date.parse(start) <= now) {
         setError(timeError || 'Izaberite aktivnog klijenta, uslugu, zaposlenog i budući termin.'); return
       }
       if (!entry && !form.consent) { setError('Potvrdite saglasnost klijenta za prijavu.'); return }
@@ -128,10 +132,10 @@ export function WaitlistEntryDialog({ entry, serverTime, returnFocusRef, onClose
           onChange={event => change({ serviceId: event.target.value, resourceId: '' })}><option value="">Izaberite uslugu</option>
           {entry && !services.data?.some(item => item.id === entry.serviceId) && <option value={entry.serviceId} disabled>{entry.serviceName} · nedostupna</option>}
           {services.data?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.durationMinutes} min</option>)}</Select></FormField>
-        <FormField label="Zaposleni *" htmlFor={id + '-employee'}><Select id={id + '-employee'} required disabled={blocked || employees.isLoading} value={form.employeeId}
+        {!gaming && <FormField label="Zaposleni *" htmlFor={id + '-employee'}><Select id={id + '-employee'} required disabled={blocked || employees.isLoading} value={form.employeeId}
           onChange={event => change({ employeeId: event.target.value })}><option value="">Izaberite zaposlenog</option>
-          {entry && !employees.data?.some(item => item.id === entry.employeeId) && <option value={entry.employeeId} disabled>{entry.employeeName} · nedostupan</option>}
-          {employees.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></FormField>
+          {entry?.employeeId && !employees.data?.some(item => item.id === entry.employeeId) && <option value={entry.employeeId} disabled>{entry.employeeName} · nedostupan</option>}
+          {employees.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></FormField>}
         <FormField label="Lokal" htmlFor={id + '-location'}><Select id={id + '-location'} value={form.locationId} disabled={blocked || locations.isLoading || scope.isLoading}
           onChange={event => change({ locationId: event.target.value, areaId: '', resourceId: '' })}><option value="">Bez određenog lokala</option>
           {locations.data?.filter(item => item.active && (all || scope.data?.locationIds.includes(item.id) || resources.data?.some(resource => resource.locationId === item.id && scope.data?.resourceIds.includes(resource.id))))

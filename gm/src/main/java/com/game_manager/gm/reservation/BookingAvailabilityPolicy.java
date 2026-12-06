@@ -125,17 +125,21 @@ public class BookingAvailabilityPolicy {
             BookingResourceView selected=resources.size()==1?resources.getFirst():null;
             if (!start.isAfter(now)) return result(BookingSlotStatus.UNAVAILABLE,"Slot must be in the future",selected);
             if (locationRestriction!=null) return result(BookingSlotStatus.UNAVAILABLE,locationRestriction,selected);
-            if (timeOff.getOrDefault(employee,List.of()).stream().anyMatch(v->v.overlaps(start,end)))
-                return result(BookingSlotStatus.UNAVAILABLE,"Employee is on approved time off",selected);
-            boolean busy=employeeBusy.getOrDefault(employee,List.of()).stream().anyMatch(v->v.overlaps(start,end));
+            boolean absent = employee != null && timeOff.getOrDefault(employee,List.of()).stream().anyMatch(v->v.overlaps(start,end));
+            boolean busy = employee != null && employeeBusy.getOrDefault(employee,List.of()).stream().anyMatch(v->v.overlaps(start,end));
             if (!required) {
+                if (absent) return result(BookingSlotStatus.UNAVAILABLE,"Employee is on approved time off",null);
+                if (employee == null) return result(BookingSlotStatus.UNAVAILABLE,"No employee is available",null);
                 if (!withinHours(locationId,start,end)) return result(BookingSlotStatus.UNAVAILABLE,"Reservation is outside working hours",null);
                 return result(busy?BookingSlotStatus.OCCUPIED_RESERVATION:BookingSlotStatus.AVAILABLE,
                         busy?"Employee has a reservation at this time":null,null);
             }
             Assessment occupied=null,unavailable=null;
             for (BookingResourceView resource:resources) {
+                boolean gaming = resource.type().isGaming();
                 String restriction=restrictions.get(resource.id());
+                if (!gaming && absent) restriction = "Employee is on approved time off";
+                else if (!gaming && employee == null) restriction = "No employee is available";
                 if (restriction==null&&!withinHours(resource.locationId(),start,end)) restriction="Reservation is outside working hours";
                 if (restriction!=null) {if(unavailable==null)unavailable=result(BookingSlotStatus.UNAVAILABLE,restriction,resource);continue;}
                 Assessment value;
@@ -143,7 +147,7 @@ public class BookingAvailabilityPolicy {
                     value=result(BookingSlotStatus.OCCUPIED_SESSION,"Resource has an active gaming session",resource);
                 else if(resourceBusy.getOrDefault(resource.id(),List.of()).stream().anyMatch(v->v.overlaps(start,end)))
                     value=result(BookingSlotStatus.OCCUPIED_RESOURCE,"Resource has a reservation at this time",resource);
-                else if(busy) value=result(BookingSlotStatus.OCCUPIED_RESERVATION,"Employee has a reservation at this time",resource);
+                else if(!gaming && busy) value=result(BookingSlotStatus.OCCUPIED_RESERVATION,"Employee has a reservation at this time",resource);
                 else return result(BookingSlotStatus.AVAILABLE,null,resource);
                 if(occupied==null)occupied=value;
             }

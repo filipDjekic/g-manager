@@ -1,3 +1,4 @@
+import { isGamingResource } from '../types/resource.types'
 import { useServerNow } from '../gaming/useServerNow'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -73,7 +74,6 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
   const services = useQuery({queryKey: ['catalog','reservation-services','all-active'], queryFn: activeServices})
   const service = services.data?.find(item => item.id === serviceId)
   const customer = useQuery({queryKey: ['customers','reservation-selected',customerId],queryFn: () => customerApi.detail(customerId),enabled: !!customerId,refetchInterval: 15000})
-  const employees = useQuery({queryKey: ['users','reservation-employees'],queryFn: userApi.employees})
   const locations = useQuery({queryKey: ['resources','locations'],queryFn: resourceApi.locations})
   const areas = useQuery({queryKey: ['resources','areas',locationId],queryFn: () => resourceApi.areas(locationId),enabled: !!locationId})
   const scope = useQuery({queryKey: ['resource-management-scope'],queryFn: resourceApi.managementScope,refetchInterval: 15000})
@@ -81,6 +81,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
       queryFn: () => resourceApi.bookingOptions({serviceId,managedOnly: true}),enabled: !!serviceId,refetchInterval: 15000})
   const rules = settings.error ? undefined : settings.data
   const needsResource = !!rules?.resourceRequired
+  const gamingService = !!rules?.resources.length && rules.resources.every(item => isGamingResource(item.type))
   const today = businessInstantToLocal(new Date(now).toISOString()).split('T')[0]
   let start = '', end = '', duration = 0
   let errorField: TimeField = 'date'
@@ -111,6 +112,10 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
         start: optionStart,end: optionEnd,managedOnly: true}),enabled: !!serviceId,refetchInterval: 15000})
   const compatible = options.error ? [] : options.data?.resources ?? []
   const resource = resourceId ? compatible.find(item => item.id === resourceId && item.locationId === locationId && item.areaId === areaId) : undefined
+  const gaming = resource ? isGamingResource(resource.type) : compatible.length
+    ? compatible.every(item => isGamingResource(item.type)) : gamingService
+  const bookingEmployee = gaming ? undefined : employeeId || undefined
+  const employees = useQuery({queryKey: ['users','reservation-employees'],queryFn: userApi.employees,enabled: !!rules && !gaming})
   useEffect(() => {
     if (!rules || !serviceId || !validTime(range.from) || !range.date || keys.pendingKey() || submitting.current) return
     if (rules.variableDuration && initializedService.current === serviceId) return
@@ -152,23 +157,23 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
   }
   const validScope = !needsResource || !!locationId && !!areaId
   const validResource = !resourceId || !!resource
-  const planParams = {serviceId,employeeId: employeeId || undefined,resourceId: resourceId || undefined,locationId: locationId || undefined,
+  const planParams = {serviceId,employeeId: bookingEmployee,resourceId: resourceId || undefined,locationId: locationId || undefined,
       areaId: areaId || undefined,date: range.date,start: !inputError ? start : undefined,durationMinutes: !inputError ? duration : undefined}
   const plan = useQuery({queryKey: ['staff-booking-plan',actor?.id,planParams],queryFn: () => reservationApi.bookingPlan(planParams),
       enabled: !!rules && !!range.date && validScope && validResource,refetchInterval: 15000,retry: false})
   const applyAlternative = (alternative: ReservationBookingPlan['alternatives'][number]) => {
        setRange(localRange(alternative.startTime,alternative.endTime))
     }
-  const recurrenceInput: RecurrenceInput = {customerId,serviceId,employeeId,resourceId: resourceId || undefined,locationId: locationId || undefined,
+  const recurrenceInput: RecurrenceInput = {customerId,serviceId,employeeId: bookingEmployee,resourceId: resourceId || undefined,locationId: locationId || undefined,
       areaId: areaId || undefined,durationMinutes: duration,startTime: start,note: note || undefined,frequency,interval,occurrences,conflictPolicy}
   const validRecurrence = Number.isInteger(interval) && interval >= 1 && interval <= 4
     && Number.isInteger(occurrences) && occurrences >= 2 && occurrences <= 20
   const preview = useQuery({queryKey: ['staff-recurrence-preview',JSON.stringify(recurrenceInput)],queryFn: () => reservationApi.previewRecurrence(recurrenceInput),
-      enabled: repeat && validRecurrence && !!employeeId && !!customerId && !!service && !!rules && !inputError && validScope && validResource,retry: false,refetchInterval: 15000})
+      enabled: repeat && validRecurrence && (gaming || !!employeeId) && !!customerId && !!service && !!rules && !inputError && validScope && validResource,retry: false,refetchInterval: 15000})
   const frozen = !!keys.pendingKey()
   const create = useMutation<StaffReservationResult,Error,void>({mutationFn: () => {
       const request: ReservationCreationRequest = pending.current ?? (repeat ? {kind: 'RECURRING',input: recurrenceInput}
-        : {kind: 'SINGLE',input: {customerId,serviceId,employeeId: employeeId || undefined,resourceId: resourceId || undefined,
+        : {kind: 'SINGLE',input: {customerId,serviceId,employeeId: bookingEmployee,resourceId: resourceId || plan.data?.resourceId || undefined,
           locationId: locationId || undefined,areaId: areaId || undefined,durationMinutes: duration,startTime: start,note: note || undefined}})
       pending.current = request
       if (request.kind === 'RECURRING') return reservationApi.createRecurrence(request.input,keys.begin()).then(result => ({id: result.created[0].id,
@@ -188,7 +193,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
       : !!plan.data?.resourceId && scope.data?.resourceIds.includes(plan.data.resourceId))
   const eligible = !!customer.data?.customer.active && !customer.error && !customer.isFetching && !!service && !!rules && !inputError
       && validScope && validResource && !options.isFetching && !options.error && !settings.error && !scope.error && !scope.isLoading && !!permitted
-      && (repeat ? validRecurrence && !!employeeId && !preview.isFetching && !preview.error && !!preview.data
+      && (repeat ? validRecurrence && (gaming || !!employeeId) && !preview.isFetching && !preview.error && !!preview.data
         && (conflictPolicy === 'ALL_OR_NOTHING' ? preview.data.occurrences.every(item => item.available) : preview.data.occurrences.some(item => item.available))
         : !plan.isFetching && !plan.error && !!plan.data?.available)
   const blocked = create.isPending || frozen
@@ -211,7 +216,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
     needsResource && (locations.isLoading || areas.isFetching) && 'Provera lokala i zone…',
     needsResource && (!activeLocation || !activeArea) && 'Izaberite aktivan lokal i zonu.',
     inputError && (review ? inputError : 'Ispravite označeno polje u sekciji Termin.'),
-    repeat && !employeeId && 'Izaberite zaposlenog za ponavljajuću rezervaciju.',
+    repeat && !gaming && !employeeId && 'Izaberite zaposlenog za ponavljajuću rezervaciju.',
     repeat && !validRecurrence && 'Proverite interval ponavljanja i broj termina.',
     (scope.error || options.error || (!repeat && plan.error) || (repeat && preview.error)) && 'Provera rezervacije nije uspela. Pokušajte ponovo.',
     !options.isFetching && !validResource && 'Izaberite kompatibilan resurs u toj zoni.',
@@ -225,7 +230,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
     setResourceId, range, setRange, changeStart, note, setNote, review, setReview,
     repeat, setRepeat, frequency, setFrequency, interval, setInterval, occurrences,
     setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submitting, initializedService, services,
-    service, customer, employees, locations, areas, scope, settings,
+    service, customer, gaming, employees, locations, areas, scope, settings,
     rules, needsResource, start, end, inputError, errorField, duration, options,
     compatible, resource, validScope, validResource, plan, applyAlternative, preview,
     frozen, create, blocked, dismiss, minimum, nearestEnd, today,

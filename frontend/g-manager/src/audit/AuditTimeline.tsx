@@ -17,7 +17,7 @@ export function AuditTimeline({ events, selected, today, onSelect }: {
   return <div className="gm-audit-timeline">{groups.map(group => <section key={group.events[0].id} className="gm-audit-day-group">
     <h3><AuditIcon kind="clock" />{dayHeading(group.events[0].occurredAt, today)}</h3>
     <ol>{group.events.map(event => {
-      const tone = actionTone(event), role = roleLabels[event.actorRole]
+      const tone = actionTone(event), role = event.actorRole ? roleLabels[event.actorRole] : 'Sistem'
       return <li key={event.id} className={`gm-audit-timeline-row gm-audit-tone--${tone}`}>
         <time className="gm-audit-event-time" dateTime={event.occurredAt} title={formatBusinessDateTime(event.occurredAt, true, 'sr-Latn-RS')}>{formatBusinessTime(event.occurredAt)}</time>
         <span className="gm-audit-timeline-dot" aria-hidden="true"><AuditIcon kind={tone} /></span>
@@ -28,7 +28,7 @@ export function AuditTimeline({ events, selected, today, onSelect }: {
             <span className="gm-audit-event-title"><strong>{event.action}</strong><span className="gm-audit-category">{categoryLabels[event.category] ?? 'Događaj'}</span></span>
             <span className="gm-audit-event-description">{event.resourceType} · <code title={event.resourceId}>{shortId(event.resourceId)}</code></span>
             <span className="gm-audit-event-actor"><span className="gm-audit-avatar" aria-hidden="true">{role.slice(0, 1)}</span>
-              <span>{role} · <code title={event.actorId}>{shortId(event.actorId)}</code></span></span>
+              <span>{role}{event.actorId && <> · <code title={event.actorId}>{shortId(event.actorId)}</code></>}</span></span>
             {event.reason && <span className="gm-audit-event-reason">{event.reason}</span>}
           </span>
           <span className="gm-audit-open-label">Detalji<AuditIcon kind="chevronRight" /></span>

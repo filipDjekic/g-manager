@@ -15,7 +15,11 @@ interface WaitlistOfferRepository extends JpaRepository<WaitlistOffer,UUID> {
     @Query("""
             select count(o) from WaitlistOffer o where o.status=com.game_manager.gm.waitlist.WaitlistOfferStatus.OFFERED
               and o.expiresAt>:now and o.entry.desiredStart<:end and o.entry.desiredEnd>:start
-              and (o.employeeId=:employee or (:resource is not null and o.resourceId=:resource))
+              and ((o.employeeId=:employee and not exists (
+                 select p.id from PhysicalResource p where p.id=o.resourceId
+                    and p.type in (com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION, com.game_manager.gm.resource.ResourceType.SIMULATOR)))
+                 or (:resource is not null and o.resourceId=:resource))
             """)
     long overlappingOffers(@Param("employee") UUID employee,@Param("resource") UUID resource,
             @Param("start") Instant start,@Param("end") Instant end,@Param("now") Instant now);

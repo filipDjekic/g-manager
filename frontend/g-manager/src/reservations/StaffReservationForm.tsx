@@ -20,7 +20,7 @@ export function StaffReservationForm(props: StaffBookingProps) {
     employeeId, setEmployeeId, locationId, setLocationId, areaId, setAreaId, setResourceId,
     note, setNote, review, setReview, repeat, setRepeat, frequency, setFrequency, interval, setInterval,
     occurrences, setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submitting, initializedService,
-    services, service, customer, employees, locations, areas, scope, needsResource, start, end, inputError,
+    services, service, customer, gaming, employees, locations, areas, scope, needsResource, start, end, inputError,
     duration, resource, preview, frozen, create, blocked, dismiss, areaName, canSubmit, submitIssue,
   } = booking
   const reviewHeading = useRef<HTMLHeadingElement>(null)
@@ -94,15 +94,15 @@ export function StaffReservationForm(props: StaffBookingProps) {
                 </option>)}
               </Select>
             </label>
-            <label>Zaposleni
+            {!gaming && <label>Zaposleni
               <Select disabled={blocked || employees.isLoading || !!employees.error} value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
                 <option value="">Automatska dodela zaposlenog</option>
                 {employees.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </Select>
-            </label>
+            </label>}
             {services.error && <div className="reservation-booking-wide"><ErrorState message="Usluge nisu dostupne."
               action={<Button variant="secondary" type="button" onClick={() => void services.refetch()}>Pokušaj ponovo</Button>} /></div>}
-            {employees.error && <div className="reservation-booking-wide"><ErrorState message="Zaposleni nisu dostupni."
+            {!gaming && employees.error && <div className="reservation-booking-wide"><ErrorState message="Zaposleni nisu dostupni."
               action={<Button variant="secondary" type="button" onClick={() => void employees.refetch()}>Pokušaj ponovo</Button>} /></div>}
             <label>Lokal
               <Select required={needsResource} disabled={blocked || locations.isLoading || !!locations.error} value={locationId}
@@ -170,7 +170,7 @@ export function StaffReservationForm(props: StaffBookingProps) {
           <h3 ref={reviewHeading} tabIndex={-1}>Pregled pre kreiranja</h3>
           <p><strong>Klijent</strong>{customer.data?.customer.name ?? customerName}</p>
           <p><strong>Usluga</strong>{service?.name}</p>
-          <p><strong>Zaposleni</strong>{employees.data?.find(item => item.id === employeeId)?.name ?? 'Automatska dodela zaposlenog'}</p>
+          {!gaming && <p><strong>Zaposleni</strong>{employees.data?.find(item => item.id === employeeId)?.name ?? 'Automatska dodela zaposlenog'}</p>}
           <p><strong>Lokal</strong>{locations.data?.find(item => item.id === locationId)?.name ?? 'Bez određenog lokala'}</p>
           <p><strong>Zona</strong>{areaName ?? 'Bez određene zone'}</p>
           <p><strong>Resurs</strong>{resource ? `${resource.code} · ${resource.name}`

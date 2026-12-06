@@ -24,6 +24,9 @@ public class TimeBalanceLeaseTests {
   var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Policy:SigningKeyId","time-key"},{"Policy:SigningPublicKey",Convert.ToBase64String(key.PublicKey.Export(KeyBlobFormat.PkixPublicKey))}}).Build();var verifier=new SessionLeaseVerifier(config);
   SignedSessionLease Sign(SessionLease value){var bytes=JsonSerializer.SerializeToUtf8Bytes(value,new JsonSerializerOptions(JsonSerializerDefaults.Web));return new(Url(bytes),"Ed25519","time-key",Url(algorithm.Sign(key,bytes)));}
   Assert.Equal(4500,verifier.Verify(Sign(lease),lease.StationId).BalanceSeconds);
+  var bounded = lease with { AccessUntil=now.AddMinutes(90) };
+  Assert.Equal(bounded.AccessUntil,verifier.Verify(Sign(bounded),lease.StationId).AccessUntil);
+  Assert.ThrowsAny<Exception>(()=>verifier.Verify(Sign(bounded with { AccessUntil=now.AddMinutes(60) }),lease.StationId));
   Assert.ThrowsAny<Exception>(()=>verifier.Verify(Sign(lease),Guid.NewGuid()));
   Assert.ThrowsAny<Exception>(()=>verifier.Verify(Sign(lease with { GraceEndsAt=now.AddSeconds(60) }),lease.StationId));
   foreach(var legacyMode in new string?[]{"PREPAID_METERED","FIXED_DURATION",null})

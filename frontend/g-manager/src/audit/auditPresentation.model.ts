@@ -78,6 +78,6 @@ export function actionTone(event: AuditEvent): AuditActionTone {
   return tones[event.category] ?? 'other'
 }
 export const categoryLabels = { CREATE: 'Kreiranje', UPDATE: 'Izmena', DELETE: 'Brisanje', DEACTIVATE: 'Deaktivacija', OTHER: 'Događaj' }
-export function shortId(value: string) { return value.slice(0, 8) }
+export function shortId(value: string | null) { return value?.slice(0, 8) ?? "" }
 
 export type AuditIconKind = 'shield' | 'search' | 'filters' | 'reset' | 'file' | 'create' | 'update' | 'delete' | 'deactivate' | 'other' | 'copy' | 'clock' | 'chevronLeft' | 'chevronRight' | 'close' | 'user'

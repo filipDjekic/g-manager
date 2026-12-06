@@ -66,7 +66,7 @@ export function AuditDetailsPanel({ event, loading, error, retry, onClose, inlin
             <dl className="gm-audit-metadata">
               <div><dt>ID događaja</dt><dd className="gm-audit-id-value"><code>{event.id}</code><Button iconOnly type="button" variant="secondary" onClick={() => void copyId()} aria-label="Kopiraj ID događaja"><AuditIcon kind="copy" /></Button></dd></div>
               <div><dt>Datum i vreme</dt><dd><time dateTime={event.occurredAt}>{formatBusinessDateTime(event.occurredAt, true, 'sr-Latn-RS')}</time><small>Europe/Belgrade · UTC: {event.occurredAt}</small></dd></div>
-              <div><dt>Izvršilac</dt><dd>{roleLabels[event.actorRole]}<code>{event.actorId}</code></dd></div>
+              <div><dt>Izvršilac</dt><dd>{event.actorRole ? roleLabels[event.actorRole] : 'Sistem'}{event.actorId && <code>{event.actorId}</code>}</dd></div>
               <div><dt>Akcija</dt><dd><code>{event.action}</code></dd></div>
               <div><dt>Tip resursa</dt><dd>{event.resourceType}</dd></div>
               <div><dt>ID resursa</dt><dd><code>{event.resourceId}</code></dd></div>

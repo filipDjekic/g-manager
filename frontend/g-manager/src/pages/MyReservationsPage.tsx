@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { reservationApi } from '../api/reservationApi'
 import { waitlistApi } from '../api/waitlistApi'
-import { userApi } from '../api/userApi'
 import { hasCapability } from '../auth/capabilities'
 import { useAuthStore } from '../auth/authStore'
 import { Badge, Button, EmptyState, ErrorState, Input, Pagination, Select, Skeleton, PageHeader, PageLayout, StatCard, Card, Alert } from '../components/ui'
@@ -21,7 +20,7 @@ import type { Reservation, ReservationDetailAction, ReservationStatus } from '..
 import type { WaitlistEntry } from '../types/waitlist.types'
 import '../reservations/customer/customerReservations.css'
 
-const validFilters = new Set(['ALL', 'UPCOMING', 'PENDING', 'COMPLETED', 'CANCELLED', 'REJECTED', 'CONFIRMED'])
+const validFilters = new Set(['ALL', 'UPCOMING', 'PENDING', 'COMPLETED', 'CANCELLED', 'REJECTED', 'CONFIRMED', 'REALIZED', 'NO_SHOW'])
 function catalogSelection() { try { return sessionStorage.getItem('gmanager.catalog-selection') ?? '' } catch { return '' } }
 export function MyReservationsPage() {
   const user = useAuthStore(state => state.user), client = useQueryClient(), toast = useToast()
@@ -48,7 +47,6 @@ export function MyReservationsPage() {
     enabled: canRead, refetchInterval: 15000, refetchIntervalInBackground: false })
   const summary = useQuery({ queryKey: ['reservations', 'mine-summary', user?.id], queryFn: reservationApi.mineSummary, enabled: canRead, refetchInterval: 15000, refetchIntervalInBackground: false })
   const services = useQuery({ queryKey: ['catalog', 'customer-booking-services'], queryFn: loadBookingServices, enabled: canRead && hasCapability(user, 'CATALOG_READ'), staleTime: 60000 })
-  const employees = useQuery({ queryKey: ['users', 'customer-booking-employees', user?.id], queryFn: userApi.employees, enabled: canCreate && Boolean(booking), staleTime: 60000 })
   const waitlistQuery = useQuery({ queryKey: ['waitlist', 'mine', user?.id], queryFn: waitlistApi.mine, enabled: canRead, refetchInterval: 15000, refetchIntervalInBackground: false })
   const waitlist = useMemo(() => waitlistQuery.data ?? [], [waitlistQuery.data]), serverTime = waitlist[0]?.serverTime ?? summary.data?.serverTime, now = useServerNow(serverTime)
   const activeOffers = waitlist.filter(entry => entry.status === 'OFFERED' && entry.offerStatus !== 'EXPIRED' && entry.offerExpiresAt && serverTime
@@ -148,13 +146,13 @@ export function MyReservationsPage() {
           action={emptyFiltered ? <Button type="button" variant="secondary" onClick={() => changeParams({ filter: undefined, status: undefined, date: undefined, page: undefined })}>Resetuj filtere</Button> : canCreate ? <Button type="button" onClick={event => openBooking({}, event.currentTarget)}>+ Nova rezervacija</Button> : undefined} /></div>
           : <div className="gm-my-reservation-grid">{reservations.map(value => <CustomerReservationCard key={value.id} value={value} service={services.data?.find(item => item.id === value.serviceId)} disabled={list.isError || Boolean(waitlistPending)} canCreate={canCreate} canChange={canChange}
             onDetails={openDetails} onRebook={(reservation, trigger) => openBooking({ serviceId: reservation.serviceId, resourceId: reservation.resourceId ?? undefined, locationId: reservation.locationId ?? undefined,
-              employeeId: reservation.employeeId }, trigger)} />)}</div>}
+              employeeId: reservation.employeeId ?? undefined }, trigger)} />)}</div>}
       {list.data && <Pagination page={page} totalPages={list.data.totalPages} totalElements={list.data.totalElements} pageSize={size} onPageSizeChange={size => changeParams({ size: String(size), page: undefined })} numbered loading={list.isFetching} onPageChange={next => changeParams({ page: next ? String(next + 1) : undefined })} />}
     </section> : <CustomerWaitlist entries={waitlist} now={now} synchronized={Boolean(serverTime)} loading={waitlistQuery.isLoading} fetching={waitlistQuery.isFetching} error={waitlistQuery.error}
       pending={waitlistPending} linkedOffer={linkedOffer} onRefresh={() => void waitlistQuery.refetch()} onAccept={value => void acceptOffer(value)} onCancel={value => void cancelWaitlist(value)} onBook={canCreate ? () => openBooking() : undefined} />}
     <ReservationDetailsDrawer reservationId={booking && canCreate ? null : selectedId} onChanged={refresh} initialAction={detailAction} appearance="customer" returnFocusRef={detailTrigger} onClose={closeDetails} />
-    {booking && canCreate && <CustomerBookingDialog prefill={booking} services={services.data ?? []} employees={employees.data ?? []} loading={services.isLoading || employees.isLoading} dataError={services.error ?? employees.error}
-      returnFocusRef={bookingTrigger} onReload={() => { void services.refetch(); void employees.refetch() }} onScopeChanged={value => changeParams({ serviceId: value.serviceId, resourceId: value.resourceId, locationId: value.locationId, areaId: value.areaId }, true)} onClose={closeBooking}
+    {booking && canCreate && <CustomerBookingDialog prefill={booking} services={services.data ?? []} loading={services.isLoading} dataError={services.error}
+      returnFocusRef={bookingTrigger} onReload={() => { void services.refetch() }} onScopeChanged={value => changeParams({ serviceId: value.serviceId, resourceId: value.resourceId, locationId: value.locationId, areaId: value.areaId }, true)} onClose={closeBooking}
       onCreated={async id => { if (id) closingBooking.current = true; changeParams({ filter: undefined, status: undefined, page: undefined, date: undefined, section: 'reservations', ...(id ? { reservationId: id, booking: undefined, serviceId: undefined, resourceId: undefined, locationId: undefined, areaId: undefined } : {}) }, true);
         if (id) { setBooking(null); setDetailAction(undefined); detailTrigger.current = titleRef.current }
         await refresh() }} onWaitlisted={async () => { closingBooking.current = true; setBooking(null); changeParams({ section: 'waitlist', booking: undefined, serviceId: undefined, resourceId: undefined, locationId: undefined, areaId: undefined }, true);

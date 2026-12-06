@@ -88,6 +88,8 @@ describe('staff booking transactions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Kreiraj rezervaciju' })).toBeEnabled())
     expect(plans.at(-1)?.searchParams.get('durationMinutes')).toBe('60')
     expect(plans.at(-1)?.searchParams.get('resourceId')).toBe('pc-1')
+    expect(plans.at(-1)?.searchParams.has('employeeId')).toBe(false)
+    expect(screen.queryByLabelText('Zaposleni')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Datum završetka'), { target: { value: '2028-03-15' } })
     expect(await screen.findByRole('alert')).toHaveTextContent('Vreme završetka mora biti posle početka')
     expect(screen.getByRole('button', { name: 'Kreiraj rezervaciju' })).toBeDisabled()

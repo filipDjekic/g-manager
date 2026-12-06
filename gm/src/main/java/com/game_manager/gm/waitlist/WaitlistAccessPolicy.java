@@ -23,7 +23,7 @@ class WaitlistAccessPolicy {
           OR (w.resource_id IS NULL AND w.location_id IS NULL AND w.employee_id=:actor
             AND EXISTS(SELECT 1 FROM catalog_items ci WHERE ci.id=w.service_id AND ci.requires_resource=false)
             AND NOT EXISTS(SELECT 1 FROM physical_resources pr WHERE pr.service_id=w.service_id))
-          OR (w.resource_id IS NULL AND w.employee_id=:actor AND w.location_id IS NOT NULL
+          OR (w.resource_id IS NULL AND (w.employee_id=:actor OR w.employee_id IS NULL) AND w.location_id IS NOT NULL
             AND EXISTS(SELECT 1 FROM user_location_assignments la
                 WHERE la.user_id=:actor AND la.active=true AND la.location_id=w.location_id)
             AND NOT EXISTS(SELECT 1 FROM physical_resources candidate JOIN areas ca ON ca.id=candidate.area_id
@@ -53,12 +53,12 @@ class WaitlistAccessPolicy {
     void requireUpdate(AuthenticatedUser actor, UUID employee, UUID service, UUID location, UUID area, UUID resource) {
         if(access.allResources(actor))return;
         if(resource!=null) { access.requireManageForUpdate(actor,List.of(resource),Permission.WAITLIST_MANAGE); return; }
-        if(actor.role()!=Role.EMPLOYEE||!actor.id().equals(employee))denied();
+        if(actor.role()!=Role.EMPLOYEE||employee!=null&&!actor.id().equals(employee))denied();
         if(location==null){
             Long nonPhysical=jdbc.queryForObject("SELECT COUNT(*) FROM catalog_items ci WHERE ci.id=:service "
                     + "AND ci.requires_resource=false AND NOT EXISTS(SELECT 1 FROM physical_resources pr WHERE pr.service_id=ci.id)",
                     parameters(actor).addValue("service",service.toString()),Long.class);
-            if(nonPhysical!=null && nonPhysical==1)return;
+            if(employee!=null && nonPhysical!=null && nonPhysical==1)return;
             denied();
         }
         var grant=jdbc.queryForList("SELECT id FROM user_location_assignments WHERE user_id=:actor AND location_id=:location "
@@ -70,6 +70,7 @@ class WaitlistAccessPolicy {
             WHERE r.service_id=:service AND a.location_id=:location AND (:area IS NULL OR r.area_id=:area)
             """,parameters(actor).addValue("service",service.toString()).addValue("location",location.toString())
                 .addValue("area",area==null?null:area.toString()),String.class).stream().map(UUID::fromString).toList();
+        if(employee==null&&ids.isEmpty())denied();
         if(!ids.isEmpty())access.requireManageForUpdate(actor,ids,Permission.WAITLIST_MANAGE);
     }
     private static void denied() { throw new ApplicationException(HttpStatus.FORBIDDEN,"Waitlist management is outside your assigned scope"); }

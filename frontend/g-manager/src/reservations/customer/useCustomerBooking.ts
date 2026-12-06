@@ -1,3 +1,4 @@
+import { isGamingResource } from '../../types/resource.types'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { availabilityApi } from '../../api/availabilityApi'
@@ -12,7 +13,8 @@ import { businessInstantToLocal, businessLocalToInstant } from '../dateTime'
 import { validTime } from '../ReservationTimePicker.model'
 
 import type { CatalogItem } from '../../types/catalog.types'
-import type { UserResponse } from '../../types/user.types'
+import { userApi } from '../../api/userApi'
+import { useAuthStore } from '../../auth/authStore'
 import type { AvailabilitySlot } from '../../types/availability.types'
 import type { CreateReservationInput, RecurrenceConflictPolicy, RecurrenceCreateResult, RecurrenceFrequency, RecurrenceInput, ReservationCreationRequest } from '../../types/reservation.types'
 
@@ -22,12 +24,13 @@ import { useDirtyGuard } from '../../forms/useDirtyGuard'
 
 export interface BookingPrefill { serviceId?: string; resourceId?: string; locationId?: string; areaId?: string; employeeId?: string }
 export type CustomerBookingProps = {
-  prefill: BookingPrefill; services: CatalogItem[]; employees: UserResponse[]; loading: boolean; dataError: unknown
+  prefill: BookingPrefill; services: CatalogItem[]; loading: boolean; dataError: unknown
   returnFocusRef: RefObject<HTMLElement | null>; onReload: () => void; onScopeChanged: (value: BookingPrefill) => void
   onCreated: (id?: string) => Promise<void>; onWaitlisted: () => Promise<void>; onClose: () => void
 }
-export function useCustomerBooking({ prefill, services, employees, loading, dataError, onCreated, onWaitlisted, onClose }: CustomerBookingProps) {
+export function useCustomerBooking({ prefill, services, loading, dataError, onCreated, onWaitlisted, onClose }: CustomerBookingProps) {
   const id = useId(), toast = useToast()
+  const actorId = useAuthStore(state => state.user?.id)
   const [serviceId, setServiceId] = useState(prefill.serviceId ?? ''), [resourceId, setResourceId] = useState(prefill.resourceId ?? '')
   const [locationId, setLocationId] = useState(prefill.locationId ?? ''), [areaId, setAreaId] = useState(prefill.areaId ?? '')
   const [employeeChoice, setEmployeeChoice] = useState(prefill.employeeId ?? 'ANY'), [date, setDate] = useState('')
@@ -41,7 +44,6 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
   const [keys] = useState(() => new IdempotencyKeyManager()), pending = useRef<ReservationCreationRequest | null>(null), inFlight = useRef(false)
   const frozen = Boolean(keys.pendingKey()), blocked = submitting || frozen || joining
   const service = services.find(value => value.id === serviceId)
-  const employeeValid = employeeChoice === 'ANY' || employees.some(value => value.id === employeeChoice)
   const resourceOptions = useQuery({ queryKey: ['booking-resources', 'customer-rules', serviceId], queryFn: () => resourceApi.bookingOptions({ serviceId }), enabled: Boolean(serviceId), retry: false })
   const rules = resourceOptions.isError ? undefined : resourceOptions.data, resources = rules?.resources ?? []
   const selectedResource = resources.find(value => value.id === resourceId)
@@ -50,6 +52,15 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
   const areas = [...new Map(resources.filter(value => value.locationId === scopedLocationId).filter(value => value.areaId)
       .map(value => [value.areaId!, value.areaName || value.areaId!])).entries()]
   const scopedAreaId = areaId || selectedResource?.areaId || (areas.length === 1 ? areas[0][0] : '')
+  const scopedResources = resources.filter(value => (!scopedLocationId || value.locationId === scopedLocationId)
+    && (!scopedAreaId || value.areaId === scopedAreaId))
+  const gaming = selectedResource ? isGamingResource(selectedResource.type)
+    : !!scopedResources.length && scopedResources.every(value => isGamingResource(value.type))
+  const staff = useQuery({ queryKey: ['users', 'customer-booking-employees', actorId], queryFn: userApi.employees,
+    enabled: !!service && !!rules && !gaming, staleTime: 60000 })
+  const employees = staff.data ?? []
+  const employeeValid = gaming || employeeChoice === 'ANY' || employees.some(value => value.id === employeeChoice)
+  const employeeId = gaming || employeeChoice === 'ANY' ? undefined : employeeChoice
   const resourceRequired = rules?.resourceRequired ?? service?.requiresResource ?? false
   const physicalStep = resourceRequired || Boolean(resourceId), scopeReady = !resourceRequired || Boolean(scopedLocationId && scopedAreaId)
   const minimum = rules?.variableDuration ? Math.max(30, rules.minimumDurationMinutes) : rules?.minimumDurationMinutes ?? 30
@@ -67,7 +78,7 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
     }
   const durationMinutes = rules?.variableDuration ? timeError ? defaultDuration : duration : undefined
   const availability = useQuery({ queryKey: ['availability', 'customer-booking', serviceId, employeeChoice, date, resourceId, scopedLocationId, scopedAreaId, durationMinutes],
-      queryFn: () => availabilityApi.overview({ serviceId, employeeId: employeeChoice === 'ANY' ? undefined : employeeChoice,
+      queryFn: () => availabilityApi.overview({ serviceId, employeeId,
         resourceId: resourceId || undefined, locationId: scopedLocationId || undefined, areaId: scopedAreaId || undefined, durationMinutes, from: date, to: date }),
       enabled: Boolean(serviceId && rules && employeeValid && date && scopeReady && (!resourceId || selectedResource)),
       retry: false, refetchInterval: 15000, refetchIntervalInBackground: false })
@@ -97,24 +108,24 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
       enabled: Boolean(serviceId && selectedStart && chosenSlot && !occupied && physicalStep), retry: false })
   const resourceUnavailable = Boolean(resolvedResourceId && slotResources.data && !slotResources.data.resources.some(value => value.id === resolvedResourceId && value.available))
   const recurrenceInput: RecurrenceInput = { serviceId, resourceId: resolvedResourceId || undefined, locationId: resolvedLocationId || undefined, areaId: resolvedAreaId || undefined,
-      employeeId: employeeChoice, startTime: selectedStart, durationMinutes, note: note || undefined, frequency, interval: recurrenceInterval, occurrences, conflictPolicy }
+      employeeId, startTime: selectedStart, durationMinutes, note: note || undefined, frequency, interval: recurrenceInterval, occurrences, conflictPolicy }
   const previewInput = { ...recurrenceInput, note: undefined }
   const preview = useQuery({ queryKey: ['recurrence-preview', 'customer', previewInput], queryFn: () => reservationApi.previewRecurrence(previewInput),
-      enabled: Boolean(recurring && selectedStart && scopeReady && !timeError && employeeValid && employeeChoice !== 'ANY'), retry: false,
+      enabled: Boolean(recurring && selectedStart && scopeReady && !timeError && employeeValid && (gaming || employeeChoice !== 'ANY')), retry: false,
       refetchInterval: 15000, refetchIntervalInBackground: false })
   const releaseNavigation = useDirtyGuard(blocked || !!selectedStart || !!note || recurring, { pending: blocked })
   const dismiss = useFormClose(!recurrenceResult && !!(selectedStart || note || recurring), blocked, onClose)
-  const canSubmit = Boolean(!loading && !dataError && service && rules && employeeValid && scopeReady && !timeError && chosenSlot && (!occupied || recurring) && chosenSlot.status !== 'UNAVAILABLE'
+  const canSubmit = Boolean(!loading && !dataError && (gaming || !staff.isError && !staff.isLoading) && service && rules && employeeValid && scopeReady && !timeError && chosenSlot && (!occupied || recurring) && chosenSlot.status !== 'UNAVAILABLE'
       && !availability.isFetching && !availability.isError && !resourceOptions.isFetching && !resourceOptions.isError
       && (!physicalStep || resolvedResourceId && (recurring || !slotResources.isFetching && !slotResources.isError && !resourceUnavailable))
-      && (!recurring || employeeChoice !== 'ANY' && preview.data && !preview.isFetching && !preview.isError && preview.data.occurrences.some(value => value.available)
+      && (!recurring || (gaming || employeeChoice !== 'ANY') && preview.data && !preview.isFetching && !preview.isError && preview.data.occurrences.some(value => value.available)
         && (conflictPolicy !== 'ALL_OR_NOTHING' || preview.data.occurrences.every(value => value.available))))
   const needsStandardWaitlist = occupied && !recurring && Boolean(rules?.variableDuration && durationMinutes !== service?.durationMinutes)
   const waitlistAvailability = useQuery({ queryKey: ['availability', 'customer-waitlist-standard', serviceId, chosenSlot?.employeeId, selectedStart, resolvedResourceId, resolvedLocationId],
-      queryFn: () => availabilityApi.overview({ serviceId, employeeId: chosenSlot!.employeeId, resourceId: resolvedResourceId || undefined,
-        locationId: resolvedLocationId || undefined, from: date, to: date }), enabled: Boolean(needsStandardWaitlist && chosenSlot?.employeeId && date), retry: false })
+      queryFn: () => availabilityApi.overview({ serviceId, employeeId: chosenSlot!.employeeId ?? undefined, resourceId: resolvedResourceId || undefined,
+        locationId: resolvedLocationId || undefined, from: date, to: date }), enabled: Boolean(needsStandardWaitlist && chosenSlot && date), retry: false })
   const standardSlot = needsStandardWaitlist ? waitlistAvailability.data?.employees.flatMap(value => value.slots).find(value => value.startTime === selectedStart) : chosenSlot
-  const canJoin = Boolean(!loading && !dataError && service && rules && employeeValid && scopeReady && !timeError && occupied && !recurring
+  const canJoin = Boolean(!loading && !dataError && (gaming || !staff.isError && !staff.isLoading) && service && rules && employeeValid && scopeReady && !timeError && occupied && !recurring
       && standardSlot?.status?.startsWith('OCCUPIED_') && !resourceOptions.isFetching && !resourceOptions.isError && !availability.isFetching && !availability.isError
       && (!needsStandardWaitlist || !waitlistAvailability.isFetching && !waitlistAvailability.isError))
   function resetSelection(clearTime = false) {
@@ -131,8 +142,8 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
       inFlight.current = true; setSubmitting(true); setError('')
       try {
         const base: CreateReservationInput = { serviceId, resourceId: resolvedResourceId || undefined, locationId: resolvedLocationId || undefined, areaId: resolvedAreaId || undefined,
-          employeeId: employeeChoice === 'ANY' ? undefined : employeeChoice, startTime: selectedStart, durationMinutes, note: note || undefined }
-        const request: ReservationCreationRequest = pending.current ?? (recurring ? { kind: 'RECURRING', input: { ...base, employeeId: employeeChoice, frequency, interval: recurrenceInterval, occurrences, conflictPolicy } } : { kind: 'SINGLE', input: base })
+          employeeId, startTime: selectedStart, durationMinutes, note: note || undefined }
+        const request: ReservationCreationRequest = pending.current ?? (recurring ? { kind: 'RECURRING', input: { ...base, frequency, interval: recurrenceInterval, occurrences, conflictPolicy } } : { kind: 'SINGLE', input: base })
         pending.current = request
         let createdId: string | undefined
         if (request.kind === 'RECURRING') { const created = await reservationApi.createRecurrence(request.input, keys.begin()); setRecurrenceResult(created); createdId = created.created[0]?.id }
@@ -152,10 +163,10 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
       } finally { inFlight.current = false; setSubmitting(false) }
     }
   async function joinWaitlist() {
-      if (!canJoin || !chosenSlot?.employeeId || inFlight.current || blocked) return
+      if (!canJoin || !chosenSlot || inFlight.current || blocked) return
       inFlight.current = true; setJoining(true); setError('')
       try {
-        await waitlistApi.join({ serviceId, employeeId: chosenSlot.employeeId, resourceId: resolvedResourceId || undefined,
+        await waitlistApi.join({ serviceId, employeeId: chosenSlot.employeeId ?? undefined, resourceId: resolvedResourceId || undefined,
           locationId: resolvedLocationId || undefined, desiredStart: chosenSlot.startTime })
         toast('Dodati ste na listu čekanja za izabrani termin.', 'success'); releaseNavigation(); await onWaitlisted()
       } catch (cause) { setError(customerReservationError(cause, 'Prijava na listu čekanja nije uspela.')); await availability.refetch() }
@@ -168,7 +179,7 @@ export function useCustomerBooking({ prefill, services, employees, loading, data
     setNote, recurring, setRecurring, frequency, setFrequency, recurrenceInterval, setRecurrenceInterval,
     occurrences, setOccurrences, conflictPolicy, setConflictPolicy, recurrenceResult, error, submitting,
     joining, frozen, blocked, service, resourceOptions, rules, resources,
-    selectedResource, locations, scopedLocationId, areas, scopedAreaId, resourceRequired, physicalStep,
+    selectedResource, gaming, employees, staff, locations, scopedLocationId, areas, scopedAreaId, resourceRequired, physicalStep,
     scopeReady, minimum, defaultDuration, manualStart, timeError, duration, availability,
     slots, chosenSlot, occupied, resolvedResourceId, assigned, slotResources, resourceUnavailable,
     preview, dismiss, canSubmit, needsStandardWaitlist, waitlistAvailability, canJoin, resetSelection,

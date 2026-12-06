@@ -116,9 +116,9 @@ public class WaitlistService {
         if(!Objects.equals(entry.getActiveKey(),key)&&entries.existsByActiveKey(key))duplicate();
         Map<String,Object> before=snapshot(entry);
         boolean changed=!Objects.equals(entry.getServiceId(),request.serviceId())
-            ||!Objects.equals(entry.getEmployeeId(),request.employeeId())
+            ||!Objects.equals(entry.getEmployeeId(),state.employee())
             ||!Objects.equals(entry.getResourceId(),request.resourceId())
-            ||!Objects.equals(entry.getLocationId(),request.resourceId()==null?request.locationId():state.locationId())
+            ||!Objects.equals(entry.getLocationId(),request.resourceId()==null?request.locationId():state.assessment().locationId())
             ||request.resourceId()==null&&!Objects.equals(entry.getAreaId(),request.areaId())
             ||!Objects.equals(entry.getDesiredStart(),request.desiredStart());
         applyManaged(entry,request,state);entry.setActiveKey(key);
@@ -163,7 +163,7 @@ public class WaitlistService {
                 .map(entry->WaitlistResponse.from(entry,latest.get(entry.getId()))).toList();
         if(rows.isEmpty())return rows;
         var services=catalogService.getReferences(rows.stream().map(WaitlistResponse::serviceId).collect(Collectors.toSet()));
-        var employeeNames=users.findAllById(rows.stream().map(WaitlistResponse::employeeId).collect(Collectors.toSet())).stream()
+        var employeeNames=users.findAllById(rows.stream().map(WaitlistResponse::employeeId).filter(Objects::nonNull).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(User::getId,User::getName));
         var refs=resourceService.resourceReferences(rows.stream().map(WaitlistResponse::resourceId).filter(Objects::nonNull).collect(Collectors.toSet()));
         var locations=resourceService.locationNames(rows.stream().map(WaitlistResponse::locationId).filter(Objects::nonNull).collect(Collectors.toSet()));
@@ -176,17 +176,19 @@ public class WaitlistService {
     @Transactional
     @PreAuthorize("hasAuthority('RESERVATION_CREATE')")
     public WaitlistResponse join(CreateWaitlistRequest request) {
-        AuthenticatedUser customer=customer();String key=activeKey(customer.id(),request);
-        if(entries.existsByActiveKey(key))throw new ApplicationException(HttpStatus.CONFLICT,"An active waitlist entry already exists");
+        AuthenticatedUser customer=customer();
         CatalogItem service=requireService(request.serviceId());
-        if(!userService.isActiveEmployee(request.employeeId()))throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Selected user is not an active employee");
+        UUID employee=bookingEmployee(request.employeeId(),service.getId(),request.resourceId(),request.locationId(),null);
+        String key=activeKey(customer.id(),new CreateWaitlistRequest(service.getId(),employee,
+                request.resourceId(),request.desiredStart(),request.locationId()));
+        if(entries.existsByActiveKey(key))duplicate();
         Instant start=request.desiredStart(),end=start.plus(service.getDurationMinutes(),ChronoUnit.MINUTES);
         if(!start.isAfter(clock.instant()))throw new ApplicationException(HttpStatus.BAD_REQUEST,"Waitlist time must be in the future");
-        var state=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),List.of(request.employeeId()),start,end,null)
-                .assess(request.employeeId(),start,end);
+        var state=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),employee==null?List.of():List.of(employee),start,end,null)
+                .assess(employee,start,end);
         if(state.available())throw new ApplicationException(HttpStatus.CONFLICT,"Slot is available and can be reserved directly");
         if(!state.status().occupied())throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,state.reason());
-        WaitlistEntry entry=new WaitlistEntry();entry.setCustomerId(customer.id());entry.setEmployeeId(request.employeeId());
+        WaitlistEntry entry=new WaitlistEntry();entry.setCustomerId(customer.id());entry.setEmployeeId(employee);
         entry.setServiceId(request.serviceId());entry.setDesiredStart(start);entry.setDesiredEnd(end);
         // Keep an explicit resource only when requested; location preferences remain flexible for legacy/API clients.
         entry.setResourceId(request.resourceId());entry.setLocationId(request.resourceId()==null?request.locationId():state.locationId());
@@ -259,7 +261,7 @@ public class WaitlistService {
     }
 
     private void matchBatch(List<WaitlistEntry> waiting,Instant now) {
-        Set<UUID> employeeIds=waiting.stream().map(WaitlistEntry::getEmployeeId).collect(Collectors.toSet());
+        Set<UUID> employeeIds=waiting.stream().map(WaitlistEntry::getEmployeeId).filter(Objects::nonNull).collect(Collectors.toSet());
         Set<UUID> activeEmployees=users.findAllById(employeeIds).stream().filter(v->v.isActive()&&!v.isDeleted()&&v.getRole()==Role.EMPLOYEE)
                 .map(User::getId).collect(Collectors.toSet());
         Map<UUID,CatalogItem> services=catalog.findAllById(waiting.stream().map(WaitlistEntry::getServiceId).collect(Collectors.toSet())).stream()
@@ -268,20 +270,23 @@ public class WaitlistService {
         Map<String,BookingAvailabilityPolicy.Snapshot> snapshots=new HashMap<>();
         for(WaitlistEntry entry:waiting) {
             entityManager.refresh(entry,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-            if(entry.getStatus()!=WaitlistStatus.WAITING||!activeEmployees.contains(entry.getEmployeeId())||!services.containsKey(entry.getServiceId()))continue;
+            if(entry.getStatus()!=WaitlistStatus.WAITING||!services.containsKey(entry.getServiceId()))continue;
             try {
                 CatalogItem service=services.get(entry.getServiceId());
+                boolean gaming=gamingScope(service.getId(),entry.getResourceId(),entry.getLocationId(),entry.getAreaId());
+                UUID employee=gaming?null:entry.getEmployeeId();
+                if(!gaming&&!activeEmployees.contains(employee))continue;
                 Instant end=entry.getDesiredStart().plus(service.getDurationMinutes(),ChronoUnit.MINUTES);
                 LocalDate day=entry.getDesiredStart().atZone(workingHours.getBusinessZone()).toLocalDate();
                 String key=entry.getServiceId()+":"+entry.getResourceId()+":"+entry.getLocationId()+":"+entry.getAreaId()+":"+day;
                 var snapshot=snapshots.computeIfAbsent(key,ignored->bookingPolicy.prepare(entry.getServiceId(),entry.getResourceId(),entry.getLocationId(),
                         employeeIds,day.atStartOfDay(workingHours.getBusinessZone()).toInstant(),
                         day.plusDays(1).atStartOfDay(workingHours.getBusinessZone()).toInstant().plus(service.getDurationMinutes(),ChronoUnit.MINUTES),null,null,entry.getAreaId()));
-                var state=snapshot.assess(entry.getEmployeeId(),entry.getDesiredStart(),end);
+                var state=snapshot.assess(employee,entry.getDesiredStart(),end);
                 if(!state.available())continue;
                 UUID resourceId=state.resource()==null?null:state.resource().id();
-                if(offers.overlappingOffers(entry.getEmployeeId(),resourceId,entry.getDesiredStart(),end,now)>0)continue;
-                WaitlistOffer offer=new WaitlistOffer();offer.setEntry(entry);offer.setEmployeeId(entry.getEmployeeId());
+                if(offers.overlappingOffers(employee,resourceId,entry.getDesiredStart(),end,now)>0)continue;
+                WaitlistOffer offer=new WaitlistOffer();offer.setEntry(entry);offer.setEmployeeId(employee);
                 offer.setResourceId(resourceId);offer.setExpiresAt(now.plus(OFFER_TTL));offer.setStatus(WaitlistOfferStatus.OFFERED);offer.setActiveKey(entry.getId());
                 entry.setDesiredEnd(end);entry.setStatus(WaitlistStatus.OFFERED);entry.setStatusChangedAt(now);offers.saveAndFlush(offer);
                 history.record(entry,"OFFER_CREATED",null,offer.getId(),null);
@@ -318,21 +323,22 @@ public class WaitlistService {
         users.findById(id).filter(value->value.getRole()==Role.CUSTOMER&&value.isActive()&&!value.isDeleted())
             .orElseThrow(()->new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Customer is not available for booking"));
     }
-    private BookingAvailabilityPolicy.Assessment validateManaged(AuthenticatedUser actor,ManageWaitlistRequest request) {
+    private record ManagedMatch(UUID employee, BookingAvailabilityPolicy.Assessment assessment) {}
+
+    private ManagedMatch validateManaged(AuthenticatedUser actor,ManageWaitlistRequest request) {
         CatalogItem service=requireService(request.serviceId());
-        if(!userService.isActiveEmployee(request.employeeId()))
-            throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Selected user is not an active employee");
+        UUID employee=bookingEmployee(request.employeeId(),service.getId(),request.resourceId(),request.locationId(),request.areaId());
         Instant start=request.desiredStart(),end=start.plus(service.getDurationMinutes(),ChronoUnit.MINUTES);
         if(!start.isAfter(clock.instant()))throw new ApplicationException(HttpStatus.BAD_REQUEST,"Waitlist time must be in the future");
         resourceService.requireBookingArea(request.areaId(),request.locationId());
         if(request.areaId()!=null&&request.locationId()==null)
             throw new ApplicationException(HttpStatus.BAD_REQUEST,"Location is required for an area preference");
-        accessPolicy.requireUpdate(actor,request.employeeId(),request.serviceId(),request.locationId(),request.areaId(),request.resourceId());
-        var state=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),List.of(request.employeeId()),
-                start,end,null,null,request.areaId()).assess(request.employeeId(),start,end);
+        accessPolicy.requireUpdate(actor,employee,request.serviceId(),request.locationId(),request.areaId(),request.resourceId());
+        var state=bookingPolicy.prepare(service.getId(),request.resourceId(),request.locationId(),employee==null?List.of():List.of(employee),
+                start,end,null,null,request.areaId()).assess(employee,start,end);
         if(state.available())throw new ApplicationException(HttpStatus.CONFLICT,"Slot is available and can be reserved directly");
         if(!state.status().occupied())throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,state.reason());
-        return state;
+        return new ManagedMatch(employee,state);
     }
     private void requireSourceScope(AuthenticatedUser actor,WaitlistEntry entry) {
         accessPolicy.requireUpdate(actor,entry.getEmployeeId(),entry.getServiceId(),entry.getLocationId(),entry.getAreaId(),entry.getResourceId());
@@ -344,16 +350,17 @@ public class WaitlistService {
         if(version==null||!Objects.equals(entry.getVersion(),version))
             throw new ApplicationException(HttpStatus.CONFLICT,"Waitlist entry was changed; refresh and try again");
     }
-    private void applyManaged(WaitlistEntry entry,ManageWaitlistRequest request,BookingAvailabilityPolicy.Assessment state) {
-        entry.setEmployeeId(request.employeeId());entry.setServiceId(request.serviceId());entry.setResourceId(request.resourceId());
-        entry.setLocationId(request.resourceId()==null?request.locationId():state.locationId());entry.setAreaId(request.areaId());
+    private void applyManaged(WaitlistEntry entry,ManageWaitlistRequest request,ManagedMatch state) {
+        entry.setEmployeeId(state.employee());
+        entry.setServiceId(request.serviceId());entry.setResourceId(request.resourceId());
+        entry.setLocationId(request.resourceId()==null?request.locationId():state.assessment().locationId());entry.setAreaId(request.areaId());
         entry.setDesiredStart(request.desiredStart());
         entry.setDesiredEnd(request.desiredStart().plus(requireService(request.serviceId()).getDurationMinutes(),ChronoUnit.MINUTES));
         entry.setInternalNote(request.internalNote()==null||request.internalNote().isBlank()?null:request.internalNote().trim());
     }
-    private String managedKey(UUID customer,ManageWaitlistRequest request,BookingAvailabilityPolicy.Assessment state) {
-        String key=activeKey(customer,new CreateWaitlistRequest(request.serviceId(),request.employeeId(),request.resourceId(),
-                request.desiredStart(),request.resourceId()==null?request.locationId():state.locationId()));
+    private String managedKey(UUID customer,ManageWaitlistRequest request,ManagedMatch state) {
+        String key=activeKey(customer,new CreateWaitlistRequest(request.serviceId(),state.employee(),request.resourceId(),
+                request.desiredStart(),request.resourceId()==null?request.locationId():state.assessment().locationId()));
         return request.resourceId()==null&&request.areaId()!=null?key+":"+request.areaId():key;
     }
     private void saveManaged(WaitlistEntry entry) {
@@ -368,6 +375,17 @@ public class WaitlistService {
         values.put("desiredStart",entry.getDesiredStart());values.put("desiredEnd",entry.getDesiredEnd());
         values.put("status",entry.getStatus());values.put("queueEnteredAt",entry.getQueueEnteredAt());
         values.put("internalNote",entry.getInternalNote());values.put("consentAt",entry.getConsentAt());return values;
+    }
+    private boolean gamingScope(UUID service,UUID resource,UUID location,UUID area) {
+        var candidates=resourceService.bookingCandidates(service,resource,location,area);
+        return !candidates.isEmpty() && candidates.stream()
+                .allMatch(item->item.getType().isGaming());
+    }
+    private UUID bookingEmployee(UUID employee,UUID service,UUID resource,UUID location,UUID area) {
+        if (gamingScope(service,resource,location,area)) return null;
+        if (employee==null||!userService.isActiveEmployee(employee))
+            throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Selected user is not an active employee");
+        return employee;
     }
     private CatalogItem requireService(UUID id) {
         CatalogItem item=catalogService.getActiveById(id);

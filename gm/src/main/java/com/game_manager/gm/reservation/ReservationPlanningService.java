@@ -46,10 +46,17 @@ public class ReservationPlanningService {
         int duration = resources.reservationDuration(service, durationMinutes);
         Set<UUID> allowed = access.allResources(actor) ? null : access.assignedResources(actor);
         if (resourceId != null) access.requireManage(actor, resourceId, Permission.RESERVATION_CREATE);
-        List<User> employees = employeeId == null ? users.findByRoleAndActiveTrueAndDeletedAtIsNull(Role.EMPLOYEE)
+        var candidates = resources.bookingCandidates(serviceId,resourceId,locationId,areaId).stream()
+                .filter(candidate -> allowed == null || allowed.contains(candidate.getId())).toList();
+        boolean gaming = !candidates.isEmpty() && candidates.stream().allMatch(
+                value -> value.getType().isGaming());
+        List<User> employees = gaming ? List.of() : employeeId == null
+                ? users.findByRoleAndActiveTrueAndDeletedAtIsNull(Role.EMPLOYEE)
                 : List.of(users.findById(employeeId).filter(value -> value.getRole() == Role.EMPLOYEE && value.isActive() && !value.isDeleted())
                         .orElseThrow(() -> new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY, "Selected user is not an active employee")));
-        employees = employees.stream().sorted(Comparator.comparing(User::getId)).toList();
+        List<UUID> employeeOptions = new ArrayList<>(employees.stream().map(User::getId).sorted().toList());
+        if (candidates.stream().anyMatch(value -> value.getType().isGaming()))
+            employeeOptions.add(null);
         ZoneId zone = hours.getBusinessZone();
         Instant dayStart = date.atStartOfDay(zone).toInstant();
         UUID actualLocation = locationId;
@@ -70,20 +77,20 @@ public class ReservationPlanningService {
                 dayStart,snapshotTo,allowed,null,areaId);
         BookingAvailabilityPolicy.Assessment chosen = null;
         UUID chosenEmployee = null;
-        if (start != null) for (User employee : employees) {
-            var state = snapshot.assess(employee.getId(),start,end);
-            if (chosen == null || state.available()) { chosen = state; chosenEmployee = employee.getId(); }
+        if (start != null) for (UUID employee : employeeOptions) {
+            var state = snapshot.assess(employee,start,end);
+            if (chosen == null || state.available()) { chosen = state; chosenEmployee = assignedEmployee(employee,state); }
             if (state.available()) break;
         }
-        List<Alternative> alternatives = alternatives(snapshot,employees,dayStart,dayEnd,start,duration);
+        List<Alternative> alternatives = alternatives(snapshot,employeeOptions,dayStart,dayEnd,start,duration);
         // If the selected day is full/closed, use the existing availability search horizon.
-        if (alternatives.isEmpty() && !employees.isEmpty() && start != null && (chosen == null || !chosen.available() && !List.of(
+        if (alternatives.isEmpty() && !employeeOptions.isEmpty() && start != null && (chosen == null || !chosen.available() && !List.of(
                 "No compatible bookable resource", "Station is unavailable for booking", "Resource or location is inactive or not bookable").contains(Objects.toString(chosen.reason(),"")))) {
             Instant nextDay = date.plusDays(1).atStartOfDay(zone).toInstant();
             Instant through = date.plusDays(BookingAvailabilityPolicy.MAX_RANGE_DAYS).atStartOfDay(zone).toInstant();
             var future = booking.prepare(serviceId,resourceId,locationId,employees.stream().map(User::getId).toList(),
                     nextDay,through.plusSeconds(duration*60L),allowed,null,areaId);
-            alternatives = alternatives(future,employees,nextDay,through,start,duration);
+            alternatives = alternatives(future,employeeOptions,nextDay,through,start,duration);
         }
         List<DayInterval> intervals = List.of();
         if (resourceId != null) {
@@ -101,18 +108,23 @@ public class ReservationPlanningService {
                 chosen == null || chosen.resource()==null ? null : chosen.resource().id(),chosenEmployee,intervals,alternatives);
     }
 
+    private UUID assignedEmployee(UUID employee, BookingAvailabilityPolicy.Assessment state) {
+        return state.resource() != null && state.resource().type().isGaming()
+                ? null : employee;
+    }
+
     private record Range(Instant start,Instant end) {}
 
-    private List<Alternative> alternatives(BookingAvailabilityPolicy.Snapshot snapshot,List<User> employees,
+    private List<Alternative> alternatives(BookingAvailabilityPolicy.Snapshot snapshot,List<UUID> employees,
             Instant from,Instant to,Instant after,int duration) {
         List<Alternative> result = new ArrayList<>();
         for (Instant candidate : snapshot.starts(from,to,15)) {
             if (!candidate.isAfter(clock.instant()) || after != null && candidate.isBefore(after)) continue;
             Instant end = candidate.plusSeconds(duration*60L);
-            for (User employee : employees) {
-                var state = snapshot.assess(employee.getId(),candidate,end);
+            for (UUID employee : employees) {
+                var state = snapshot.assess(employee,candidate,end);
                 if (state.available()) {
-                    result.add(new Alternative(candidate,end,state.resource()==null?null:state.resource().id(),employee.getId()));
+                    result.add(new Alternative(candidate,end,state.resource()==null?null:state.resource().id(),assignedEmployee(employee,state)));
                     break;
                 }
             }

@@ -35,6 +35,7 @@ export function stationConnection(station: GamingStationCard) {
 
 export function stationMessage(station: GamingStationCard) {
   switch (station.status) {
+    case 'RESERVED': return 'Računar čeka klijenta sa rezervacijom.'
     case 'WAITING_FOR_LOGIN': return 'Računar je dodeljen. Odbrojavanje počinje nakon prijave na Windows Client.'
     case 'CLIENT_ERROR': return 'Client prijavljuje problem. Proverite dijagnostiku pre nove sesije.'
     case 'PREPARATION_REQUIRED': return 'Proverite Windows profil i privatnost pre narednog korisnika.'

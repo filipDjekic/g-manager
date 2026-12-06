@@ -5,12 +5,19 @@ import { reservationApi } from '../api/reservationApi'
 import { Button } from '../components/ui'
 import { queryKeys } from '../query/queryKeys'
 import type { Reservation, ReservationDetailAction } from '../types/reservation.types'
+import { useAuthStore } from '../auth/authStore'
+import { hasCapability } from '../auth/capabilities'
+import { reservationArrival } from './reservationArrival'
 import { reservationActionLabels } from './ReservationIcon.model'
 
-export function ReservationRowActions({ reservation, disabled, onAction }: {
-  reservation: Reservation; disabled: boolean
+export function ReservationRowActions({ reservation, now, disabled, onAction }: {
+  reservation: Reservation; now: number; disabled: boolean
   onAction: (reservation: Reservation, action: ReservationDetailAction | undefined, returnTarget: HTMLButtonElement | null) => void
 }) {
+  const actor = useAuthStore(state => state.user)
+  const arrival = reservationArrival(reservation, now)
+  const canRealize = reservation.canManage && hasCapability(actor, 'GAMING_SESSION_START')
+    && hasCapability(actor, 'RESERVATION_CHANGE_STATUS') && (arrival === 'ready' || arrival === 'late')
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0, maxHeight: 320 })
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null)
@@ -52,6 +59,8 @@ export function ReservationRowActions({ reservation, disabled, onAction }: {
   }, [open])
   const choose = (action?: ReservationDetailAction) => { setOpen(false); onAction(reservation, action, trigger.current) }
   return <>
+    {canRealize && <Button type="button" variant="secondary" disabled={disabled}
+      onClick={event => onAction(reservation, 'REALIZE', event.currentTarget)}>Realizuj rezervaciju</Button>}
     <Button size="small" iconOnly ref={trigger} type="button" variant="ghost" className="reservations-row-menu-trigger" disabled={disabled}
       aria-label={`Akcije rezervacije: ${reservation.customerName ?? 'Klijent'}`} aria-haspopup="menu" aria-expanded={open}
       aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>⋯</Button>

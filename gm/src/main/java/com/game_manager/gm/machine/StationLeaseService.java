@@ -24,7 +24,7 @@ package com.game_manager.gm.machine;import static com.game_manager.gm.machine.dt
    active?"ACTIVE":"LOCK",updates.directive(machine.stationId()),active?session.getBillingMode().name():null,
    active?session.getStartedAt():null,null,null,timed?(session.getEndsAt().equals(session.getAccessUntil())?"BOUNDARY":"TIME"):null,
    timed?time.balance(session.getCustomerId()):null,waiting==null?null:UUID.fromString(waiting.get("id").toString()),
-   waiting==null?null:((java.sql.Timestamp)waiting.get("expires_at")).toInstant());
+   waiting==null?null:((java.sql.Timestamp)waiting.get("expires_at")).toInstant(),timed?session.getAccessUntil():null);
   try {
    byte[] bytes=json.writeValueAsBytes(payload);enforcement.leaseIssued(machine,leaseId,payload.sessionId(),expires,configVersion,cursor);
    return new SignedSessionLease(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes),"Ed25519",signer.keyId(),signer.sign(bytes));

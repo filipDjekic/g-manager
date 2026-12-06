@@ -43,6 +43,14 @@ public class ResourceAccessService {
                 actor.id().toString()));
     }
 
+    public Set<UUID> assignedStaff(UUID resourceId) {
+        if (resourceId == null) return Set.of();
+        return new LinkedHashSet<>(jdbc.query("""
+                SELECT a.user_id FROM user_resource_assignments a JOIN users u ON u.id=a.user_id
+                WHERE a.resource_id=? AND a.active=TRUE AND u.active=TRUE AND u.deleted_at IS NULL
+                """, (row,index) -> UUID.fromString(row.getString(1)),resourceId.toString()));
+    }
+
     public boolean canManage(AuthenticatedUser actor, UUID resourceId) {
         return canManage(actor, resourceId, assignedResources(actor));
     }

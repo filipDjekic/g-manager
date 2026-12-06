@@ -11,5 +11,6 @@ public record ReservationSummaryResponse(
         LocalDate upcomingThrough,
         LocalDate customersFrom,
         LocalDate customersTo,
-        String timezone) {
+        String timezone,
+        java.time.Instant serverTime) {
 }

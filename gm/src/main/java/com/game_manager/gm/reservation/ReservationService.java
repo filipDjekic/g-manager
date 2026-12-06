@@ -67,6 +67,8 @@ public class ReservationService {
     private final AuditHistoryReader auditHistoryReader;
     private final OutboxWriter outboxWriter;
     private final Clock clock;
+    private final GamingReservationLifecycle gamingLifecycle;
+    @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
     private final ResourceManagementService resourceService;
     private final com.game_manager.gm.resource.ResourceAccessService resourceAccess;
 
@@ -113,7 +115,6 @@ public class ReservationService {
                 && request.resourceId()==null && !resourceService.requiresResource(request.serviceId());
         if(actor.role()==Role.EMPLOYEE && !ownNonPhysical) resourceAccess.requireManageForUpdate(actor,
                 request.resourceId()==null ? allowed : java.util.Collections.singletonList(request.resourceId()),Permission.RESERVATION_CREATE);
-        User employee = selectEmployee(request.employeeId(), request.startTime(), endTime);
         PhysicalResource resource = resourceService.selectForBooking(request.serviceId(), request.resourceId(),
                 request.locationId(), request.startTime(), endTime,allowed,request.areaId());
         if (actor.role()!=Role.CUSTOMER && !ownNonPhysical) resourceAccess.requireManageForUpdate(actor,
@@ -124,7 +125,8 @@ public class ReservationService {
 
         Reservation reservation = new Reservation();
         reservation.setCustomerId(customerId);
-        reservation.setEmployeeId(employee.getId());
+        boolean gaming = resource != null && resource.getType().isGaming();
+        if (!gaming) reservation.setEmployeeId(selectEmployee(request.employeeId(), request.startTime(), endTime).getId());
         reservation.setServiceId(request.serviceId());
         if (resource != null) {
             reservation.setResourceId(resource.getId());
@@ -134,11 +136,20 @@ public class ReservationService {
         reservation.setRecurrenceSeriesId(recurrenceSeriesId);
         reservation.setStartTime(request.startTime());
         reservation.setEndTime(endTime);
-        reservation.setStatus(ReservationStatus.PENDING);
+        boolean confirmed = actor.role() != Role.CUSTOMER
+                && RolePermissions.has(actor.role(), Permission.RESERVATION_CHANGE_STATUS);
+        reservation.setStatus(confirmed ? ReservationStatus.CONFIRMED : ReservationStatus.PENDING);
         reservation.setNote(normalizeNote(request.note()));
         Reservation saved = reservationRepository.saveAndFlush(reservation);
+        auditWriter.write("RESERVATION_CREATED", "RESERVATION", saved.getId(), null,
+                Map.of("status", saved.getStatus().name()), null, AuditVisibility.MANAGEMENT);
+        if (confirmed) auditWriter.write("RESERVATION_STATUS_CHANGED", "RESERVATION", saved.getId(),
+                Map.of("status", ReservationStatus.PENDING.name()), Map.of("status", saved.getStatus().name()),
+                null, AuditVisibility.MANAGEMENT);
         outboxWriter.write(DomainEventType.RESERVATION_CREATED, "RESERVATION", saved.getId(),
                 java.util.Map.of("status", saved.getStatus().name()));
+        if (confirmed) outboxWriter.write(DomainEventType.RESERVATION_STATUS_CHANGED, "RESERVATION", saved.getId(),
+                Map.of("previousStatus", ReservationStatus.PENDING.name(), "status", saved.getStatus().name()));
         return response(saved);
     }
 
@@ -256,7 +267,7 @@ public class ReservationService {
         return new ReservationSummaryResponse(reservationRepository.count(todayFilter),
                 reservationRepository.count(upcoming), reservationRepository.countDistinctCustomers(customerPeriod),
                 reservationRepository.count(todayFilter.and(ReservationSpecifications.hasStatus(ReservationStatus.CANCELLED))),
-                today, today.plusDays(6), customersFrom, customersTo, zone.getId());
+                today, today.plusDays(6), customersFrom, customersTo, zone.getId(), now);
     }
 
     @Transactional(readOnly = true)
@@ -289,6 +300,22 @@ public class ReservationService {
                 .and(ReservationSpecifications.hasStatus(status))
                 .and((root,query,builder) -> builder.greaterThan(root.get("endTime"),from.atStartOfDay(zone).toInstant()))
                 .and(ReservationSpecifications.startsBefore(to.plusDays(1).atStartOfDay(zone).toInstant()));
+        return calendarRows(filter);
+    }
+
+    @Transactional(readOnly=true)
+    @PreAuthorize("hasAuthority('RESERVATION_READ_ALL')")
+    public List<CalendarReservationResponse> workdayAppointments(LocalDate day) {
+        var actor = currentUserProvider.requireCurrentUser();
+        var zone = workingHoursService.getBusinessZone();
+        var gaming = scopeFilter(ReservationScope.MANAGEABLE,null,null).and(ReservationSpecifications.gamingResource());
+        var filter = ReservationSpecifications.hasEmployee(actor.id()).or(gaming)
+                .and((root,query,builder) -> builder.greaterThan(root.get("endTime"),day.atStartOfDay(zone).toInstant()))
+                .and(ReservationSpecifications.startsBefore(day.plusDays(1).atStartOfDay(zone).toInstant()));
+        return calendarRows(filter);
+    }
+
+    private List<CalendarReservationResponse> calendarRows(Specification<Reservation> filter) {
         List<Reservation> values=reservationRepository.findAll(filter,org.springframework.data.domain.Sort.by("startTime"));
         return responses(values).values().stream().sorted(java.util.Comparator.comparing(ReservationResponse::startTime))
                 .map(value -> new CalendarReservationResponse(value.id(),value.employeeId(),value.employeeName(),
@@ -313,14 +340,13 @@ public class ReservationService {
 
         User customer = userRepository.findById(reservation.getCustomerId())
                 .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND, "Customer not found"));
-        User employee = userRepository.findById(reservation.getEmployeeId())
-                .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND, "Employee not found"));
+        User employee = reservation.getEmployeeId() == null ? null : userRepository.findById(reservation.getEmployeeId()).orElse(null);
         CatalogReference service = catalogService.getReferences(Set.of(reservation.getServiceId())).get(reservation.getServiceId());
         if (service == null) throw new ApplicationException(HttpStatus.NOT_FOUND,"Catalog item not found");
         boolean canManage=canManageReservation(actor,reservation,resourceService.requiresResource(reservation.getServiceId()),resourceAccess.assignedResources(actor));
         boolean readOnly=actor.role()==Role.EMPLOYEE && !canManage;
-        List<ReservationStatus> actions = transitionPolicy.allowedActions(actor, reservation,
-                resourceService.requiresResource(reservation.getServiceId()),canManage);
+        List<ReservationStatus> actions = allowedActions(actor, reservation,
+                resourceService.requiresResource(reservation.getServiceId()),canManage,resourceService.isManagedGamingStation(reservation.getResourceId()));
         boolean canSeeContact = RolePermissions.has(actor.role(), Permission.USER_LIST);
         List<ReservationHistoryResponse> history = auditHistoryReader
                 .findStatusTransitions("RESERVATION", reservation.getId()).stream()
@@ -330,13 +356,14 @@ public class ReservationService {
         ReservationResponse enriched = response(reservation);
         return new ReservationDetailResponse(
                 reservation.getId(), readOnly ? "Klijent" : customer.getName(), canSeeContact ? customer.getEmail() : null,
-                employee.getName(), service.name(), Math.toIntExact(java.time.Duration.between(reservation.getStartTime(),reservation.getEndTime()).toMinutes()),
+                employee == null ? null : employee.getName(), service.name(), Math.toIntExact(java.time.Duration.between(reservation.getStartTime(),reservation.getEndTime()).toMinutes()),
                 reservation.getStartTime(), reservation.getEndTime(), reservation.getStatus(),
                 readOnly ? null : reservation.getNote(), reservation.getCreatedAt(), reservation.getUpdatedAt(),
                 reservation.getVersion(), actions, history, reservation.getServiceId(), reservation.getLocationId(),
                 enriched.locationName(), reservation.getResourceId(), enriched.resourceCode(),
                 enriched.resourceName(), resourceService.requiresResource(reservation.getServiceId()),
-                transitionPolicy.canAssignResource(actor,reservation),canManage,readOnly,canEdit(actor,reservation,canManage));
+                transitionPolicy.canAssignResource(actor,reservation),canManage,readOnly,canEdit(actor,reservation,canManage),
+                enriched.arrivalDeadline(),enriched.waitingForLogin(),clock.instant());
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -348,6 +375,15 @@ public class ReservationService {
                 .orElseThrow(() -> new ApplicationException(
                         HttpStatus.NOT_FOUND, "Reservation not found"));
         if(actor.role()!=Role.CUSTOMER) requireReservationManagement(actor,reservation,reservation.getResourceId());
+        if (reservation.getResourceId() != null) resourceService.lockResource(reservation.getResourceId());
+        var priorResource = reservation.getResourceId();
+        boolean gaming = resourceService.isGamingResource(priorResource);
+        if (!gaming && request.status() == ReservationStatus.CONFIRMED) lockReservationEmployee(reservation);
+        entityManager.refresh(reservation, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (!java.util.Objects.equals(priorResource, reservation.getResourceId()))
+            throw new ApplicationException(HttpStatus.CONFLICT, "Reservation resource changed");
+        if (resourceService.isManagedGamingStation(reservation.getResourceId()) && request.status() == ReservationStatus.COMPLETED)
+            throw new ApplicationException(HttpStatus.CONFLICT, "Gaming reservations complete with their session");
         requireVersion(reservation, request.version());
         transitionPolicy.requireTransition(actor, reservation, request.status(), request.reason(),
                 resourceService.requiresResource(reservation.getServiceId()),canManageReservation(actor,reservation,
@@ -355,12 +391,8 @@ public class ReservationService {
         ReservationStatus previousStatus = reservation.getStatus();
 
         if (request.status() == ReservationStatus.CONFIRMED) {
-            userRepository.findByIdForUpdate(reservation.getEmployeeId())
-                    .orElseThrow(() -> new ApplicationException(
-                            HttpStatus.NOT_FOUND, "Employee not found"));
-            availabilityPolicy.requireAvailableForUpdate(
-                    reservation.getEmployeeId(), reservation.getStartTime(),
-                    reservation.getEndTime(), reservation.getId());
+            if (!gaming) availabilityPolicy.requireAvailableForUpdate(reservation.getEmployeeId(),
+                    reservation.getStartTime(),reservation.getEndTime(),reservation.getId());
             if (reservation.getResourceId() != null) {
                 resourceService.lockBookable(reservation.getResourceId(), reservation.getServiceId());
                 availabilityPolicy.requireResourceAvailableForUpdate(reservation.getResourceId(),
@@ -368,6 +400,8 @@ public class ReservationService {
             }
         }
 
+        if (gaming && request.status() == ReservationStatus.CANCELLED)
+            reservationRepository.cancelWaitingAssignments(id.toString());
         reservation.setStatus(request.status());
         Reservation saved = reservationRepository.saveAndFlush(reservation);
         auditWriter.write("RESERVATION_STATUS_CHANGED", "RESERVATION", id,
@@ -390,9 +424,12 @@ public class ReservationService {
         resourceAccess.requireManageForUpdate(actor,java.util.Arrays.asList(reservation.getResourceId(),request.resourceId()),Permission.RESERVATION_CHANGE_STATUS);
         requireVersion(reservation,request.version());
         transitionPolicy.requireResourceAssignment(actor,reservation);
-        userRepository.findByIdForUpdate(reservation.getEmployeeId())
-                .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND,"Employee not found"));
         PhysicalResource resource = resourceService.lockBookable(request.resourceId(),reservation.getServiceId());
+        entityManager.refresh(reservation, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        requireVersion(reservation,request.version());
+        transitionPolicy.requireResourceAssignment(actor,reservation);
+        if (!resource.getType().isGaming())
+            lockEmployeeAvailability(reservation, reservation.getStartTime(), reservation.getEndTime());
         UUID locationId = resourceService.locationId(resource);
         workingHoursService.validateWithinWorkingHours(locationId,reservation.getStartTime(),reservation.getEndTime());
         availabilityPolicy.requireResourceAvailableForUpdate(resource.getId(),reservation.getStartTime(),
@@ -421,9 +458,6 @@ public class ReservationService {
                 : start.plus(resourceService.reservationDuration(catalogService.getActiveById(value.getServiceId()),request.durationMinutes()),ChronoUnit.MINUTES);
         if(target==null && resourceService.requiresResource(value.getServiceId()))
             throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Assign a compatible physical resource before editing");
-        userRepository.findByIdForUpdate(value.getEmployeeId())
-                .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND,"Employee not found"));
-        availabilityPolicy.requireAvailableForUpdate(value.getEmployeeId(),start,end,id);
         PhysicalResource selected=null;
         Set<UUID> locks=new java.util.TreeSet<>();
         if(value.getResourceId()!=null) locks.add(value.getResourceId());
@@ -431,6 +465,12 @@ public class ReservationService {
         for(UUID resourceId:locks){
             PhysicalResource locked=resourceId.equals(target)?resourceService.lockBookable(resourceId,value.getServiceId()):resourceService.lockResource(resourceId);
             if(resourceId.equals(target)) selected=locked;
+        }
+        entityManager.refresh(value, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        requireVersion(value,request.version());
+        if (selected == null || !selected.getType().isGaming()) {
+            if (value.getEmployeeId() == null) value.setEmployeeId(selectEmployee(null,start,end).getId());
+            else lockEmployeeAvailability(value,start,end);
         }
         // Resource mutexes also serialize this check with session start.
         if(reservationRepository.activeSessionCount(id.toString())>0)
@@ -464,6 +504,24 @@ public class ReservationService {
     }
 
 
+    private void lockEmployeeAvailability(Reservation reservation, Instant start, Instant end) {
+        lockReservationEmployee(reservation);
+        availabilityPolicy.requireAvailableForUpdate(reservation.getEmployeeId(),start,end,reservation.getId());
+    }
+
+    private void lockReservationEmployee(Reservation reservation) {
+        if (reservation.getEmployeeId() == null)
+            throw new ApplicationException(HttpStatus.CONFLICT, "An employee is required for this service");
+        userRepository.findByIdForUpdate(reservation.getEmployeeId())
+                .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND, "Employee not found"));
+    }
+
+    private List<ReservationStatus> allowedActions(AuthenticatedUser actor, Reservation value,
+            boolean required, boolean canManage, boolean gaming) {
+        return transitionPolicy.allowedActions(actor,value,required,canManage).stream()
+                .filter(action -> !gaming || action != ReservationStatus.COMPLETED).toList();
+    }
+
     private boolean canEdit(AuthenticatedUser actor,Reservation value,boolean canManage) {
         return actor.role()!=Role.CUSTOMER && canManage && value.getStartTime().isAfter(clock.instant())
                 && (value.getStatus()==ReservationStatus.PENDING || value.getStatus()==ReservationStatus.CONFIRMED);
@@ -496,16 +554,25 @@ public class ReservationService {
         var services=catalogService.getReferences(values.stream().map(Reservation::getServiceId).collect(Collectors.toSet()));
         var requirements=resourceService.resourceRequirements(values.stream().map(Reservation::getServiceId).collect(Collectors.toSet()));
         var users=userRepository.findAllById(values.stream().flatMap(v -> java.util.stream.Stream.of(v.getEmployeeId(),v.getCustomerId()))
-                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(User::getId,Function.identity()));
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet())).stream().collect(Collectors.toMap(User::getId,Function.identity()));
+        var confirmedGaming = values.stream().filter(value -> value.getStatus() == ReservationStatus.CONFIRMED)
+                .filter(value -> value.getResourceId() != null && resources.get(value.getResourceId()) != null
+                        && resources.get(value.getResourceId()).type() == com.game_manager.gm.resource.ResourceType.GAMING_PC)
+                .map(value -> value.getId().toString()).toList();
+        var waiting = confirmedGaming.isEmpty() ? Set.<String>of() :
+                Set.copyOf(reservationRepository.waitingReservationIds(confirmedGaming,clock.instant()));
         Map<UUID,ReservationResponse> result=new java.util.LinkedHashMap<>();
         for(Reservation value:values){
             boolean canManage=canManageReservation(actor,value,requirements.get(value.getServiceId()),assigned);
             boolean readOnly=actor.role()==Role.EMPLOYEE&&!canManage;
-            result.put(value.getId(),ReservationResponse.from(value,value.getResourceId()==null?null:resources.get(value.getResourceId()),value.getLocationId()==null?null:locations.get(value.getLocationId()),
+            var resource = value.getResourceId() == null ? null : resources.get(value.getResourceId());
+            boolean gaming = resource != null && resource.type() == com.game_manager.gm.resource.ResourceType.GAMING_PC;
+            result.put(value.getId(),ReservationResponse.from(value,resource,value.getLocationId()==null?null:locations.get(value.getLocationId()),
                     requirements.get(value.getServiceId()),services.get(value.getServiceId()).name(),
-                    readOnly ? "Klijent" : users.get(value.getCustomerId()).getName(),users.get(value.getEmployeeId()).getName(),
+                    readOnly ? "Klijent" : users.get(value.getCustomerId()).getName(),value.getEmployeeId()==null ? null : users.get(value.getEmployeeId()).getName(),
                     canManage,readOnly,canEdit(actor,value,canManage),
-                    transitionPolicy.allowedActions(actor,value,requirements.get(value.getServiceId()),canManage)));
+                    allowedActions(actor,value,requirements.get(value.getServiceId()),canManage,gaming),
+                    gaming ? gamingLifecycle.arrivalDeadline(value) : null,waiting.contains(value.getId().toString())));
         }
         return result;
     }
@@ -638,7 +705,9 @@ public class ReservationService {
     @Transactional(readOnly = true)
     public java.util.Optional<ReservationNotificationContext> notificationContext(UUID id) {
         return reservationRepository.findById(id).map(value -> new ReservationNotificationContext(
-                value.getCustomerId(), value.getEmployeeId(), value.getStatus()));
+                value.getCustomerId(), value.getEmployeeId(), value.getStatus(),
+                resourceService.isGamingResource(value.getResourceId()) ? resourceAccess.assignedStaff(value.getResourceId())
+                        : value.getEmployeeId()==null ? Set.of() : Set.of(value.getEmployeeId())));
     }
 
     @Transactional(readOnly = true)

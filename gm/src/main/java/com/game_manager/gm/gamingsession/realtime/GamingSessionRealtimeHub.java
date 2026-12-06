@@ -6,6 +6,7 @@ import com.game_manager.gm.gamingsession.GamingSessionLocationPolicy;
 import com.game_manager.gm.gamingsession.GamingSessionRepository;
 import java.io.IOException;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -42,10 +43,13 @@ public class GamingSessionRealtimeHub {
     public void send(GamingSessionEvent event) {
         if (clients.isEmpty()) return;
         var session = sessions.findById(event.sessionId()).orElse(null);
-        if (session == null) return;
+        if (session != null) sendToStationScope(event,session.getResourceId());
+    }
+
+    void sendToStationScope(GamingSessionEvent event, UUID stationId) {
         clients.forEach((emitter, subscription) -> {
             if (!access.isValid(subscription, Permission.GAMING_SESSION_READ)) { close(emitter); return; }
-            if (locations.canAccessResource(subscription.actor(), session.getResourceId()))
+            if (locations.canAccessResource(subscription.actor(), stationId))
                 write(emitter, SseEmitter.event().id(event.eventId().toString()).name("gaming-session").data(event));
         });
     }

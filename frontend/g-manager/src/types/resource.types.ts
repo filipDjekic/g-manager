@@ -23,3 +23,8 @@ export interface LocationFloorPlan { locationId:string;version:number;geometry:F
 export type ResourcePosition=Pick<ResourceView,'id'|'version'|'x'|'y'|'width'|'height'|'rotation'>
 export interface FloorPlanInput { version:number;geometry:FloorPlanGeometry;areaVersions:Pick<AreaView,'id'|'version'>[];resourcePositions:ResourcePosition[] }
 export interface FloorPlanSaveResult extends LocationFloorPlan { resourcePositions:ResourcePosition[] }
+
+
+export function isGamingResource(type: ResourceType) {
+  return type === 'GAMING_PC' || type === 'PLAYSTATION' || type === 'SIMULATOR'
+}

@@ -69,6 +69,8 @@
 .gm-calendar-time-event { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: var(--space-half); height: 50px; min-height: 0; min-width: 0; padding: var(--space-1) var(--space-2); border: 1px solid color-mix(in srgb, var(--event-color) 55%, var(--color-border)); border-left: 3px solid var(--event-color); border-radius: var(--radius-sm); text-align: start; background: color-mix(in srgb, var(--event-color) 19%, var(--color-surface)); color: var(--color-text); z-index: 2; }
 .gm-calendar-status-pending { --event-color: var(--color-warning); }
 .gm-calendar-status-confirmed { --event-color: var(--color-info); }
+.gm-calendar-status-realized { --event-color: var(--color-success); }
+.gm-calendar-status-no_show { --event-color: var(--color-danger); }
 .gm-calendar-status-rejected { --event-color: var(--color-danger); }
 .gm-calendar-status-cancelled { --event-color: var(--color-text-muted); }
 .gm-calendar-status-completed { --event-color: var(--color-success); }

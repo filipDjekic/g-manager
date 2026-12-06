@@ -1,7 +1,7 @@
 export type ReservationStatus =
-  | 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED' | 'COMPLETED'
+  | 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED' | 'COMPLETED' | 'REALIZED' | 'NO_SHOW'
 
-export type ReservationDetailAction = ReservationStatus | 'EDIT' | 'ASSIGN_RESOURCE'
+export type ReservationDetailAction = ReservationStatus | 'EDIT' | 'ASSIGN_RESOURCE' | 'REALIZE'
 
 export interface MyReservationSummary {
   upcomingReservations: number; todayReservations: number; completedReservations: number
@@ -19,16 +19,17 @@ export interface ReservationSummary {
   customersFrom: string
   customersTo: string
   timezone: string
+  serverTime?: string
 }
 
 export interface Reservation {
   id: string
   serviceName?: string
   customerName?: string
-  employeeName?: string
+  employeeName?: string | null
   allowedActions?: ReservationStatus[]
   customerId: string | null
-  employeeId: string
+  employeeId: string | null
   serviceId: string
   locationId?: string | null
   resourceId?: string | null
@@ -40,6 +41,8 @@ export interface Reservation {
   canManage?: boolean
   readOnly?: boolean
   canEdit?: boolean
+  arrivalDeadline?: string | null
+  waitingForLogin?: boolean
   startTime: string
   endTime: string
   status: ReservationStatus
@@ -60,7 +63,7 @@ export interface ReservationDetail {
   id: string
   customerName: string
   customerContact: string | null
-  employeeName: string
+  employeeName: string | null
   serviceName: string
   durationMinutes: number | null
   startTime: string
@@ -82,7 +85,10 @@ export interface ReservationDetail {
   canManage?: boolean
   readOnly?: boolean
   canEdit?: boolean
+  arrivalDeadline?: string | null
+  waitingForLogin?: boolean
   canAssignResource?: boolean
+  serverTime?: string
 }
 
 export type ReservationScope = 'ALL' | 'MANAGEABLE'
@@ -103,15 +109,14 @@ export interface CreateReservationInput {
 
 export interface ReservationBookingPlan {
   timezone: string; serverTime: string; date: string; startTime: string | null; endTime: string | null
-  available: boolean; reason: string | null; resourceId: string | null; employeeId: string | null
+  available: boolean; reason: string | null; resourceId: string | null; employeeId: string | null | null
   intervals: Array<{ startTime: string; endTime: string; status: 'AVAILABLE' | 'OCCUPIED' | 'CLOSED' | 'UNAVAILABLE' }>
-  alternatives: Array<{ startTime: string; endTime: string; resourceId: string | null; employeeId: string }>
+  alternatives: Array<{ startTime: string; endTime: string; resourceId: string | null; employeeId: string | null }>
 }
 
 export type RecurrenceFrequency = 'WEEKLY' | 'MONTHLY'
 export type RecurrenceConflictPolicy = 'ALL_OR_NOTHING' | 'SKIP_CONFLICTS'
 export interface RecurrenceInput extends CreateReservationInput {
-  employeeId: string
   frequency: RecurrenceFrequency
   interval: number
   occurrences: number
@@ -131,8 +136,8 @@ export interface RecurrenceCreateResult { seriesId: string; created: Reservation
 
 export interface CalendarReservation {
   id: string
-  employeeId: string
-  employeeName: string
+  employeeId: string | null
+  employeeName: string | null
   customerName: string
   serviceName: string
   startTime: string

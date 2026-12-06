@@ -57,9 +57,11 @@ public class GamingOperationsBoardService {
         Map<UUID,User> customers = users.findAllById(latest.values().stream()
                         .map(GamingSession::getCustomerId).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity()));
+        Set<UUID> reserved = time.reservedStations(resourceIds,now);
         List<GamingOperationsBoardResponse.StationCard> cards = visible.stream()
                 .map(station -> card(station, latest.get(station.resourceId()),
-                        latestCommand.get(station.resourceId()),enforcementByStation.get(station.resourceId()), customers, actor, now,ready.getOrDefault(station.resourceId(),true),incoming.contains(station.resourceId()),clientHealth.get(station.resourceId())))
+                        latestCommand.get(station.resourceId()),enforcementByStation.get(station.resourceId()), customers, actor, now,ready.getOrDefault(station.resourceId(),true),incoming.contains(station.resourceId()),
+                        reserved.contains(station.resourceId()),clientHealth.get(station.resourceId())))
                 .toList();
         return new GamingOperationsBoardResponse(now, cards);
     }
@@ -77,7 +79,7 @@ public class GamingOperationsBoardService {
     }
 
     private GamingOperationsBoardResponse.StationCard card(StationOverview station, GamingSession latest,
-            StationCommandSummary latestCommand,com.game_manager.gm.common.scheduling.ClientStatePort.State enforcementState, Map<UUID,User> customers, AuthenticatedUser actor, Instant now,boolean privacyReady,boolean incoming,com.game_manager.gm.common.scheduling.ClientStatePort.Heartbeat health) {
+            StationCommandSummary latestCommand,com.game_manager.gm.common.scheduling.ClientStatePort.State enforcementState, Map<UUID,User> customers, AuthenticatedUser actor, Instant now,boolean privacyReady,boolean incoming,boolean reserved,com.game_manager.gm.common.scheduling.ClientStatePort.Heartbeat health) {
         GamingSession active = latest != null && latest.getStatus() == GamingSessionStatus.ACTIVE ? latest : null;
         boolean stale=station.clientEnabled()&&(station.lastHeartbeatAt()==null||!station.lastHeartbeatAt().plusSeconds(station.offlineGraceSeconds()).isAfter(now));
         GamingStationBoardStatus status = status(station, latest, enforcementState, stale,now,privacyReady,incoming);
@@ -85,21 +87,24 @@ public class GamingOperationsBoardService {
         if(!stale && station.clientEnabled() && health!=null && health.clientErrorCode()!=null && status==GamingStationBoardStatus.AVAILABLE)status=GamingStationBoardStatus.CLIENT_ERROR;
         if(!stale && station.clientEnabled() && (enforcementState==null || !("LOCKED".equals(enforcementState.status()) || "DEVELOPMENT".equals(station.clientMode()) && "DEV_READY".equals(enforcementState.status()))) && status==GamingStationBoardStatus.AVAILABLE)status=GamingStationBoardStatus.CLIENT_ERROR;
         var waiting=time.waiting(station.resourceId());
-        if(waiting!=null && (status==GamingStationBoardStatus.AVAILABLE || status==GamingStationBoardStatus.EXPIRED))status=GamingStationBoardStatus.WAITING_FOR_LOGIN;
+        if (status==GamingStationBoardStatus.AVAILABLE || status==GamingStationBoardStatus.EXPIRED) {
+            if (waiting!=null) status=GamingStationBoardStatus.WAITING_FOR_LOGIN;
+            else if (reserved) status=GamingStationBoardStatus.RESERVED;
+        }
         EnumSet<GamingStationAction> allowed = EnumSet.noneOf(GamingStationAction.class);
         if ((status == GamingStationBoardStatus.AVAILABLE || status == GamingStationBoardStatus.EXPIRED)
                 && (latest == null || latest.getStatus() != GamingSessionStatus.ACTIVE)
-                && privacyReady && !incoming
+                && privacyReady && !incoming && station.clientEnabled()
                 && station.applicationProfileId() != null
                 && RolePermissions.has(actor.role(), Permission.GAMING_SESSION_START))
             allowed.add(GamingStationAction.START);
-        if (status == GamingStationBoardStatus.ACTIVE && active!=null && active.getMoveTargetId()==null && RolePermissions.has(actor.role(), Permission.GAMING_SESSION_EXTEND))
+        if (status == GamingStationBoardStatus.ACTIVE && active!=null && active.getMoveTargetId()==null
+                && active.getBillingMode()==GamingBillingMode.TIME_BALANCE && RolePermissions.has(actor.role(), Permission.GAMING_SESSION_EXTEND))
             allowed.add(GamingStationAction.EXTEND);
         if ((status == GamingStationBoardStatus.ACTIVE||(status==GamingStationBoardStatus.OFFLINE||status==GamingStationBoardStatus.LOCK_PENDING)&&active!=null) && RolePermissions.has(actor.role(), Permission.GAMING_SESSION_TERMINATE))
             allowed.add(GamingStationAction.TERMINATE);
         if ((status==GamingStationBoardStatus.LOCK_PENDING||status==GamingStationBoardStatus.OFFLINE&&(enforcementState==null||!("LOCKED".equals(enforcementState.status()) || "DEVELOPMENT".equals(station.clientMode()) && "DEV_READY".equals(enforcementState.status()))))&&latest!=null&&latest.getStatus()!=GamingSessionStatus.ACTIVE&&RolePermissions.has(actor.role(),Permission.GAMING_SESSION_TERMINATE)){allowed.add(GamingStationAction.FORCE_LOCK);allowed.add(GamingStationAction.CONFIRM_LOCKED);}
         if("DEVELOPMENT".equals(station.clientMode()))allowed.remove(GamingStationAction.CONFIRM_LOCKED);
-        if(active!=null && active.getBillingMode()==GamingBillingMode.TIME_BALANCE && RolePermissions.has(actor.role(),Permission.GAMING_PAYMENT_RECORD))allowed.add(GamingStationAction.EXTEND);
         if(waiting!=null && RolePermissions.has(actor.role(),Permission.GAMING_SESSION_START))allowed.add(GamingStationAction.CANCEL_ASSIGNMENT);
         if(health!=null && health.clientErrorCode()!=null)allowed.remove(GamingStationAction.START);
         User customer = active == null ? waiting==null?null:users.findById(UUID.fromString(waiting.get("customer_id").toString())).orElse(null) : customers.get(active.getCustomerId());

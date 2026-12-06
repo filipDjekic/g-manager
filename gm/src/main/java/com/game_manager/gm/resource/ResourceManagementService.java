@@ -79,6 +79,12 @@ public class ResourceManagementService {
   }
   return result;
  }
+ @Transactional(readOnly=true) public boolean isGamingResource(UUID id){
+  return id!=null&&resources.findById(id).map(v->v.getType().isGaming()).orElse(false);
+ }
+ @Transactional(readOnly=true) public boolean isManagedGamingStation(UUID id){
+  return id!=null&&resources.findById(id).map(v->v.getType()==ResourceType.GAMING_PC).orElse(false);
+ }
  @Transactional(readOnly=true) public boolean requiresResource(UUID serviceId){
   return resourceRequirements(Set.of(serviceId)).get(serviceId);
  }

@@ -50,7 +50,7 @@ export function WaitlistDetailsPanel({ detail, loading, error, fetching, inline,
             <div><dt>ID prijave</dt><dd className="gm-waitlist-id">{entry.id}</dd></div>
             <div><dt>Klijent</dt><dd>{entry.customerName}</dd></div>
             <div><dt>Usluga</dt><dd>{entry.serviceName}<small>{entry.durationMinutes} min{entry.resourceType ? ' · ' + (resourceLabels[entry.resourceType] ?? entry.resourceType) : ''}</small></dd></div>
-            <div><dt>Zaposleni</dt><dd>{entry.employeeName}</dd></div>
+            {!!entry.employeeName && <div><dt>Zaposleni</dt><dd>{entry.employeeName}</dd></div>}
             <div><dt>Lokal</dt><dd>{entry.locationName || 'Bez određenog lokala'}</dd></div>
             <div><dt>Zona</dt><dd>{entry.areaName || 'Bez određene zone'}</dd></div>
             <div><dt>Resurs</dt><dd>{[entry.resourceCode, entry.resourceName].filter(Boolean).join(' · ') || 'Bez određenog resursa'}</dd></div>

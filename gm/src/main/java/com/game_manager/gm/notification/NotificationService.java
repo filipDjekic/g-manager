@@ -50,6 +50,16 @@ public class NotificationService implements OutboxConsumer {
     @Override @Transactional public void consume(OutboxMessage message){
         NotificationType type=mapType(message.eventType()); if(type==null)return;
         Map<String,String> values=payload(message.payload());
+        if (type == NotificationType.RESERVATION_CREATED && "CONFIRMED".equals(values.get("status"))) return;
+        if (type == NotificationType.RESERVATION_STATUS_CHANGED) values.computeIfPresent("status",(key,status) -> switch(status) {
+            case "CONFIRMED" -> "potvrđena";
+            case "REJECTED" -> "odbijena";
+            case "CANCELLED" -> "otkazana";
+            case "REALIZED" -> "u toku";
+            case "COMPLETED" -> "završena";
+            case "NO_SHOW" -> "nedolazak";
+            default -> status;
+        });
         for(Recipient recipient:recipients(type,message.aggregateId())) create(message,type,recipient,values);
     }
 
@@ -139,8 +149,15 @@ public class NotificationService implements OutboxConsumer {
     }
     private List<Recipient> recipients(NotificationType type,UUID aggregateId){return switch(type){
         case SECURITY_SESSION_STARTED,SECURITY_PASSWORD_CHANGED->List.of(new Recipient(aggregateId,null,"/profile"));
-        case RESERVATION_CREATED->reservationService.notificationContext(aggregateId).map(c->List.of(new Recipient(c.employeeId(),SearchResourceType.RESERVATION,"/reservations?focus="+aggregateId))).orElse(List.of());
-        case RESERVATION_STATUS_CHANGED->reservationService.notificationContext(aggregateId).map(c->java.util.stream.Stream.of(c.customerId(),c.employeeId()).distinct().map(id->new Recipient(id,SearchResourceType.RESERVATION,"/my-reservations?focus="+aggregateId)).toList()).orElse(List.of());
+        case RESERVATION_CREATED -> reservationService.notificationContext(aggregateId)
+                .map(context -> context.staffIds().stream().map(id -> new Recipient(id,SearchResourceType.RESERVATION,
+                        "/reservations?focus="+aggregateId)).toList()).orElse(List.of());
+        case RESERVATION_STATUS_CHANGED -> reservationService.notificationContext(aggregateId).map(context -> {
+            var result = new ArrayList<Recipient>();
+            result.add(new Recipient(context.customerId(),SearchResourceType.RESERVATION,"/my-reservations?focus="+aggregateId));
+            context.staffIds().forEach(id -> result.add(new Recipient(id,SearchResourceType.RESERVATION,"/reservations?focus="+aggregateId)));
+            return result;
+        }).orElseGet(ArrayList::new);
         case ORDER_CREATED,ORDER_STATUS_CHANGED->orderService.notificationContext(aggregateId).map(c->List.of(new Recipient(c.customerId(),SearchResourceType.ORDER,"/my-orders?focus="+aggregateId))).orElse(List.of());case REPORT_COMPLETED,WAITLIST_OFFERED,WAITLIST_CANCELLED->List.of();default->List.of();};}
     private NotificationType mapType(String type){return switch(type){case "AUTH_SESSION_STARTED","SESSION_STARTED"->NotificationType.SECURITY_SESSION_STARTED;case "USER_PASSWORD_CHANGED"->NotificationType.SECURITY_PASSWORD_CHANGED;
         case "RESERVATION_CREATED"->NotificationType.RESERVATION_CREATED;case "RESERVATION_STATUS_CHANGED"->NotificationType.RESERVATION_STATUS_CHANGED;case "ORDER_CREATED"->NotificationType.ORDER_CREATED;case "ORDER_STATUS_CHANGED"->NotificationType.ORDER_STATUS_CHANGED;default->null;};}

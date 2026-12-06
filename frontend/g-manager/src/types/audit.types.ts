@@ -2,8 +2,8 @@ import type { Role } from './auth.types'
 
 export interface AuditEvent {
   id: string
-  actorId: string
-  actorRole: Role
+  actorId: string | null
+  actorRole: Role | null
   action: string
   resourceType: string
   resourceId: string

@@ -31,7 +31,8 @@ class GamingOperationsBoardServiceTest {
         var preparation=mock(StationPreparationService.class);when(preparation.ready(any())).thenReturn(true);
         GamingOperationsBoardService service=new GamingOperationsBoardService(preparation,readiness,sessions,commands,users,locations,current,Clock.fixed(NOW,ZoneOffset.UTC),mock(StationCommandWriter.class),enforcement);
 
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"time",timeMock());
+        var time=timeMock();
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"time",time);
         var response=service.board(null);
 
         assertThat(response.serverTime()).isEqualTo(NOW);assertThat(response.stations()).singleElement().satisfies(card->{
@@ -42,6 +43,10 @@ class GamingOperationsBoardServiceTest {
             assertThat(card.commandAvailableAt()).isEqualTo(NOW);
             assertThat(card.commandAcknowledgedAt()).isNull();});
         verify(commands).findLatestSummariesByStationIdIn(List.of(assigned.resourceId()));
+        when(time.reservedStations(List.of(assigned.resourceId()),NOW)).thenReturn(Set.of(assigned.resourceId()));
+        var reserved=service.board(null).stations().getFirst();
+        assertThat(reserved.status()).isEqualTo(GamingStationBoardStatus.RESERVED);
+        assertThat(reserved.allowedActions()).doesNotContain(GamingStationAction.START);
     }
 
     @Test void availableStationRequiresConfirmedEnforcementAndHealthyClientBeforeOfferingStart() {

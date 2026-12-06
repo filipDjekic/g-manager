@@ -68,6 +68,7 @@ BEGIN
     DELETE FROM working_hours_exceptions WHERE location_id LIKE '28000000-0000-0000-0000-%';
     DELETE FROM working_hours WHERE location_id LIKE '28000000-0000-0000-0000-%';
     DELETE FROM user_location_assignments WHERE location_id LIKE '28000000-0000-0000-0000-%';
+    DELETE FROM user_resource_assignments WHERE id LIKE '28400000-0000-0000-0000-%';
     DELETE FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%';
     DELETE FROM areas WHERE id LIKE '28100000-0000-0000-0000-%';
     DELETE FROM locations WHERE id LIKE '28000000-0000-0000-0000-%';
@@ -144,7 +145,17 @@ BEGIN
     ('28300000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004','28000000-0000-0000-0000-000000000001',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('28300000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000005','28000000-0000-0000-0000-000000000002',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
 
+    INSERT INTO user_resource_assignments (id,user_id,resource_id,active,created_at,updated_at,version)
+    SELECT CONCAT('28400000-0000-0000-0000-',RIGHT(id,12)),
+           '10000000-0000-0000-0000-000000000003',id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
+    FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%' AND resource_type='GAMING_PC';
+
     UPDATE working_hours SET open_time='12:00:00',close_time='23:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week IN ('MONDAY','TUESDAY','WEDNESDAY','THURSDAY');
+    INSERT INTO user_resource_assignments (id,user_id,resource_id,active,created_at,updated_at,version)
+    SELECT CONCAT('28400000-0000-0000-0000-',RIGHT(id,12)),
+           '10000000-0000-0000-0000-000000000003',id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
+    FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%' AND resource_type='GAMING_PC';
+
     UPDATE working_hours SET open_time='12:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='FRIDAY';
     UPDATE working_hours SET open_time='10:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='SATURDAY';
     UPDATE working_hours SET open_time='10:00:00',close_time='23:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='SUNDAY';
@@ -167,7 +178,8 @@ BEGIN
             SET v_start = TIMESTAMP(v_date) + INTERVAL (13 + v_j*2) HOUR;
             SET v_end = v_start + INTERVAL v_duration MINUTE;
             SET v_status = CASE
-                WHEN v_date < UTC_DATE() THEN CASE MOD(v_sequence,10) WHEN 8 THEN 'CANCELLED' WHEN 9 THEN 'REJECTED' ELSE 'COMPLETED' END
+                WHEN v_date < UTC_DATE() THEN CASE WHEN v_service=1 AND MOD(v_day_offset,7)=0 THEN 'NO_SHOW'
+                    ELSE CASE MOD(v_sequence,10) WHEN 8 THEN 'CANCELLED' WHEN 9 THEN 'REJECTED' ELSE 'COMPLETED' END END
                 WHEN v_date = UTC_DATE() THEN CASE WHEN v_end <= UTC_TIMESTAMP() THEN 'COMPLETED' WHEN v_j=0 THEN 'PENDING' ELSE 'CONFIRMED' END
                 ELSE CASE WHEN MOD(v_sequence,10)<2 THEN 'PENDING' WHEN MOD(v_sequence,10)=9 THEN 'CANCELLED' ELSE 'CONFIRMED' END END;
             INSERT INTO reservations (id,customer_id,employee_id,service_id,start_time,end_time,status,note,created_at,updated_at,version,recurrence_series_id)
@@ -178,6 +190,11 @@ BEGIN
                     v_start,v_end,v_status,
                     CASE MOD(v_sequence,7) WHEN 0 THEN 'Rođendanska ekipa' WHEN 1 THEN 'Redovni termin' WHEN 2 THEN 'Molimo susedne stanice' ELSE NULL END,
                     LEAST(UTC_TIMESTAMP(6),v_start-INTERVAL (2+MOD(v_sequence,12)) DAY),UTC_TIMESTAMP(6),0,NULL);
+            IF v_service=1 THEN
+                UPDATE reservations SET employee_id=NULL,location_id='28000000-0000-0000-0000-000000000001',
+                    resource_id=CONCAT('28200000-0000-0000-0000-',LPAD(v_j+1,12,'0'))
+                WHERE id=CONCAT('40000000-0000-0000-0000-',LPAD(v_sequence,12,'0'));
+            END IF;
             SET v_sequence = v_sequence + 1;
             SET v_j = v_j + 1;
         END WHILE;
@@ -199,7 +216,7 @@ BEGIN
     INSERT INTO audit_events (id,actor_id,actor_role,action,resource_type,resource_id,before_data,after_data,reason,visibility,created_at,updated_at,version)
     SELECT CONCAT('60000000-0000-0000-0000-',RIGHT(id,12)),'10000000-0000-0000-0000-000000000001','OWNER','RESERVATION_STATUS_CHANGED','RESERVATION',id,
            '{"status":"CONFIRMED"}',CONCAT('{"status":"',status,'"}'),IF(status IN ('CANCELLED','REJECTED'),'Promena evidentirana u demo scenariju',NULL),'MANAGEMENT',updated_at,updated_at,0
-    FROM reservations WHERE id LIKE '40000000-0000-0000-0000-%' AND status IN ('COMPLETED','CANCELLED','REJECTED');
+    FROM reservations WHERE id LIKE '40000000-0000-0000-0000-%' AND status IN ('COMPLETED','CANCELLED','REJECTED','NO_SHOW');
 
     -- 120 orders with non-uniform historic/current status and exact line totals.
     SET v_i=1;

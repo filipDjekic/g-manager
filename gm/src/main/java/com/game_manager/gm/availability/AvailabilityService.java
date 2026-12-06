@@ -25,6 +25,7 @@ public class AvailabilityService {
     private final UserRepository userRepository;
     private final WorkingHoursService workingHoursService;
     private final BookingAvailabilityPolicy bookingPolicy;
+    private final com.game_manager.gm.resource.ResourceManagementService resources;
     private final Clock clock;
 
     @Transactional(readOnly=true)
@@ -41,28 +42,36 @@ public class AvailabilityService {
         CatalogItem service=catalogService.getActiveById(query.serviceId());
         if(service.getType()!=ItemType.SERVICE)throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Catalog item is not a service");
         int duration=query.durationMinutes()==null ? service.getDurationMinutes() : bookingPolicy.reservationDuration(service,query.durationMinutes());
-        List<User> employees=employees(query.employeeId());
+        var candidates=resources.bookingCandidates(service.getId(),query.resourceId(),query.locationId(),query.areaId());
+        boolean gaming=candidates.stream().anyMatch(value->value.getType().isGaming());
+        boolean gamingOnly=gaming&&candidates.stream().allMatch(value->value.getType().isGaming());
+        List<User> employees=gamingOnly?List.of():employees(query.employeeId());
         ZoneId zone=workingHoursService.getBusinessZone();
         Instant from=query.from().atStartOfDay(zone).toInstant(),to=query.to().plusDays(1).atStartOfDay(zone).toInstant();
         var snapshot=bookingPolicy.prepare(service.getId(),query.resourceId(),query.locationId(),employees.stream().map(User::getId).toList(),
                 from,to.plus(duration,ChronoUnit.MINUTES),null,null,query.areaId());
         List<EmployeeAvailabilityResponse> result=new ArrayList<>();
-        for(User employee:employees) {
+        if (gaming) result.add(availability(snapshot,null,null,from,to,duration,includeOccupied));
+        for(User employee:employees)
+            result.add(availability(snapshot,employee.getId(),employee.getName(),from,to,duration,includeOccupied));
+        var selected=result.stream().flatMap(e->e.slots().stream()).filter(s->Objects.equals(s.resourceId(),query.resourceId())).findFirst().orElse(null);
+        return new AvailabilityResponse(zone.getId(),service.getId(),service.getName(),duration,SLOT_INCREMENT_MINUTES,
+                query.from(),query.to(),result,query.resourceId(),selected==null?null:selected.resourceName(),
+                snapshot.resourceRequired(),clock.instant());
+    }
+
+    private EmployeeAvailabilityResponse availability(BookingAvailabilityPolicy.Snapshot snapshot, UUID id, String name,
+            Instant from, Instant to, int duration, boolean includeOccupied) {
             List<AvailabilitySlotResponse> slots=new ArrayList<>();
             for(Instant start:snapshot.starts(from,to,SLOT_INCREMENT_MINUTES)) {
                 Instant end=start.plus(duration,ChronoUnit.MINUTES);
-                var state=snapshot.assess(employee.getId(),start,end);
+                var state=snapshot.assess(id,start,end);
                 if(!includeOccupied&&!state.available())continue;
                 var resource=state.resource();
                 slots.add(new AvailabilitySlotResponse(start,end,resource==null?null:resource.id(),resource==null?null:resource.code(),
                         resource==null?null:resource.name(),state.locationId(),state.locationName(),state.status(),state.reason()));
             }
-            result.add(new EmployeeAvailabilityResponse(employee.getId(),employee.getName(),slots));
-        }
-        var selected=result.stream().flatMap(e->e.slots().stream()).filter(s->Objects.equals(s.resourceId(),query.resourceId())).findFirst().orElse(null);
-        return new AvailabilityResponse(zone.getId(),service.getId(),service.getName(),duration,SLOT_INCREMENT_MINUTES,
-                query.from(),query.to(),result,query.resourceId(),selected==null?null:selected.resourceName(),
-                snapshot.resourceRequired(),clock.instant());
+            return new EmployeeAvailabilityResponse(id,name,slots);
     }
 
     private List<User> employees(UUID employeeId) {

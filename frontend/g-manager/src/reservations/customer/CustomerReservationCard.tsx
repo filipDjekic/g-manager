@@ -30,7 +30,7 @@ export function CustomerReservationCard({ value, service, disabled, canCreate, c
     <footer><Button type="button" variant="secondary" onClick={event => onDetails(value, undefined, event.currentTarget)}>Detalji</Button>
       {editable && <Button type="button" variant="secondary" disabled={disabled} onClick={event => onDetails(value, 'EDIT', event.currentTarget)}>Izmeni termin</Button>}
       {cancellable && <Button type="button" variant="danger" disabled={disabled} onClick={event => onDetails(value, 'CANCELLED', event.currentTarget)}>Otkaži</Button>}
-      {canCreate && ['COMPLETED', 'CANCELLED', 'REJECTED'].includes(value.status) && <Button type="button" disabled={disabled} onClick={event => onRebook(value, event.currentTarget)}>Rezerviši ponovo</Button>}
+      {canCreate && ['COMPLETED', 'CANCELLED', 'REJECTED', 'NO_SHOW'].includes(value.status) && <Button type="button" disabled={disabled} onClick={event => onRebook(value, event.currentTarget)}>Rezerviši ponovo</Button>}
     </footer>
   </Card>
 }

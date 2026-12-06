@@ -15,9 +15,9 @@ import org.springframework.stereotype.Component;
 public class ReservationAvailabilityPolicy implements com.game_manager.gm.common.scheduling.ResourceAvailabilityPort {
     @org.springframework.beans.factory.annotation.Autowired private java.time.Clock clock;
     private static final List<ReservationStatus> NON_BLOCKING =
-            List.of(ReservationStatus.CANCELLED, ReservationStatus.REJECTED);
-    private static final List<ReservationStatus> RESOURCE_NON_BLOCKING =
-            List.of(ReservationStatus.CANCELLED, ReservationStatus.REJECTED, ReservationStatus.COMPLETED);
+            List.of(ReservationStatus.CANCELLED, ReservationStatus.REJECTED, ReservationStatus.NO_SHOW);
+    public static final List<ReservationStatus> RESOURCE_NON_BLOCKING =
+            List.of(ReservationStatus.CANCELLED, ReservationStatus.REJECTED, ReservationStatus.COMPLETED, ReservationStatus.NO_SHOW);
     private final ReservationRepository repository;
     private final TimeOffAvailabilityPolicy timeOffPolicy;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -39,8 +39,8 @@ public class ReservationAvailabilityPolicy implements com.game_manager.gm.common
         if(ids.isEmpty())return List.of();
         String placeholders=String.join(",",java.util.Collections.nCopies(ids.size(),"?"));
         java.util.Calendar utc=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
-        var result=new java.util.ArrayList<>(jdbc.query("SELECT resource_id,started_at,CASE WHEN move_target_id IS NOT NULL THEN ? ELSE ends_at END FROM gaming_sessions WHERE resource_id IN ("
-                +placeholders+") AND status='ACTIVE' AND started_at<? AND (ends_at>? OR move_target_id IS NOT NULL)"
+        var result=new java.util.ArrayList<>(jdbc.query("SELECT resource_id,started_at,CASE WHEN move_target_id IS NOT NULL THEN ? ELSE COALESCE(access_until,ends_at) END FROM gaming_sessions WHERE resource_id IN ("
+                +placeholders+") AND status='ACTIVE' AND started_at<? AND (COALESCE(access_until,ends_at)>? OR move_target_id IS NOT NULL)"
                 +" UNION ALL SELECT move_target_id,started_at,? FROM gaming_sessions WHERE move_target_id IN ("+placeholders+") AND status='ACTIVE' AND started_at<?", statement->{
                     int index=1;statement.setTimestamp(index++,java.sql.Timestamp.from(to),utc);
                     for(UUID id:ids)statement.setString(index++,id.toString());
@@ -50,7 +50,7 @@ public class ReservationAvailabilityPolicy implements com.game_manager.gm.common
                     statement.setTimestamp(index,java.sql.Timestamp.from(to),utc);
                 },(row,index)->new ResourceBusyInterval(UUID.fromString(row.getString(1)),row.getTimestamp(2,utc).toInstant(),row.getTimestamp(3,utc).toInstant())));
         var args=new java.util.ArrayList<Object>();ids.forEach(id->args.add(id.toString()));args.add(java.sql.Timestamp.from(clock.instant()));args.add(java.sql.Timestamp.from(to));args.add(java.sql.Timestamp.from(from));
-        result.addAll(jdbc.query("SELECT resource_id,created_at,expires_at FROM gaming_station_assignments WHERE resource_id IN ("+placeholders+") AND status='WAITING_FOR_LOGIN' AND expires_at>? AND created_at<? AND expires_at>?",(row,index)->new ResourceBusyInterval(UUID.fromString(row.getString(1)),row.getTimestamp(2,utc).toInstant(),row.getTimestamp(3,utc).toInstant()),args.toArray()));
+        result.addAll(jdbc.query("SELECT resource_id,created_at,access_until FROM gaming_station_assignments WHERE resource_id IN ("+placeholders+") AND status='WAITING_FOR_LOGIN' AND expires_at>? AND created_at<? AND access_until>?",(row,index)->new ResourceBusyInterval(UUID.fromString(row.getString(1)),row.getTimestamp(2,utc).toInstant(),row.getTimestamp(3,utc).toInstant()),args.toArray()));
         return result;
     }
 

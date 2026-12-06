@@ -76,7 +76,7 @@ public class StationReadinessService {
         }).toList();
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true, noRollbackFor=ApplicationException.class)
     public void requireManagedClient(UUID resourceId) {
         if(!stations.findByResourceId(resourceId).map(GamingStationProfile::isClientEnabled).orElse(false))
             throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Metered gaming requires an enabled managed Client");
@@ -87,7 +87,20 @@ public class StationReadinessService {
         if(!stations.findByResourceId(resourceId).map(GamingStationProfile::isClientEnabled).orElse(false))
             throw new ApplicationException(HttpStatus.CONFLICT,"Guest sessions require an enabled, online Windows Client");
     }
-    @Transactional
+    @Transactional(readOnly=true, noRollbackFor=ApplicationException.class)
+    public void requireOnlineSessionClient(UUID resourceId) {
+        var station = stations.findByResourceId(resourceId)
+                .orElseThrow(() -> new ApplicationException(HttpStatus.CONFLICT,"Gaming station is not configured"));
+        if (station.getOperationalStatus() != StationOperationalStatus.AVAILABLE || !station.isClientEnabled()
+                || station.getLastHeartbeatAt() == null
+                || !station.getLastHeartbeatAt().plusSeconds(station.getOfflineGraceSeconds()).isAfter(clock.instant())
+                || clientUpdates.installing(resourceId)
+                || heartbeats.heartbeat(resourceId).map(value -> Boolean.TRUE.equals(value.maintenanceActive())
+                        || value.clientErrorCode() != null).orElse(false))
+            throw new ApplicationException(HttpStatus.CONFLICT,"Gaming Client is unavailable");
+    }
+
+    @Transactional(noRollbackFor=ApplicationException.class)
     public void requireReadyForSession(UUID resourceId) {
         if(clientUpdates.installing(resourceId))throw new ApplicationException(HttpStatus.CONFLICT,"Gaming Client installation is in progress");
         if (!preparation.ready(resourceId)) throw new ApplicationException(HttpStatus.CONFLICT,"Privacy preparation is required before the next session");

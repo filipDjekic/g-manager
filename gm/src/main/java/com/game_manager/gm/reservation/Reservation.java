@@ -25,7 +25,7 @@ public class Reservation extends BaseEntity {
     private UUID customerId;
 
     @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "employee_id", nullable = false, length = 36)
+    @Column(name = "employee_id", length = 36)
     private UUID employeeId;
 
     @JdbcTypeCode(SqlTypes.CHAR)

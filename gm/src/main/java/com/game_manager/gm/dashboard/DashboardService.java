@@ -100,7 +100,8 @@ public class DashboardService {
         LocalDate today = LocalDate.now(clock.withZone(businessZone));
         Instant from = today.atStartOfDay(businessZone).toInstant();
         Instant to = today.plusDays(1).atStartOfDay(businessZone).toInstant();
-        List<CalendarReservationResponse> appointments = reservationService.calendar(actor.id(), today, today);
+        List<CalendarReservationResponse> appointments = reservationService.workdayAppointments(today);
+        List<CalendarReservationResponse> personalAppointments = reservationService.calendar(actor.id(), today, today);
         WorkingHoursService.AvailabilityWindow workingDay = workingHoursService.availabilityWindow(today);
         List<OrderResponse> unclaimed = orderService.operationalOrders(OrderStatus.CREATED, null, true, 10);
         List<OrderResponse> assigned = orderService.operationalOrders(OrderStatus.IN_PROGRESS, actor.id(), false, 10);
@@ -109,7 +110,7 @@ public class DashboardService {
                 appointments.stream().map(item -> new DashboardTodayResponse.TodayAppointment(
                         item.id(), item.customerName(), item.serviceName(), item.startTime(), item.endTime(),
                         item.status(), item.version(), item.allowedActions())).toList(),
-                gaps(workingDay, appointments),
+                gaps(workingDay, personalAppointments),
                 unclaimed.stream().map(order -> todayOrder(order, List.of(OrderStatus.IN_PROGRESS))).toList(),
                 assigned.stream().map(order -> todayOrder(order,
                         List.of(OrderStatus.READY, OrderStatus.CANCELLED))).toList(),
@@ -181,7 +182,7 @@ public class DashboardService {
         if (window == null) return List.of();
         List<CalendarReservationResponse> blocking = appointments.stream()
                 .filter(item -> item.status() != ReservationStatus.CANCELLED
-                        && item.status() != ReservationStatus.REJECTED)
+                        && item.status() != ReservationStatus.REJECTED && item.status() != ReservationStatus.NO_SHOW)
                 .sorted(java.util.Comparator.comparing(CalendarReservationResponse::startTime)).toList();
         List<DashboardTodayResponse.TodayGap> result = new ArrayList<>();
         Instant cursor = window.open();
@@ -226,8 +227,8 @@ public class DashboardService {
             Instant start = from.atStartOfDay(zone).toInstant();
             Instant end = to.plusDays(1).atStartOfDay(zone).toInstant();
             Map<UUID, List<ReservationAnalyticsRow>> rows = reservationService.analyticsBetween(start, end, employeeId)
-                    .stream().filter(row -> row.status() == ReservationStatus.CONFIRMED
-                            || row.status() == ReservationStatus.COMPLETED)
+                    .stream().filter(row -> row.employeeId() != null)
+                    .filter(row -> row.status() == ReservationStatus.CONFIRMED || row.status() == ReservationStatus.COMPLETED)
                     .collect(Collectors.groupingBy(ReservationAnalyticsRow::employeeId));
             long capacity = workingHoursService.capacityMinutes(from, to);
             List<DashboardWorkloadItemResponse> result = employees.stream().map(employee -> {

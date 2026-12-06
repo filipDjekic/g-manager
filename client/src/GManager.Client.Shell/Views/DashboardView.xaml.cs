@@ -53,6 +53,8 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
     public string Initials => string.Concat(CustomerName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => StringInfo.GetNextTextElement(x))).ToUpper(LocalCulture);
     public string FinishLabel => "Završi sesiju";
     public string RemainingText { get => remainingText; private set => Set(ref remainingText, value); }
+    private string accessUntilText = "—";
+    public string AccessUntilText { get => accessUntilText; private set => Set(ref accessUntilText, value); }
     public string EndsText { get => endsText; private set => Set(ref endsText, value); }
     public string SessionStatus { get => sessionStatus; private set => Set(ref sessionStatus, value); }
     public string TimerMessage { get => timerMessage; private set => Set(ref timerMessage, value); }
@@ -119,6 +121,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
             Notify("Gaming sesija je aktivirana. Uživaj u igri!");
         }
         CustomerName = string.IsNullOrWhiteSpace(state.CustomerName) ? "Korisnik" : state.CustomerName;
+        AccessUntilText = state.AccessUntil?.ToLocalTime().ToString("dd.MM.yyyy. · HH:mm", LocalCulture) ?? "—";
         EndsText = state.EndsAt?.ToLocalTime().ToString("dd.MM.yyyy. · HH:mm", LocalCulture) ?? "Podatak nije dostupan";
         if (plannedEnd != state.EndsAt) Notify($"Planirani završetak sesije je ažuriran: {EndsText}.");
         plannedEnd = state.EndsAt;

@@ -31,6 +31,16 @@ public interface ReservationRepository
     @Query(value="SELECT COUNT(*) FROM gaming_sessions WHERE reservation_id=:reservationId AND status='ACTIVE'",nativeQuery=true)
     long activeSessionCount(@Param("reservationId") String reservationId);
 
+    @Query(value = """
+            SELECT DISTINCT reservation_id FROM gaming_station_assignments
+            WHERE reservation_id IN (:ids) AND status='WAITING_FOR_LOGIN' AND expires_at>:now
+            """, nativeQuery = true)
+    List<String> waitingReservationIds(@Param("ids") Collection<String> ids, @Param("now") Instant now);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE gaming_station_assignments SET status='CANCELLED' WHERE reservation_id=:id AND status='WAITING_FOR_LOGIN'", nativeQuery = true)
+    int cancelWaitingAssignments(@Param("id") String id);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.id = :id")
     java.util.Optional<Reservation> findByIdForUpdate(@Param("id") UUID id);
@@ -39,6 +49,9 @@ public interface ReservationRepository
             select r from Reservation r where r.employeeId=:employeeId
               and r.status not in :excludedStatuses and r.startTime<:endTime and r.endTime>:startTime
               and (:excludeId is null or r.id<>:excludeId)
+              and not exists (select p.id from PhysicalResource p where p.id=r.resourceId
+                and p.type in (com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION, com.game_manager.gm.resource.ResourceType.SIMULATOR))
             """)
     List<Reservation> findConflictingForUpdate(@Param("employeeId") UUID employeeId,
             @Param("startTime") Instant startTime, @Param("endTime") Instant endTime,
@@ -61,6 +74,9 @@ public interface ReservationRepository
               and r.startTime < :endTime
               and r.endTime > :startTime
               and (:excludeId is null or r.id <> :excludeId)
+              and not exists (select p.id from PhysicalResource p where p.id=r.resourceId
+                and p.type in (com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION, com.game_manager.gm.resource.ResourceType.SIMULATOR))
             """)
     List<Reservation> findConflicting(
             @Param("employeeId") UUID employeeId,
@@ -92,6 +108,9 @@ public interface ReservationRepository
                 r.employeeId, r.startTime, r.endTime)
             from Reservation r
             where r.employeeId in :employeeIds
+              and not exists (select p.id from PhysicalResource p where p.id=r.resourceId
+                and p.type in (com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION, com.game_manager.gm.resource.ResourceType.SIMULATOR))
               and r.status not in :excludedStatuses
               and r.startTime < :to and r.endTime > :from
             order by r.employeeId, r.startTime
@@ -153,6 +172,9 @@ public interface ReservationRepository
             from Reservation r
             where r.startTime >= :from and r.startTime < :to
               and (:employeeId is null or r.employeeId = :employeeId)
+              and not exists (select p.id from PhysicalResource p where p.id=r.resourceId
+                and p.type in (com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION, com.game_manager.gm.resource.ResourceType.SIMULATOR))
             order by r.startTime, r.id
             """)
     List<ReservationAnalyticsRow> analyticsBetween(

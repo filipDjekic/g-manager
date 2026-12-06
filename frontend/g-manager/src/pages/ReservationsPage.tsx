@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { resourceApi } from '../api/resourceApi'
 import { userApi } from '../api/userApi'
-import { hasCapability } from '../auth/capabilities'
 import { StartSessionDialog } from '../gaming/StartSessionDialog'
 import { useAuthStore } from '../auth/authStore'
 import { CustomerPicker } from '../reservations/CustomerPicker'
@@ -21,6 +20,8 @@ import { queryKeys } from '../query/queryKeys'
 import { businessInstantToLocal, formatBusinessDateTime as formatDateTime, formatBusinessTime } from '../reservations/dateTime'
 import { ReservationDetailsDrawer } from '../reservations/ReservationDetailsDrawer'
 import { ReservationIcon } from '../reservations/ReservationIcon'
+import { useServerNow } from '../gaming/useServerNow'
+import { reservationArrival } from '../reservations/reservationArrival'
 import { ReservationRowActions } from '../reservations/ReservationRowActions'
 import type { Reservation, ReservationDetailAction, ReservationScope, ReservationStatus } from '../types/reservation.types'
 import '../reservations/reservations.css'
@@ -28,7 +29,7 @@ import '../reservations/reservations.css'
 const baseDefaults = { create: '', scope: 'ALL', resourceId: '', locationId: '', customerId: '', page: '0', size: '10',
   status: '', employeeId: '', from: '', to: '', sort: 'startTime', direction: 'ASC', reservationId: '', search: '' }
 const allowed = Object.keys(baseDefaults) as (keyof typeof baseDefaults)[]
-const statuses: ReservationStatus[] = ['PENDING', 'CONFIRMED', 'REJECTED', 'CANCELLED', 'COMPLETED']
+const statuses: ReservationStatus[] = ['PENDING', 'CONFIRMED', 'REJECTED', 'CANCELLED', 'COMPLETED', 'REALIZED', 'NO_SHOW']
 const formatBusinessDateTime = (value: string) => formatDateTime(value, false, 'sr-Latn-RS')
 
 function calendarDate(value: string) {
@@ -124,8 +125,10 @@ export function ReservationsPage() {
     const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next
   })
   const openDetails = (reservation: Reservation, action?: ReservationDetailAction, target: HTMLButtonElement | null = null) => {
+    if (action === 'REALIZE') { setSessionReservation(reservation); return }
     returnFocus.current = target; setDetailAction({ id: reservation.id, action }); setUrl({ reservationId: reservation.id })
   }
+  const now = useServerNow(summary.data?.serverTime)
   const metrics = summary.error ? undefined : summary.data
   const kpis = [
     { label: 'Rezervacije danas', value: metrics?.todayReservations, icon: 'calendar' as const, tone: 'blue',
@@ -236,19 +239,20 @@ export function ReservationsPage() {
                 reservation.resourceRequired ? <span className="reservations-resource-warning"><span aria-hidden="true">!</span> Obavezni resurs nije dodeljen</span> : <span className="reservations-muted">Usluga bez fizičkog resursa</span>}</td>
               <td role="cell" className="reservations-location-cell">{reservation.locationName ?? 'Bez dodeljene lokacije'}</td>
               <td role="cell" className="reservations-duration-cell">{minutes} min</td>
-              <td role="cell" className="reservations-status-cell"><Badge tone={reservationTones[reservation.status]}>{reservationLabels[reservation.status]}</Badge></td>
-              <td role="cell" className="reservations-actions-cell">{hasCapability(actor, 'GAMING_SESSION_START') && !reservation.readOnly && reservation.customerId && reservation.resourceId
-                && ['PENDING', 'CONFIRMED'].includes(reservation.status) && resources.data?.some(resource => resource.id === reservation.resourceId && resource.type === 'GAMING_PC') &&
-                <Button variant="secondary" onClick={() => setSessionReservation(reservation)}>Dodeli računar</Button>}<ReservationRowActions reservation={reservation} disabled={bulk.isPending || !!result.error} onAction={openDetails} /></td>
+              <td role="cell" className="reservations-status-cell"><Badge tone={reservationTones[reservation.status]}>{reservationLabels[reservation.status]}</Badge>
+                {reservationArrival(reservation, now) === 'waiting' && <Badge tone="info">Čeka prijavu</Badge>}
+                {reservationArrival(reservation, now) === 'ready' && <Badge tone="success">Spremna za realizaciju</Badge>}
+                {reservationArrival(reservation, now) === 'late' && <Badge tone="warning">Klijent kasni</Badge>}
+                {reservationArrival(reservation, now) === 'overdue' && <Badge tone="warning">Tolerancija istekla</Badge>}
+                {reservationArrival(reservation, now) === 'upcoming' && <small>Predstoji</small>}</td>
+              <td role="cell" className="reservations-actions-cell"><ReservationRowActions reservation={reservation} now={now} disabled={bulk.isPending || !!result.error} onAction={openDetails} /></td>
             </tr>
           })}</tbody>
         </table></TableShell>}
       {result.data && !result.error && <Pagination numbered page={page} pageSize={size} totalPages={result.data.totalPages} totalElements={result.data.totalElements}
         loading={result.isFetching || bulk.isPending} onPageChange={nextPage => { setUrl({ page: String(nextPage) }) }} />}
     </Card>
-    {sessionReservation?.customerId && sessionReservation.resourceId && <StartSessionDialog
-      customer={{ id: sessionReservation.customerId, name: sessionReservation.customerName ?? 'Klijent' }}
-      reservation={{ id: sessionReservation.id, resourceId: sessionReservation.resourceId, durationMinutes: Math.round((Date.parse(sessionReservation.endTime) - Date.parse(sessionReservation.startTime)) / 60000) }}
+    {sessionReservation && <StartSessionDialog reservation={{ id: sessionReservation.id }}
       onClose={() => setSessionReservation(null)} onStarted={() => void refresh()} />}
     {(createOpen || url.state.create === 'true') && <StaffReservationForm onClose={() => { setCreateOpen(false); setUrl({ create: '' }) }}
       onCreated={(id, notice) => { setCreateOpen(false); setBulkSummary(notice ?? 'Rezervacija je kreirana.'); setDetailAction(null); setUrl({ create: '', reservationId: id }) }} />}

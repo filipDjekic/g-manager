@@ -15,7 +15,7 @@ export const waitlistApi = {
   cancelManaged: (id: string, version: number, reason: string) =>
     apiClient.delete<void>(`/waitlist/management/${encodeURIComponent(id)}`, { data: {version, reason} }),
   mine: () => apiClient.get<WaitlistEntry[]>('/waitlist/me').then(({ data }) => data),
-  join: (input: { serviceId: string; employeeId: string; resourceId?: string; locationId?: string; desiredStart: string }) =>
+  join: (input: { serviceId: string; employeeId?: string; resourceId?: string; locationId?: string; desiredStart: string }) =>
     apiClient.post<WaitlistEntry>('/waitlist', input).then(({ data }) => data),
   accept: (offerId: string) =>
     apiClient.post<WaitlistEntry>(`/waitlist/offers/${offerId}/accept`).then(({ data }) => data),

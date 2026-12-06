@@ -23,7 +23,7 @@ export function CalendarEvent({item, onOpen}: {item: CalendarReservation; onOpen
   return <button type="button" className={`gm-calendar-agenda-event gm-calendar-status-${item.status.toLowerCase()}`}
     title={`${eventTime(item)} · ${item.serviceName} · ${item.customerName} · ${item.resourceName ?? 'Bez dodeljenog resursa'} · ${reservationLabels[item.status]}`}
     onClick={event => onOpen(item.id,event)}><time>{eventTime(item,true)}</time><strong>{item.customerName}</strong>
-    <span>{item.serviceName}</span><small>{item.resourceCode ?? item.resourceName ?? 'Bez dodeljenog resursa'} · {item.employeeName}</small>
+    <span>{item.serviceName}</span><small>{[item.resourceCode ?? item.resourceName ?? 'Bez dodeljenog resursa',item.employeeName].filter(Boolean).join(' · ')}</small>
     <span className="gm-calendar-event-status">{reservationLabels[item.status]}{item.readOnly ? ' · Samo pregled' : ''}</span>
   </button>
 }

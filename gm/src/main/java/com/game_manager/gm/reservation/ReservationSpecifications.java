@@ -22,8 +22,21 @@ public final class ReservationSpecifications {
     }
 
     public static Specification<Reservation> hasEmployee(UUID employeeId) {
-        return (root, query, builder) -> employeeId == null
-                ? null : builder.equal(root.get("employeeId"), employeeId);
+        if (employeeId == null) return (root, query, builder) -> null;
+        Specification<Reservation> assigned = (root, query, builder) -> builder.equal(root.get("employeeId"), employeeId);
+        return assigned.and(Specification.not(gamingResource()));
+    }
+
+    public static Specification<Reservation> gamingResource() {
+        return (root, query, builder) -> {
+            var ids = query.subquery(UUID.class);
+            var resource = ids.from(PhysicalResource.class);
+            ids.select(resource.get("id")).where(resource.get("type").in(
+                    com.game_manager.gm.resource.ResourceType.GAMING_PC,
+                    com.game_manager.gm.resource.ResourceType.PLAYSTATION,
+                    com.game_manager.gm.resource.ResourceType.SIMULATOR));
+            return builder.and(builder.isNotNull(root.get("resourceId")),root.get("resourceId").in(ids));
+        };
     }
 
     public static Specification<Reservation> hasResource(UUID resourceId) {

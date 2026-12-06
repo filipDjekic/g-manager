@@ -12,7 +12,7 @@ import { DashboardSection } from './DashboardComponents'
 import { formatChartDate, formatDashboardDate, formatDashboardMoney } from './presentation'
 
 const statusColors: Record<ReservationStatus, string> = {
-  PENDING: 'var(--color-warning)', CONFIRMED: 'var(--color-info)', REJECTED: 'var(--color-danger)',
+  PENDING: 'var(--color-warning)', CONFIRMED: 'var(--color-info)', REALIZED: 'var(--color-success)', NO_SHOW: 'var(--color-text-muted)', REJECTED: 'var(--color-danger)',
   CANCELLED: 'var(--color-text-muted)', COMPLETED: 'var(--color-success)',
 }
 const tooltipStyle = {

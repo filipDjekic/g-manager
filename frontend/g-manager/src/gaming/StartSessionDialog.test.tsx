@@ -10,6 +10,9 @@ import type { GamingStationCard } from '../types/gamingSession.types'
 import { StartSessionDialog } from './StartSessionDialog'
 
 const station: GamingStationCard = { resourceId: 'pc-1', resourceCode: 'PC-01', resourceName: 'First PC', locationId: 'loc-1', status: 'AVAILABLE', clientEnabled: true, staleHeartbeat: false, enforcementStatus: 'LOCKED', remainingSeconds: 0, allowedActions: ['START'] }
+const quote = { token: 'quote-1', customerName: 'Ada', resourceName: 'First PC', locationName: 'Lokal', areaName: 'Zona',
+  accessUntil: '2030-01-02T12:00:00Z', requiredMinutes: 60, balanceSeconds: 3600, shortfallMinutes: 0,
+  purchaseMinutes: 0, pricePerMinute: 2.5, total: 0, ready: true }
 const customer = { id: 'customer-1', name: 'Ada', email: 'ada@example.test', active: true }
 function form(fixed = false) {
   const onClose = vi.fn(), onStarted = vi.fn()
@@ -21,32 +24,50 @@ function form(fixed = false) {
 describe('station assignments', () => {
   beforeEach(() => {
     useAuthStore.setState({ user: authUser('OWNER'), accessToken: 'token', isInitializing: false })
-    server.use(http.get('/api/v1/customers', () => HttpResponse.json({ content: [customer], totalPages: 1 })),
+    server.use(http.get('/api/v1/gaming-billing/access-quote', () => HttpResponse.json(quote)),
+      http.get('/api/v1/customers', () => HttpResponse.json({ content: [customer], totalPages: 1 })),
       http.get('/api/v1/gaming-operations/board', () => HttpResponse.json({ serverTime: new Date().toISOString(), stations: [station] })))
   })
-  it('assigns a funded customer without duration, price or tariff', async () => {
+  it('assigns the requested duration without recording a zero-value receipt', async () => {
     let body: unknown
-    server.use(http.post('/api/v1/gaming-billing/assignments', async ({ request }) => { body = await request.json(); expect(request.headers.get('Idempotency-Key')).toBeTruthy(); return HttpResponse.json({ id: 'assignment-1' }) }))
+    server.use(http.post('/api/v1/gaming-billing/access', async ({ request }) => { body = await request.json(); expect(request.headers.get('Idempotency-Key')).toBeTruthy(); return HttpResponse.json({ id: 'assignment-1' }) }))
     const { onClose } = form(true), user = userEvent.setup()
     const button = screen.getByRole('button', { name: 'Dodeli računar' })
     await waitFor(() => expect(button).toBeEnabled())
     expect(screen.queryByLabelText('Primljeni iznos (RSD)')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Trajanje u minutima')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Trajanje igranja (min)')).toHaveValue(60)
     await user.click(button); await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(body).toEqual({ customerId: customer.id, resourceId: station.resourceId })
+    expect(body).toEqual({ access: { customerId: customer.id, resourceId: station.resourceId, minutes: 60 }, quote: 'quote-1', cashReceived: false })
   })
   it('retains the original body and key after an uncertain response', async () => {
     const calls: { body: unknown; key: string | null }[] = []
-    server.use(http.post('/api/v1/gaming-billing/assignments', async ({ request }) => { calls.push({ body: await request.json(), key: request.headers.get('Idempotency-Key') }); return calls.length === 1 ? HttpResponse.error() : HttpResponse.json({ id: 'assignment-1' }) }))
+    server.use(http.post('/api/v1/gaming-billing/access', async ({ request }) => { calls.push({ body: await request.json(), key: request.headers.get('Idempotency-Key') }); return calls.length === 1 ? HttpResponse.error() : HttpResponse.json({ id: 'assignment-1' }) }))
     const { onClose } = form(true), user = userEvent.setup(), button = screen.getByRole('button', { name: 'Dodeli računar' })
     await waitFor(() => expect(button).toBeEnabled()); await user.click(button)
     await user.click(await screen.findByRole('button', { name: 'Proveri prethodni zahtev' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce()); expect(calls[1]).toEqual(calls[0])
   })
-  it('requires positive time and never offers a guest balance', async () => {
-    server.use(http.get('/api/v1/gaming-billing/customers/:id/time', () => HttpResponse.json({ balanceSeconds: 0, assignments: [], serverTime: new Date().toISOString() })))
-    form(true); expect(await screen.findByText(/Raspoloživo vreme/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Dodeli računar' })).toBeDisabled()
-    expect(screen.queryByRole('checkbox', { name: 'Gost bez registracije' })).not.toBeInTheDocument()
+  it('asks for cash receipt and renewed confirmation when the quote changes', async () => {
+    const user = userEvent.setup(), requests: unknown[] = []
+    let changed = false
+    server.use(http.get('/api/v1/gaming-billing/access-quote', () => HttpResponse.json({ ...quote,
+      token: changed ? 'quote-2' : 'quote-1', balanceSeconds: 3000, shortfallMinutes: 10,
+      purchaseMinutes: 30, total: changed ? 90 : 75,
+    })), http.post('/api/v1/gaming-billing/access', async ({ request }) => {
+      requests.push(await request.json())
+      if (!changed) { changed = true; return HttpResponse.json({ message: 'Quote changed' }, { status: 409 }) }
+      return HttpResponse.json({ id: 'assignment-1' })
+    }))
+    const { onClose } = form(true)
+    const button = await screen.findByRole('button', { name: 'Naplati i dodeli računar' })
+    const cash = screen.getByRole('checkbox', { name: /primio\/la sam/i })
+    expect(button).toBeDisabled()
+    await user.click(cash); await user.click(button)
+    expect(await screen.findByText(/podaci su se promenili/i)).toBeVisible()
+    expect(cash).not.toBeChecked()
+    await waitFor(() => expect(cash).toBeEnabled())
+    await user.click(cash); await user.click(button)
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(requests).toMatchObject([{ quote: 'quote-1', cashReceived: true }, { quote: 'quote-2', cashReceived: true }])
   })
 })

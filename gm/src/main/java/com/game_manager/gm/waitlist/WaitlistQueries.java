@@ -24,7 +24,7 @@ class WaitlistQueries {
     private static final String JOINS = """
         FROM waitlist_entries w
         JOIN users customer ON customer.id=w.customer_id
-        JOIN users employee ON employee.id=w.employee_id
+        LEFT JOIN users employee ON employee.id=w.employee_id
         JOIN catalog_items service ON service.id=w.service_id
         LEFT JOIN waitlist_offers offer ON offer.entry_id=w.id
           AND NOT EXISTS(SELECT 1 FROM waitlist_offers newer WHERE newer.entry_id=w.id

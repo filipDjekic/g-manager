@@ -18,7 +18,7 @@ export const waitlistLabels: Record<WaitlistStatus, string> = {
 export const waitlistDate = (value: string) => formatBusinessDateTime(value, false, 'sr-Latn-RS')
 export const resourceLabels: Record<string, string> = { GAMING_PC: 'Gaming računar', PLAYSTATION: 'PlayStation', SIMULATOR: 'Simulator', VIP_ROOM: 'VIP soba', OTHER: 'Drugi resurs' }
 export function waitlistCalendar(entry: WaitlistOperationalEntry) {
-  return '/calendar?' + new URLSearchParams({ employeeId: entry.employeeId, date: dateInBusinessZone(entry.desiredStart), view: 'day',
+  return '/calendar?' + new URLSearchParams({ ...(entry.employeeId ? { employeeId: entry.employeeId } : {}), date: dateInBusinessZone(entry.desiredStart), view: 'day',
     ...(entry.resourceId ? { resourceId: entry.resourceId } : {}), ...(entry.locationId ? { locationId: entry.locationId } : {}) })
 }
 export function waitlistError(cause: unknown, fallback = 'Prijavu nije moguće sačuvati.') {

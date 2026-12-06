@@ -98,7 +98,7 @@ public class ReservationTransitionPolicy {
             case PENDING -> List.of(ReservationStatus.CONFIRMED, ReservationStatus.REJECTED,
                     ReservationStatus.CANCELLED);
             case CONFIRMED -> List.of(ReservationStatus.COMPLETED, ReservationStatus.CANCELLED);
-            case REJECTED, CANCELLED, COMPLETED -> List.of();
+            case REJECTED, CANCELLED, COMPLETED, REALIZED, NO_SHOW -> List.of();
         };
     }
 
@@ -115,7 +115,7 @@ public class ReservationTransitionPolicy {
         return switch (target) {
             case CONFIRMED, REJECTED, COMPLETED -> management || assignedEmployee;
             case CANCELLED -> management || assignedEmployee || owningCustomer;
-            case PENDING -> false;
+            case PENDING, REALIZED, NO_SHOW -> false;
         };
     }
 

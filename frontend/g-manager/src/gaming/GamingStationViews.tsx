@@ -42,7 +42,7 @@ function StationActions({ station, disabled, handlers, variant = 'panel' }: {
   const additional = <>
     {permit('EXTEND') && <>
       <Button type="button" variant="secondary" disabled={disabled} onClick={() => handlers.onExtend(station, 60)}>+60 min</Button>
-      <Button type="button" variant="secondary" disabled={disabled} onClick={() => handlers.onCustom(station)}>Dodaj vreme</Button>
+      <Button type="button" variant="secondary" disabled={disabled} onClick={() => handlers.onCustom(station)}>Produži sesiju</Button>
     </>}
     {hasCapability(actor, 'GAMING_SESSION_READ') && <Button type="button" variant="secondary" onClick={() => handlers.onHistory(station)}>Detalji i istorija</Button>}
   </>
@@ -66,7 +66,7 @@ function StationWarnings({ station, compact = false }: { station: GamingStationC
   const pending = !!station.commandSequence && !station.commandAcknowledgedAt
   const recoveryWarning = (compact || !!station.sessionId) && (station.status === 'LOCK_PENDING' || station.status === 'EXPIRED')
   return <>
-    {station.clientMode === 'DEVELOPMENT' && <p className="ops-station-warning">DEVELOPMENT ? simulirana Windows za?tita. Fizi?ko zaklju?avanje nije provereno.</p>}
+    {station.clientMode === 'DEVELOPMENT' && <p className="ops-station-warning">DEVELOPMENT · simulirana Windows zaštita. Fizičko zaključavanje nije provereno.</p>}
     {station.billingMode === 'TIME_BALANCE' && <p>Potrošeno: {remaining(station.billedSeconds ?? 0)}. Nepotrošeno vreme ostaje na nalogu.</p>}
     {station.status === 'WAITING_FOR_LOGIN' && <p>{station.customerDisplayName} · Čeka prijavu do {station.assignmentExpiresAt ? formatBusinessDateTime(station.assignmentExpiresAt) : 'isteka dodele'}. Tajmer ne radi.</p>}
     {station.clientErrorCode && <p role="alert" className="ops-station-warning ops-station-warning--danger">{station.staleHeartbeat ? 'Poslednja prijavljena greška' : 'Client zahteva proveru'}: {station.clientErrorCode}</p>}

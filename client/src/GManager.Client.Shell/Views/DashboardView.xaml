@@ -163,6 +163,7 @@
                                 <TextBlock Text="Status sesije" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding SessionStatus}" Style="{StaticResource DetailValue}"/>
                                 <TextBlock Text="Početak sesije" Style="{StaticResource DetailLabel}"/><TextBlock Text="Podatak nije dostupan - servis ne dostavlja početak sesije." Style="{StaticResource DetailValue}"/>
                                 <TextBlock Text="Planirani završetak" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding EndsText}" Style="{StaticResource DetailValue}"/>
+                                <TextBlock Text="Najkasniji kraj termina" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding AccessUntilText}" Style="{StaticResource DetailValue}"/>
                                 <TextBlock Text="Preostalo vreme" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding RemainingText}" Style="{StaticResource DetailValue}" Foreground="{DynamicResource TimerAccent}"/>
                                 <TextBlock Text="Veza sa serverom - stanje iz servisa" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding ConnectionDetail}" Style="{StaticResource DetailValue}"/>
                                 <TextBlock Text="Verzija Client aplikacije" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding ClientVersion}" Style="{StaticResource DetailValue}" Margin="0"/>
@@ -237,6 +238,7 @@
                     <Border Style="{StaticResource DashboardCard}" Margin="0,0,0,18"><StackPanel>
                         <TextBlock Text="Informacije o sesiji" Style="{StaticResource SectionTitle}" FontSize="18" Margin="0,0,0,22"/>
                         <TextBlock Text="Planirani završetak" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding EndsText}" Style="{StaticResource DetailValue}" FontSize="13"/>
+                        <TextBlock Text="Najkasniji kraj termina" Style="{StaticResource DetailLabel}"/><TextBlock Text="{Binding AccessUntilText}" Style="{StaticResource DetailValue}" FontSize="13"/>
                         <TextBlock Text="Za produženje vremena obrati se osoblju." Foreground="{StaticResource MutedText}" FontSize="12"/>
                     </StackPanel></Border>
                     <Border Style="{StaticResource DashboardCard}"><StackPanel>

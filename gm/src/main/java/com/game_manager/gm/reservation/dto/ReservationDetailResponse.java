@@ -29,5 +29,5 @@ public record ReservationDetailResponse(
         String resourceName,
         boolean resourceRequired,
         boolean canAssignResource,
-        boolean canManage, boolean readOnly, boolean canEdit
+        boolean canManage, boolean readOnly, boolean canEdit, Instant arrivalDeadline, boolean waitingForLogin, Instant serverTime
 ) {}

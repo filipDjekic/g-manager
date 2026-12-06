@@ -43,6 +43,7 @@ class DashboardTodayServiceTest {
                 new AuthenticatedUser(employeeId, "employee@example.test", Role.EMPLOYEE));
         when(properties.businessZone()).thenReturn(zone);
         when(reservations.calendar(employeeId, date, date)).thenReturn(List.of());
+        when(reservations.workdayAppointments(date)).thenReturn(List.of());
         when(orders.operationalOrders(OrderStatus.CREATED, null, true, 10)).thenReturn(List.of());
         when(orders.operationalOrders(OrderStatus.IN_PROGRESS, employeeId, false, 10)).thenReturn(List.of());
         when(notifications.attentionBetween(from, to, 10)).thenReturn(List.of());
@@ -57,6 +58,7 @@ class DashboardTodayServiceTest {
         assertThat(result.timezone()).isEqualTo("Europe/Belgrade");
         assertThat(java.time.Duration.between(from, to).toHours()).isEqualTo(23);
         verify(reservations).calendar(employeeId, date, date);
+        verify(reservations).workdayAppointments(date);
         verify(notifications).attentionBetween(from, to, 10);
     }
 }

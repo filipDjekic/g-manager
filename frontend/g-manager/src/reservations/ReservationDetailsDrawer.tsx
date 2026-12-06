@@ -1,3 +1,8 @@
+import { StartSessionDialog } from '../gaming/StartSessionDialog'
+import { useServerNow } from '../gaming/useServerNow'
+import { useAuthStore } from '../auth/authStore'
+import { hasCapability } from '../auth/capabilities'
+import { reservationArrival } from './reservationArrival'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type RefObject } from 'react'
@@ -35,6 +40,8 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
   const errorMessage = isCustomer ? customerReservationError : apiErrorMessage
   const formatBusinessDateTime = (instant: string) => formatDateTime(instant, false, appearance ? 'sr-Latn-RS' : 'sr-RS')
   const client = useQueryClient()
+  const actor = useAuthStore(state => state.user)
+  const [realizeOpen, setRealizeOpen] = useState(false)
   const [action, setAction] = useState<ReservationStatus | null>(null)
   const [editId,setEditId]=useState<string|null>(null)
   const [editBusy,setEditBusy]=useState(false)
@@ -68,6 +75,10 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
   })
   const [resourceChoice, setResourceChoice] = useState<{ reservationId: string; resourceId: string } | null>(null)
   const value = detail.error ? undefined : detail.data
+  const now = useServerNow(detail.data?.serverTime)
+  const arrival = value ? reservationArrival(value,now) : undefined
+  const canRealize = !isCustomer && value?.canManage && !value.readOnly && hasCapability(actor,'GAMING_SESSION_START')
+    && hasCapability(actor,'RESERVATION_CHANGE_STATUS') && (arrival === 'ready' || arrival === 'late')
   const customerArea = useReservationArea(isCustomer ? value?.serviceId : undefined, isCustomer ? value?.resourceId : undefined)
   useEffect(() => {
     if (!requestedAction || !value || detail.isFetching) return
@@ -77,7 +88,7 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
       if (requestedAction === 'EDIT' && value.canEdit) setEditId(value.id)
       else if (requestedAction === 'ASSIGN_RESOURCE' && value.canAssignResource) {
         assignment.current?.scrollIntoView({ block: 'nearest' }); assignment.current?.focus({ preventScroll: true })
-      } else if (requestedAction !== 'EDIT' && requestedAction !== 'ASSIGN_RESOURCE' && value.allowedActions.includes(requestedAction)) setAction(requestedAction)
+      } else if (requestedAction !== 'EDIT' && requestedAction !== 'ASSIGN_RESOURCE' && requestedAction !== 'REALIZE' && value.allowedActions.includes(requestedAction)) setAction(requestedAction)
     }
     setRequestedAction(undefined)
   }, [requestedAction, value, detail.isFetching])
@@ -106,12 +117,14 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
       {value && <div className={`reservation-detail${isCalendar ? ` gm-calendar-status-${value.status.toLowerCase()}` : ''}`}>
         {isCustomer && <ReservationServiceMedia serviceId={value.serviceId} eager />}
         <Badge tone={reservationTones[value.status]}>{labels[value.status]}</Badge>
+        {arrival === 'waiting' && <Badge tone="info">Čeka prijavu na Windows Client</Badge>}
+        {arrival === 'late' && <Badge tone="warning">Klijent kasni</Badge>}
         {value.readOnly&&<p className="reservation-readonly-notice" role="status">Nemate ovlašćenje za upravljanje rezervacijama ove stanice.</p>}
         <dl>
           {!isCustomer && <div><dt>Klijent</dt><dd>{value.customerName}</dd></div>}
           {!isCustomer && value.customerContact && <div><dt>Kontakt</dt><dd>{value.customerContact}</dd></div>}
           <div><dt>Usluga</dt><dd>{value.serviceName}</dd></div>
-          <div><dt>Zaposleni</dt><dd>{value.employeeName}</dd></div>
+          {!!value.employeeName && <div><dt>Zaposleni</dt><dd>{value.employeeName}</dd></div>}
           <div><dt>{isModal ? 'Lokal' : 'Lokacija'}</dt><dd>{value.locationName || 'Lokacija nije dodeljena'}</dd></div>
           {isCalendar && value.resourceId && areaNames?.[value.resourceId] && <div><dt>Zona</dt><dd>{areaNames[value.resourceId]}</dd></div>}
           {isCustomer && customerArea && <div><dt>Zona</dt><dd>{customerArea}</dd></div>}
@@ -162,6 +175,7 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
             {labels[item.fromStatus]} → {labels[item.toStatus]} · {formatBusinessDateTime(item.occurredAt)}
             {item.reason && <span> · Razlog: {item.reason}</span>}</li>)}
         </ol></details>}
+        {canRealize && <Button type="button" onClick={() => setRealizeOpen(true)}>Realizuj rezervaciju</Button>}
         {!isCustomer && value.allowedActions.length > 0 && <div className="ui-actions card-actions">
           {value.allowedActions.map((next) => <Button type="button" key={next}
             disabled={transition.isPending || assign.isPending || editBusy}
@@ -178,6 +192,8 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
         <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Zatvori</Button>
       </div>}>{content}</Modal> : <Drawer size="wide" open={Boolean(reservationId)} title={title} onClose={onClose} returnFocusRef={returnFocusRef}
       className={appearance === 'operations' ? 'reservation-detail-drawer' : ''} closeDisabled={busy}>{content}</Drawer>}
+    {realizeOpen && reservationId && <StartSessionDialog reservation={{ id: reservationId }}
+      onClose={() => setRealizeOpen(false)} onStarted={() => { void detail.refetch(); void onChanged?.() }} />}
     <ActionDialog open={Boolean(action)} disabled={!action || !value?.allowedActions.includes(action)} title={`${action ? actionLabels[action] : ''} rezervaciju`}
       description="Promena će odmah biti sačuvana i evidentirana."
       confirmLabel={action ? actionLabels[action] ?? 'Potvrdi' : 'Potvrdi'}

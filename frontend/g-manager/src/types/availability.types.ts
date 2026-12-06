@@ -3,8 +3,8 @@ export type BookingSlotStatus = 'AVAILABLE' | 'OCCUPIED_RESERVATION' | 'OCCUPIED
 export interface AvailabilitySlot {
   status?: BookingSlotStatus
   reason?: string | null
-  employeeId?: string
-  employeeName?: string
+  employeeId?: string | null
+  employeeName?: string | null
   startTime: string
   endTime: string
   resourceId?: string | null
@@ -15,8 +15,8 @@ export interface AvailabilitySlot {
 }
 
 export interface EmployeeAvailability {
-  employeeId: string
-  employeeName: string
+  employeeId: string | null
+  employeeName: string | null
   slots: AvailabilitySlot[]
 }
 

@@ -85,7 +85,7 @@ public abstract class GamingTimeMigrationContract {
         var source=database();
         try {
             var db=new JdbcTemplate(source);
-            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(51);
+            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(52);
             assertThat(db.queryForObject("SELECT COUNT(*) FROM gaming_time_accounts",Integer.class)).isZero();
             assertThat(db.queryForObject("SELECT minute_price FROM gaming_time_price WHERE id=1",BigDecimal.class)).isNull();
             assertThat(flyway(source,null).migrate().migrationsExecuted).isZero();
@@ -119,7 +119,7 @@ public abstract class GamingTimeMigrationContract {
             var packages=db.queryForList("SELECT * FROM gaming_time_packages ORDER BY id");
             var audit=db.queryForList("SELECT * FROM audit_events ORDER BY id");
             var applied=db.queryForList("SELECT version,checksum FROM flyway_schema_history ORDER BY installed_rank");
-            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(2);
             for(String archive:archives.values()) {
                 assertThat(db.queryForList("SELECT * FROM "+archive+" ORDER BY id")).as(archive).isEqualTo(archiveRows.get(archive));
                 assertThat(columnTypes(source,archive)).as(archive+" column types and nullability").isEqualTo(archiveTypes.get(archive));

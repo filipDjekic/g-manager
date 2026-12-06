@@ -4,7 +4,7 @@ export type WaitlistOfferStatus = 'OFFERED' | 'ACCEPTED' | 'EXPIRED'
 export interface WaitlistEntry {
   id: string
   serviceId: string
-  employeeId: string
+  employeeId: string | null
   locationId: string | null
   resourceId: string | null
   desiredStart: string
@@ -24,7 +24,7 @@ export interface WaitlistEntry {
   serverTime?: string
 }
 export interface WaitlistOperationalEntry {
-  id: string; customerId: string; customerName: string; employeeId: string; employeeName: string
+  id: string; customerId: string; customerName: string; employeeId: string | null; employeeName: string | null
   serviceId: string; serviceName: string; locationId: string | null; locationName: string | null; resourceId: string | null; resourceName: string | null; resourceCode: string | null
   createdAt: string; desiredStart: string; desiredEnd: string | null; status: WaitlistStatus; offerId: string | null; offerExpiresAt: string | null
   offerStatus: WaitlistOfferStatus | null; serverTime: string; stationManageable: boolean; readOnly: boolean; version: number
@@ -45,7 +45,7 @@ export interface WaitlistStatistics {
   periodStart: string; periodEnd: string; serverTime: string
 }
 export interface ManageWaitlistInput {
-  customerId: string; serviceId: string; employeeId: string; locationId?: string; areaId?: string; resourceId?: string
+  customerId: string; serviceId: string; employeeId?: string; locationId?: string; areaId?: string; resourceId?: string
   desiredStart: string; internalNote?: string; customerConsent?: boolean; version?: number
 }
 export type WaitlistSort = 'FIFO' | 'NEWEST' | 'START_ASC' | 'START_DESC'

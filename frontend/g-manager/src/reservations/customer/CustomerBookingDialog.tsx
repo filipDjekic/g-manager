@@ -15,7 +15,7 @@ import { BookingSlotPicker } from './BookingSlotPicker'
 import { useCustomerBooking, type CustomerBookingProps } from './useCustomerBooking'
 export type { BookingPrefill } from './useCustomerBooking'
 export function CustomerBookingDialog(props: CustomerBookingProps) {
-  const { services, employees, loading, dataError, returnFocusRef, onReload, onScopeChanged, onClose } = props
+  const { services, loading, dataError, returnFocusRef, onReload, onScopeChanged, onClose } = props
   const {
     id, serviceId, setServiceId, resourceId, setResourceId, setLocationId, setAreaId,
     employeeChoice, setEmployeeChoice, date, setDate, fromTime, setFromTime, toTime,
@@ -23,7 +23,7 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
     setNote, recurring, setRecurring, frequency, setFrequency, recurrenceInterval, setRecurrenceInterval,
     occurrences, setOccurrences, conflictPolicy, setConflictPolicy, recurrenceResult, error, submitting,
     joining, frozen, blocked, service, resourceOptions, rules, resources,
-    selectedResource, locations, scopedLocationId, areas, scopedAreaId, resourceRequired, physicalStep,
+    selectedResource, gaming, employees, staff, locations, scopedLocationId, areas, scopedAreaId, resourceRequired, physicalStep,
     scopeReady, minimum, defaultDuration, manualStart, timeError, duration, availability,
     slots, chosenSlot, occupied, resolvedResourceId, assigned, slotResources, resourceUnavailable,
     preview, dismiss, canSubmit, needsStandardWaitlist, waitlistAvailability, canJoin, resetSelection,
@@ -57,13 +57,14 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
             </details>
             {!resourceOptions.isLoading && !resourceOptions.isError && !resources.length && <p className="gm-my-reservation-warning gm-my-full">Za ovu uslugu trenutno nema kompatibilnih resursa.</p>}</>}
         </div></section>
+        {!gaming && staff.isError && <ErrorState message="Zaposleni nisu dostupni." action={<Button type="button" variant="secondary" onClick={() => void staff.refetch()}>Pokušaj ponovo</Button>} />}
         {serviceId && <section className="gm-my-booking-step"><h3><span>2</span>Datum i vreme</h3><div className="gm-my-booking-grid">
-          <details className="ui-advanced-filters gm-my-full" open={employeeChoice !== 'ANY' || undefined}><summary>Izbor zaposlenog i ponavljajući termin</summary>
+          {!gaming && <details className="ui-advanced-filters gm-my-full" open={employeeChoice !== 'ANY' || undefined}><summary>Izbor zaposlenog i ponavljajući termin</summary>
           <label>Zaposleni<Select aria-label={"Zaposleni"} required value={employeeChoice} onChange={event => { setEmployeeChoice(event.target.value); setDate(''); setRecurring(false); resetSelection(true) }}><option value="UNSELECTED">Izaberite opciju</option><option value="ANY">Bilo koji slobodan zaposleni</option>
             {employeeChoice !== 'ANY' && employeeChoice !== 'UNSELECTED' && !employees.some(value => value.id === employeeChoice) && <option value={employeeChoice} disabled>Izabrani zaposleni nije dostupan</option>}
             {employees.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</Select></label>
-            <p>Za pojedinačni termin podrazumevano se bira bilo koji slobodan zaposleni. Za seriju izaberite konkretnog zaposlenog.</p></details>
-          <label>Datum<Input aria-label={"Datum"} type="date" min={todayInBusinessZone()} required value={date} disabled={employeeChoice === 'UNSELECTED' || blocked} onChange={event => { setDate(event.target.value); resetSelection(true); setEndDate(event.target.value) }} /></label>
+            <p>Za pojedinačni termin podrazumevano se bira bilo koji slobodan zaposleni. Za seriju izaberite konkretnog zaposlenog.</p></details>}
+          <label>Datum<Input aria-label={"Datum"} type="date" min={todayInBusinessZone()} required value={date} disabled={!gaming && employeeChoice === 'UNSELECTED' || blocked} onChange={event => { setDate(event.target.value); resetSelection(true); setEndDate(event.target.value) }} /></label>
           {rules?.variableDuration && <><label>Trajanje (min)<Input type="number" required min={minimum} max={rules.maximumDurationMinutes} value={durationChoice ?? defaultDuration} disabled={blocked} onChange={event => { setDurationChoice(Number(event.target.value)); resetSelection(true) }} /></label><details className="ui-advanced-filters gm-my-full"><summary>Unesi tačan interval Od-Do</summary><div className="gm-my-booking-grid"><ReservationTimePicker label="Od" value={fromTime} disabled={blocked} onChange={value => { setFromTime(value); resetSelection() }} />
             <ReservationTimePicker label="Do" value={toTime} disabled={blocked} onChange={value => { setToTime(value); resetSelection() }} />
             <label>Datum završetka<Input aria-label={"Datum završetka"} type="date" min={date} required value={endDate || date} disabled={blocked} onChange={event => { setEndDate(event.target.value); resetSelection() }} /></label>
@@ -81,7 +82,7 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
           {!availability.isError && <BookingSlotPicker slots={slots} selectedStart={selectedStart} blocked={blocked || availability.isFetching} onChoose={choose} anyEmployee={employeeChoice === 'ANY'} />}
         </section>}
         {chosenSlot && (!occupied || recurring) && chosenSlot.status !== 'UNAVAILABLE' && <label>Napomena (opciono)<Textarea aria-label={"Napomena (opciono)"} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label>}
-        {chosenSlot && chosenSlot.status !== 'UNAVAILABLE' && employeeChoice !== 'ANY' && <details className="gm-my-booking-recurrence" open={recurring} onToggle={event => { if (!blocked) setRecurring(event.currentTarget.open) }}><summary onClick={event => { if (blocked) event.preventDefault() }}>Ponavljajući termin</summary>
+        {chosenSlot && chosenSlot.status !== 'UNAVAILABLE' && (gaming || employeeChoice !== 'ANY') && <details className="gm-my-booking-recurrence" open={recurring} onToggle={event => { if (!blocked) setRecurring(event.currentTarget.open) }}><summary onClick={event => { if (blocked) event.preventDefault() }}>Ponavljajući termin</summary>
           {recurring && <>
           <div className="gm-my-booking-grid"><label>Učestalost<Select aria-label={"Učestalost"} value={frequency} onChange={event => setFrequency(event.target.value as RecurrenceFrequency)}><option value="WEEKLY">Nedeljno</option><option value="MONTHLY">Mesečno</option></Select></label>
             <label>Interval<Input aria-label={"Interval"} type="number" required min={1} max={4} value={recurrenceInterval} onChange={event => setRecurrenceInterval(Number(event.target.value))} /></label>
@@ -95,7 +96,7 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
         </details>}
       </fieldset>
       {selectedStart && <section className="gm-my-booking-review"><h3>3 · Proverite i pošaljite zahtev</h3><p>Rezervacija čeka potvrdu osoblja. Termin i resurs se ponovo proveravaju pri slanju.</p><dl><div><dt>Usluga</dt><dd>{service?.name}</dd></div>
-        <div><dt>Zaposleni</dt><dd>{employeeChoice === 'ANY' ? 'Bilo koji slobodan zaposleni' : employees.find(value => value.id === employeeChoice)?.name ?? chosenSlot?.employeeName}</dd></div>
+        {!gaming && <div><dt>Zaposleni</dt><dd>{employeeChoice === 'ANY' ? 'Bilo koji slobodan zaposleni' : employees.find(value => value.id === employeeChoice)?.name ?? chosenSlot?.employeeName}</dd></div>}
         <div><dt>Lokal i zona</dt><dd>{chosenSlot?.locationName || selectedResource?.locationName || 'Lokal nije dodeljen'}{assigned?.areaName && ` · ${assigned.areaName}`}</dd></div>
         <div><dt>Računar / resurs</dt><dd>{resolvedResourceId ? [chosenSlot?.resourceCode || assigned?.code, chosenSlot?.resourceName || assigned?.name].filter(Boolean).join(' · ') : resourceRequired ? 'Resurs nije dodeljen' : 'Usluga ne zahteva resurs'}</dd></div>
         <div className="gm-my-full"><dt>Datum i vreme</dt><dd>{formatBusinessDateTime(selectedStart, false, 'sr-Latn-RS')}{chosenSlot && ` - ${formatBusinessIntervalEnd(selectedStart, chosenSlot.endTime, 'sr-Latn-RS')}`}</dd></div></dl>

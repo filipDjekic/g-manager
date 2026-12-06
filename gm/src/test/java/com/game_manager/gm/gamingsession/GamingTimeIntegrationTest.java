@@ -35,6 +35,7 @@ class GamingTimeIntegrationTest {
  @TestConfiguration static class TimeConfiguration { @Bean @Primary TestClock gamingTimeClock(){return new TestClock();} }
  static class TestClock extends Clock { volatile Instant now=Instant.parse("2026-11-05T12:00:00Z");public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return now;} }
  @Autowired TestClock clock; @Autowired GamingTimeService time;
+ @Autowired com.game_manager.gm.reservation.GamingReservationLifecycle arrivals;
  @Autowired org.springframework.test.web.servlet.MockMvc mvc; @Autowired JdbcTemplate jdbc;
  @Autowired UserRepository users; @Autowired PasswordEncoder encoder; @Autowired CatalogRepository catalog;
  @Autowired LocationRepository locations; @Autowired AreaRepository areas; @Autowired PhysicalResourceRepository resources;
@@ -163,9 +164,9 @@ class GamingTimeIntegrationTest {
   clock.now=clock.now.plusSeconds(600);var bp=stations.findByResourceId(b.resource().getId()).orElseThrow();bp.setLastHeartbeatAt(clock.now);stations.saveAndFlush(bp);
   allocate(owner,c,b,200);var resumed=activate(c,b);assertThat(resumed.getId()).isNotEqualTo(s.getId());assertThat(time.balance(c.getId())).isEqualTo(6600);
  }
- @Test void addingTimeDuringPlayExtendsAccessWithoutFinancialConsumption()throws Exception{
+ @Test void standalonePurchaseDuringPlayPreservesTheAccessLimit()throws Exception{
   var owner=user(Role.OWNER);var c=user(Role.CUSTOMER);var a=station();managed(a);grant(owner,c,120,"credit",200);allocate(owner,c,a,200);var s=activate(c,a);play(s.getId(),20);
-  grant(owner,c,60,"extra",200);var next=sessions.findById(s.getId()).orElseThrow();assertThat(next.getEndsAt()).isEqualTo(s.getEndsAt().plusSeconds(3600));
+  grant(owner,c,60,"extra",200);var next=sessions.findById(s.getId()).orElseThrow();assertThat(next.getEndsAt()).isEqualTo(s.getEndsAt());assertThat(next.getAccessUntil()).isEqualTo(s.getAccessUntil());
   assertThat(time.balance(c.getId())).isEqualTo(10780);assertThat(next.getBillingMode()).isEqualTo(GamingBillingMode.TIME_BALANCE);assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_history_charges",Integer.class)).isZero();
  }
  @Test void expiredLeaseAfterBackendOrClientRestartBoundsAndDeduplicatesConsumption()throws Exception{
@@ -268,6 +269,115 @@ class GamingTimeIntegrationTest {
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM station_session_login_attempts WHERE session_id=? AND outcome='LOGOUT'",Integer.class,session.getId().toString())).isEqualTo(2);
   mvc.perform(get("/api/v1/gaming-billing/customers/"+c.getId()+"/time/transactions").header("Authorization",bearer(c))).andExpect(status().isForbidden());
   mvc.perform(get("/api/v1/gaming-billing/customers/"+c.getId()+"/time/transactions").header("Authorization",bearer(owner))).andExpect(status().isOk());
+ }
+ @Test void staffCanBookOfflineStationsInParallelAndCustomerRequestsRemainPending() throws Exception {
+  var employee=user(Role.EMPLOYEE);var customer=user(Role.CUSTOMER);var second=user(Role.CUSTOMER);
+  var first=station();var other=station();managed(first);managed(other);
+  for (var pc:List.of(first,other)) {
+   assign(employee,pc.resource().getId());
+   var profile=stations.findByResourceId(pc.resource().getId()).orElseThrow();
+   profile.setLastHeartbeatAt(clock.now.minusSeconds(600));stations.saveAndFlush(profile);
+  }
+  var start=clock.now.plusSeconds(600);
+  var booked=reserve(employee,customer,first,start);
+  assertThat(booked.get("status").asText()).isEqualTo("CONFIRMED");
+  assertThat(booked.path("employeeId").isNull() || booked.path("employeeId").isMissingNode()).isTrue();
+  assertThat(reserve(employee,second,other,start).get("status").asText()).isEqualTo("CONFIRMED");
+  assertThat(reserve(customer,customer,first,start.plusSeconds(3600)).get("status").asText()).isEqualTo("PENDING");
+  assertThat(sessions.count()).isZero();
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isZero();
+ }
+
+ @Test void lateReservationUsesRemainingTimeAndChargesOnlyOnceAcrossRetries() throws Exception {
+  var owner=user(Role.OWNER);var customer=user(Role.CUSTOMER);var pc=station();managed(pc);
+  var start=clock.now.plusSeconds(60);
+  String booking=reserve(owner,customer,pc,start).get("id").asText();
+  grant(owner,customer,30,"prior-time",200);
+  clock.now=start.plusSeconds(600);refreshHeartbeat(pc);
+  var access=Map.of("reservationId",booking);
+  var quote=quote(owner,access);
+  assertThat(quote.get("requiredMinutes").asInt()).isEqualTo(50);
+  assertThat(quote.get("shortfallMinutes").asInt()).isEqualTo(20);
+  assertThat(quote.get("purchaseMinutes").asInt()).isEqualTo(30);
+  var request=Map.of("access",access,"quote",quote.get("token").asText(),"cashReceived",true);
+  var waiting=command("/api/v1/gaming-billing/access",owner,request,"realize",200);
+  assertThat(command("/api/v1/gaming-billing/access",owner,request,"realize",200).get("id")).isEqualTo(waiting.get("id"));
+  command("/api/v1/gaming-billing/access",owner,request,"duplicate-intent",409);
+  assertThat(statusOf(booking)).isEqualTo("CONFIRMED");
+  assertThat(sessions.count()).isZero();
+  assertThat(time.balance(customer.getId())).isEqualTo(3600);
+  var session=activate(customer,pc);
+  assertThat(session.getReservationId().toString()).isEqualTo(booking);
+  assertThat(session.getAccessUntil()).isEqualTo(start.plusSeconds(3600));
+  assertThat(statusOf(booking)).isEqualTo("REALIZED");
+  play(session.getId(),20);time.tick(session.getId(),false,true);
+  assertThat(statusOf(booking)).isEqualTo("COMPLETED");
+  assertThat(time.balance(customer.getId())).isEqualTo(3580);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isEqualTo(2);
+ }
+
+ @Test void expiredLoginCanBeRetriedWithoutPaymentAndNoShowWaitsForPendingAssignment() throws Exception {
+  var owner=user(Role.OWNER);var customer=user(Role.CUSTOMER);var pc=station();managed(pc);
+  var start=clock.now.plusSeconds(60);String booking=reserve(owner,customer,pc,start).get("id").asText();
+  var access=Map.of("reservationId",booking);
+  clock.now=start;refreshHeartbeat(pc);
+  confirm(owner,access,quote(owner,access),true,"initial",200);
+  clock.now=start.plusSeconds(840);refreshHeartbeat(pc);
+  time.expireWaiting(clock.now);
+  var retry=quote(owner,access);
+  assertThat(retry.get("purchaseMinutes").asInt()).isZero();
+  confirm(owner,access,retry,false,"retry",200);
+  clock.now=start.plusSeconds(901);
+  var candidate=new com.game_manager.gm.reservation.GamingReservationLifecycle.Candidate(UUID.fromString(booking),pc.resource().getId());
+  arrivals.markNoShow(candidate);
+  assertThat(statusOf(booking)).isEqualTo("CONFIRMED");
+  clock.now=start.plusSeconds(1141);
+  arrivals.markNoShow(candidate);
+  assertThat(statusOf(booking)).isEqualTo("NO_SHOW");
+  assertThat(time.balance(customer.getId())).isEqualTo(3600);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isEqualTo(1);
+ }
+
+ @Test void stalePriceRejectsCashAndFundedExtensionRespectsFollowingBooking() throws Exception {
+  var owner=user(Role.OWNER);var customer=user(Role.CUSTOMER);var next=user(Role.CUSTOMER);var pc=station();managed(pc);
+  var access=Map.of("customerId",customer.getId(),"resourceId",pc.resource().getId(),"minutes",60);
+  var oldQuote=quote(owner,access);
+  jdbc.update("UPDATE gaming_time_price SET minute_price=3.00,time_price_version=2");
+  confirm(owner,access,oldQuote,true,"stale",409);
+  assertThat(time.waiting(pc.resource().getId())).isNull();
+  assertThat(time.balance(customer.getId())).isZero();
+  jdbc.update("UPDATE gaming_time_price SET time_price_version=1");
+  grant(owner,customer,120,"prepaid",200);
+  reserve(owner,next,pc,clock.now.plusSeconds(90*60));
+  confirm(owner,access,quote(owner,access),false,"walk-in",200);
+  var session=activate(customer,pc);
+  assertThat(session.getReservationId()).isNull();
+  var over=Map.of("sessionId",session.getId(),"minutes",31);
+  assertThat(quote(owner,over).get("ready").asBoolean()).isFalse();
+  var valid=Map.of("sessionId",session.getId(),"minutes",30);
+  confirm(owner,valid,quote(owner,valid),false,"extension",200);
+  assertThat(sessions.findById(session.getId()).orElseThrow().getAccessUntil()).isEqualTo(clock.now.plusSeconds(90*60));
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isEqualTo(1);
+ }
+
+ private JsonNode reserve(User actor,User customer,Station pc,Instant start) throws Exception {
+  return command("/api/v1/reservations",actor,Map.of("customerId",customer.getId(),"serviceId",pc.resource().getServiceId(),
+          "resourceId",pc.resource().getId(),"startTime",start.toString()),UUID.randomUUID().toString(),201);
+ }
+ private JsonNode quote(User actor,Map<String,?> access) throws Exception {
+  var request=get("/api/v1/gaming-billing/access-quote").header("Authorization",bearer(actor));
+  access.forEach((key,value)->request.param(key,value.toString()));
+  return json.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+ }
+ private JsonNode confirm(User actor,Map<String,?> access,JsonNode quote,boolean cash,String key,int expected) throws Exception {
+  return command("/api/v1/gaming-billing/access",actor,Map.of("access",access,"quote",quote.get("token").asText(),"cashReceived",cash),key,expected);
+ }
+ private void refreshHeartbeat(Station pc) {
+  var station=stations.findByResourceId(pc.resource().getId()).orElseThrow();
+  station.setLastHeartbeatAt(clock.now);stations.saveAndFlush(station);
+ }
+ private String statusOf(String booking) {
+  return jdbc.queryForObject("SELECT status FROM reservations WHERE id=?",String.class,booking);
  }
     Station station(){CatalogItem service=new CatalogItem();service.setName("Gaming "+shortId());service.setType(ItemType.SERVICE);service.setPrice(BigDecimal.TEN);service.setDurationMinutes(60);service.setActive(true);service=catalog.saveAndFlush(service);
         Location location=new Location();location.setCode("L-"+shortId());location.setName("Location");location.setAddress("Address");location.setTimezone("Europe/Belgrade");location.setActive(true);location=locations.saveAndFlush(location);
