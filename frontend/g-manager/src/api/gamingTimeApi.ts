@@ -5,8 +5,7 @@ export interface TimeAccount { customerId: string; serverTime: string; balanceSe
 export interface StationAssignment { id: string; customer_id: string; resource_id: string; status: string; expires_at: string }
 export interface TimeEntry { id: string; delta_seconds: number; balance_after: number; kind: string; reason?: string; created_at: string }
 export interface ManualPayment { id: string; amount: string | number; granted_seconds: number; kind: string; method: string; reason?: string; reference?: string; actor_id: string; created_at: string }
-export type GamingPaymentMethod = 'CASH' | 'EXTERNAL_POS'
-export interface TimeGrant { minutes: number; priceVersion: number; method?: GamingPaymentMethod; reference?: string }
+export interface TimeGrant { minutes: number; priceVersion: number }
 export interface GamingTimePrice { pricePerMinute: string | number | null; version: number }
 const headers = (key: string) => ({ headers: { 'Idempotency-Key': key } })
 export const gamingTimeApi = {

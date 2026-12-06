@@ -8,7 +8,7 @@ README i [tehnička dokumentacija](docs/README.md) opisuju statički pregled imp
 
 Gaming naplata koristi trajno vreme u sekundama i cenu po minutu koju podešava OWNER/ADMIN: [tok rada, API i migracija](docs/GAMING_TIME.md).
 
-`TIME_BALANCE` je jedini aktivni gaming režim. Dopune se ručno evidentiraju kao gotovina ili spoljni POS; tarife, novčani wallet i paketi nisu dostupni. V51 izdvaja stare podatke u istorijsku arhivu: [opis izmene i postupak nadogradnje](docs/operations/GAMING_BILLING_RETIREMENT.md). Izmena je pripremljena bez izvršavanja migracije, testova ili build-a.
+`TIME_BALANCE` je jedini aktivni gaming režim. Nove uplate gaming vremena evidentiraju se kao gotovina. Ranije uplate zadržavaju originalnu metodu i referencu. V51 izdvaja stare podatke u istorijsku arhivu. [Opis naplate i nadogradnje](docs/GAMING_TIME.md)
 
 - Uloge `OWNER`, `ADMIN`, `EMPLOYEE` i `CUSTOMER`, permission i resource scope provere, profil, upravljanje web sesijama, rotacija refresh tokena i audit.
 - Kreiranje kupaca od strane osoblja i jednokratna aktivacija. Javna registracija je isključena.

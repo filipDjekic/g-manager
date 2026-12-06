@@ -1,5 +1,5 @@
 import type { GamingPurchaseModel } from './useGamingPurchase'
-import { Alert, Button, Input, Select, Skeleton } from '../components/ui'
+import { Alert, Button, Input, Skeleton } from '../components/ui'
 import { remaining } from './presentation'
 import './gaming-time.css'
 
@@ -12,11 +12,7 @@ export function PurchaseFields({ model: m, disabled }: { model: GamingPurchaseMo
     {m.price.isLoading && <Skeleton lines={1} />}
     {m.price.error && <Alert tone="danger">Cena nije dostupna. <Button type="button" onClick={() => void m.price.refetch()}>Osveži cenu</Button></Alert>}
     {m.price.data?.pricePerMinute === null && <Alert tone="warning">OWNER/ADMIN treba da podesi cenu gaming minuta u podešavanjima.</Alert>}
-    <p>Cena: <strong>{m.amount ? `${m.amount} RSD` : '—'}</strong></p>
-    <label>Način evidentiranja uplate<Select value={m.method} onChange={e => m.setMethod(e.target.value === 'EXTERNAL_POS' ? 'EXTERNAL_POS' : 'CASH')}>
-      <option value="CASH">Gotovina</option><option value="EXTERNAL_POS">Spoljni POS</option>
-    </Select></label>
-    {m.method === 'EXTERNAL_POS' && <label>POS referenca<Input maxLength={160} value={m.reference} onChange={e => m.setReference(e.target.value)} /></label>}
+    <p>Iznos za plaćanje: <strong>{m.amount ? `${m.amount} RSD` : '—'}</strong></p>
     {m.account.data && <p>Novo stanje vremena: <strong>{remaining(m.account.data.balanceSeconds + (m.validMinutes ? m.minutes * 60 : 0))}</strong></p>}
   </fieldset>
 }

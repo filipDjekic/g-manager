@@ -29,14 +29,18 @@ BEGIN
 
     SELECT password_hash INTO v_password_hash
     FROM users
-    WHERE email = 'owner@example.com' AND deleted_at IS NULL
+    WHERE email = 'owner@elitegaming.com' AND deleted_at IS NULL
     LIMIT 1;
 
     IF v_password_hash IS NULL OR v_password_hash NOT LIKE '$2%' THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Development owner owner@example.com with a BCrypt password is required before seeding';
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Development owner owner@elitegaming.com with a BCrypt password is required before seeding';
     END IF;
 
     START TRANSACTION;
+
+    -- Make the cash gaming-time purchase flow available when no local price is configured yet.
+    UPDATE gaming_time_price SET minute_price=2.50,time_price_version=time_price_version+1
+    WHERE id=1 AND minute_price IS NULL;
 
     -- Delete only deterministic demo rows, children before parents. Existing user data is untouched.
     DELETE FROM notification_delivery_attempts WHERE notification_id LIKE '70000000-0000-0000-0000-%';
@@ -247,10 +251,10 @@ BEGIN
 
     SET v_i=1;
     WHILE v_i<=8 DO
-        INSERT INTO waitlist_entries (id,customer_id,employee_id,service_id,desired_start,status,active_key,created_at,updated_at,version)
+        INSERT INTO waitlist_entries (id,customer_id,employee_id,service_id,desired_start,status,active_key,created_at,updated_at,version,queue_entered_at)
         VALUES (CONCAT('84000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('10000000-0000-0000-0000-',LPAD(100+v_i,12,'0')),
                 CONCAT('10000000-0000-0000-0000-',LPAD(3+MOD(v_i,3),12,'0')),'20000000-0000-0000-0000-000000000004',
-                TIMESTAMP(UTC_DATE()+INTERVAL (7+v_i) DAY)+INTERVAL 18 HOUR,IF(v_i<=6,'WAITING','CANCELLED'),IF(v_i<=6,CONCAT('demo-waitlist-',v_i),NULL),UTC_TIMESTAMP(6)-INTERVAL v_i DAY,UTC_TIMESTAMP(6),0);
+                TIMESTAMP(UTC_DATE()+INTERVAL (7+v_i) DAY)+INTERVAL 18 HOUR,IF(v_i<=6,'WAITING','CANCELLED'),IF(v_i<=6,CONCAT('demo-waitlist-',v_i),NULL),UTC_TIMESTAMP(6)-INTERVAL v_i DAY,UTC_TIMESTAMP(6),0,UTC_TIMESTAMP(6)-INTERVAL v_i DAY);
         SET v_i=v_i+1;
     END WHILE;
 

@@ -39,7 +39,7 @@ Test podaci imaju determinističke identifikatore/nazive i relativne vremenske i
 
 Zabeležiti release commit, potpis paketa, Windows izdanje/build, hardver, verzije igara i anti-cheat komponenti za PC1–PC5. Obezbediti poseban administratorski nalog, standardni Player nalog, backup i lokalni recovery paket. Nova izmena skripte zahteva novo potpisivanje kroz `client/packaging/publish.ps1`; izvorne skripte nisu gotov potpisani release.
 
-Koristiti izdvojenu pilot lokaciju/bazu, interne evidencije CASH/EXTERNAL_POS i test kupce. EXTERNAL_POS je evidencija potvrđene spoljne naplate, ne procesor kartica. Dokument nije fiskalni račun. Podesiti cenu minuta i dodele zaposlenih pre sesija. Ne otvarati igraonicu ako je početni enforcement UNKNOWN, postoji Client greška ili zastareo heartbeat.
+Koristiti izdvojenu pilot lokaciju/bazu, internu evidenciju gotovinskih uplata i test kupce. Potvrda uplate je nefiskalna. Podesiti cenu minuta i dodele zaposlenih pre sesija. Ne otvarati igraonicu ako je početni enforcement UNKNOWN, postoji Client greška ili zastareo heartbeat.
 
 ## Ručna checklista — obavezno za svaki PC
 
@@ -48,7 +48,7 @@ Upisati PASS/FAIL, UTC vreme i referencu na dokaz za svaku stavku; prazno znači
 - [ ] Instalacija novog potpisanog paketa, provereni service startup/recovery i Shell zadatak; zasebno Home i Pro ako su oba u pilotu.
 - [ ] Jednokratni enrollment, pravi machine identitet, ispravna konfiguracija i verzija; ponovna upotreba tokena i pogrešan ključ odbijeni.
 - [ ] OWNER/ADMIN uređuju lokaciju, PC, cenu minuta, dodele i maintenance; EMPLOYEE ima pristup samo dodeljenim resursima; CUSTOMER ne otvara management funkcije.
-- [ ] CASH i potvrđeni spoljni POS, kredit i paket; stvarno primljeni iznos odgovara serverovoj ceni. Dva zaposlena istovremeno koriste različite PC-jeve.
+- [ ] Nova uplata se evidentira kao `CASH`, a primljeni iznos odgovara serverskom obračunu. Dva zaposlena istovremeno koriste različite PC-jeve.
 - [ ] Registrovana prijava dodeljenog korisnika; deset poseta u više talasa; preostalo vreme ostaje na nalogu i prethodni identitet nije dostupan sledećem korisniku.
 - [ ] Odobrena igra radi; neodobren EXE, preimenovan command host, neodobren helper i nov child proces ostaju blokirani.
 - [ ] Produženje menja cenu, ledger i prikaz vremena tačno jednom; gubitak odgovora se rešava istim zahtevom/ključem.
@@ -57,7 +57,7 @@ Upisati PASS/FAIL, UTC vreme i referencu na dokaz za svaku stavku; prazno znači
 - [ ] Premeštanje: izvor fizički zaključan pre pristupa odredištu; nema istovremenog igranja, gubitka preostalog vremena ili nove naplate.
 - [ ] Naredni korisnik ne vidi Steam/Epic/Riot/Discord/browser naloge, tokene, istoriju, download ili privremene privatne podatke prethodnika. Sačuvani game saves i instalirane igre ostaju očuvani. Ako izolacija nije potvrđena, odbiti pripremu.
 - [ ] Sve stanice rade paralelno najmanje jednu planiranu probnu smenu; obuhvatiti rezervacije i smenu zaposlenih. Evidentirati dužinu testa, broj poseta, greške i latencije.
-- [ ] Izvršen izolovani restore baze i pripadajućih dokumenata, proveren finansijski ledger i usaglašene uplate posle vremena izabranog backup-a sa stvarnim POS/gotovinskim dokazima. Operator je prihvatio izmereni RPO/RTO; dnevni snapshot sam ne garantuje oporavak svih kasnijih uplata.
+- [ ] Izvršen izolovani restore baze i pripadajućih dokumenata, proveren finansijski ledger i usaglašene uplate posle vremena izabranog backup-a sa dokazima za izvorno evidentirane metode. Operator je prihvatio izmereni RPO/RTO; dnevni snapshot sam ne garantuje oporavak svih kasnijih uplata.
 
 ## Prekid i oporavak — samo namenski test PC i izolovani server
 

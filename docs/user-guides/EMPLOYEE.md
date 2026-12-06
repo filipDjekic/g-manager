@@ -138,7 +138,7 @@ Osnovni postupak je **Dodaj vreme → Dodeli računar → Završi sesiju**. Vrem
 
 1. Otvorite klijenta i tab „Plaćanje“, ili dugme „Dodaj vreme“ na radnom ekranu.
 2. Unesite najmanje 30 celih minuta. Sistem prikazuje cenu u RSD prema ceni koju je podesio OWNER/ADMIN i novo stanje vremena.
-3. Primite novac na kasi i kliknite „Potvrdi uplatu“. Uplata i dopuna salda evidentiraju se zajedno. „Istorija uplata“ je zaseban pregled.
+3. Primite gotovinu na kasi i kliknite „Potvrdi uplatu“. Uplata i dopuna salda evidentiraju se zajedno. „Istorija uplata“ je zaseban pregled.
 
 Ako cena nije podešena, obratite se OWNER/ADMIN korisniku. Ako ishod uplate nije potvrđen, koristite „Proveri prethodni zahtev“; zadržava se isti zahtev i ključ, bez dupliranja vremena.
 
@@ -180,7 +180,7 @@ Otvorite **„Narudžbine“**. Kupci šalju narudžbine proizvoda za preuzimanj
 
 Za otkazivanje izaberite **„Otkaži narudžbinu“** i potvrdite. Za više odgovarajućih redova postoje **„Preuzmi izabrane“** i **„Otkaži izabrane“**. Proverite izveštaj o svakoj stavci. Ako je drugu osobu sistem u međuvremenu upisao kao zaduženu, osvežite i postupite prema novim pravima.
 
-Zaposleni nema korisničku korpu za pravljenje narudžbine umesto kupca. Status „Završena“ označava završen tok preuzimanja, ne potvrdu kartičnog ili gotovinskog plaćanja.
+Zaposleni nema korisničku korpu za pravljenje narudžbine umesto kupca. Status „Završena“ potvrđuje preuzimanje narudžbine. Status ne služi za evidentiranje uplate.
 
 ## Alati, izveštaji i obaveštenja
 

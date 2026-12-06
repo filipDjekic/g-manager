@@ -124,7 +124,7 @@ Otvorite **„Ponuda“ → „Proizvodi“ → „Dodaj u korpu“** ili „Moj
 4. Kliknite **„Pošalji narudžbinu“**.
 5. U **„Potvrda narudžbine“** proverite proizvode, količine i informativni iznos, pa kliknite **„Potvrdi slanje“**.
 
-**Rezultat:** kreirana je narudžbina **„Primljena“**. Konačne cene proveravaju se pri slanju i ostaju sačuvane uz narudžbinu. Ovo je naručivanje za preuzimanje u igraonici; nema koraka kartičnog plaćanja ili adrese za dostavu.
+**Rezultat:** kreirana je narudžbina **„Primljena“**. Konačne cene proveravaju se pri slanju i ostaju sačuvane uz narudžbinu. Potvrda u aplikaciji šalje narudžbinu za preuzimanje u igraonici.
 
 **Ograničenja:** moguće je naručiti samo aktivne proizvode. Količina po proizvodu je od 1 do 999. Ako proizvod ili cena ne mogu da se učitaju, prvo ih ponovo učitajte ili uklonite problematičnu stavku. Lokalno sačuvana korpa, kada je dostupna, nije poslata narudžbina.
 

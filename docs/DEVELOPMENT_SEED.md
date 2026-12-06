@@ -4,7 +4,7 @@
 
 ## Preduslovi
 
-1. Isključivo razvojni MySQL iz root Compose-a, sa primenjenim aktuelnim migracijama V1-V41.
+1. Isključivo razvojni MySQL iz root Compose-a, sa primenjenim aktuelnim migracijama do V51.
 2. Postojeći nedeleted nalog **`owner@example.com` sa BCrypt hash-om**. SQL ga traži baš tim email-om; proizvoljan bootstrap owner nije dovoljan. Napraviti ga svojim `INITIAL_OWNER_EMAIL`/`INITIAL_OWNER_PASSWORD` pre seed-a.
 3. Proveren backup ako u razvojnoj bazi već ima korisnih podataka. Seed briše/obnavlja redove sa sopstvenim determinističkim demo ID prefiksima i povezane demo podatke.
 
@@ -32,6 +32,8 @@ Skripta ne pokreće Docker ili migracije umesto korisnika. Navedene komande nisu
 SQL kreira 43 demo korisnika (OWNER, ADMIN, pet EMPLOYEE i 36 CUSTOMER), 14 kataloških stavki, radno vreme/izuzetke, relativno datirane rezervacije i 120 narudžbina. Sadrži i recurrence, audit, notifications/preferences, saved views, CRM, waitlist, time-off i report template/schedule podatke. Broj i datumi rezervacija zavise od petlje/UTC datuma; završni SQL upiti prikazuju stvarno generisane brojeve.
 
 Fizički model **postoji**: seed uključuje lokacije, zone i PC/PS5/simulator/VIP resurse, kao i location dodele. Ne seeduje potpisane Client identitete ili stvarne document objekte. Ne postoji MANAGER rola; demo menadžer smene je EMPLOYEE.
+
+Seed postavlja demo cenu od 2,50 RSD po minutu samo kada cena još nije podešena. Uplate za demo klijente evidentiraju se kroz isti gotovinski tok kao ostale uplate.
 
 Važno: seed upisuje `user_location_assignments`, ali ne `user_resource_assignments`. V38 migracija prenosi samo dodele koje postoje u trenutku migracije; seed pokrenut posle V38 ne daje sam te resource grant-ove. OWNER/ADMIN mora kroz upravljanje resursima dodeliti konkretne resurse zaposlenima. Station readiness/application profiles/enrollment podesiti posebno pre stvarnog gaming toka.
 

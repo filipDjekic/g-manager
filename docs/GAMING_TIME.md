@@ -6,11 +6,11 @@ Osnovni tok je **Dodaj vreme → Dodeli računar → Prijava korisnika → Troš
 
 OWNER/ADMIN prvo u Podešavanja → Gaming vreme postavlja cenu po minutu u RSD. Cena nema podrazumevanu vrednost. Bez podešene cene uplata nije dozvoljena.
 
-Osoblje u profilu klijenta, ili preko dugmeta „Dodaj vreme“, unosi najmanje 30 celih minuta. Dozvoljeni su i 31, 45, 90 i drugi celi brojevi minuta. Prozor prikazuje raspoloživo vreme, cenu i novo stanje. Posle prijema novca na kasi radnik bira „Potvrdi uplatu“.
+Osoblje u profilu klijenta, ili preko dugmeta „Dodaj vreme“, unosi najmanje 30 celih minuta. Dozvoljeni su i 31, 45, 90 i drugi celi brojevi minuta. Prozor prikazuje raspoloživo vreme, iznos za plaćanje u RSD i novo stanje. Posle prijema gotovine na kasi radnik bira „Potvrdi uplatu“. Kupovina je dostupna sa aktivnom sesijom ili bez nje, kao i bez rezervacije i dodele računara.
 
-Backend računa cenu kao `minuti × cena po minutu` koristeći decimalnu aritmetiku. Zahtev sadrži minute, verziju cene, način evidentiranja `CASH` ili `EXTERNAL_POS` i opcionu referencu. To je evidencija već primljene uplate; nema online naplate. Izostavljen način u starijem zahtevu znači gotovinu. Promenjena cena zahteva pregled novog iznosa pre potvrde. Jedna transakcija upisuje uplatu, audit, stavku vremena i saldo. `Idempotency-Key` i trajno jedinstven izvor sprečavaju duplu dopunu; ponovljeni zahtev mora imati iste minute, verziju cene, način i referencu.
+Backend računa cenu kao `minuti × cena po minutu` koristeći decimalnu aritmetiku. JSON zahtev sadrži samo `minutes` i `priceVersion`. Dodatna polja se odbijaju sa `400`. Backend evidentira uplatu kao `CASH`. Promenjena cena zahteva pregled novog iznosa pre potvrde. Jedna transakcija upisuje uplatu, audit, stavku vremena i saldo. `Idempotency-Key` i trajno jedinstven izvor sprečavaju duplu dopunu. Pri ponavljanju zahteva pošaljite isti ključ, minute i verziju cene.
 
-Istorija uplata je zaseban pregled za ovlašćeno osoblje. Zaposleni vidi finansijske stavke svojih dodeljenih resursa. Stare finansijske operacije i audit ostaju sačuvani. Stari API-ji za tarife, pakete, novčane dopune, korekcije i neposredno pokretanje sesije uklonjeni su iz aktivnog API-ja.
+Istorija uplata je zaseban pregled za ovlašćeno osoblje. Zaposleni vidi finansijske stavke svojih dodeljenih resursa. Ranije finansijske operacije, uključujući ranije POS uplate i povraćaje, zadržavaju originalnu metodu i referencu u istoriji i izveštajima. Stari API-ji za tarife, pakete, novčane dopune, korekcije i neposredno pokretanje sesije uklonjeni su iz aktivnog API-ja.
 
 ## Dodela i igranje
 

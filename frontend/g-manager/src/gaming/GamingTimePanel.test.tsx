@@ -32,19 +32,16 @@ it.each(['OWNER', 'ADMIN', 'EMPLOYEE'] as const)('calculates the price and adds 
   expect(screen.queryByText('Autorizovana korekcija ili poništavanje')).not.toBeInTheDocument()
   expect(screen.queryByText('Arhivirana istorija kredita i paketa')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Potvrdi uplatu' }))
-  await waitFor(() => expect(body).toEqual({ minutes: 31, priceVersion: 1, method: 'CASH' }))
+  await waitFor(() => expect(body).toEqual({ minutes: 31, priceVersion: 1 }))
   await waitFor(() => expect(screen.getByText(/Raspoloživo vreme/)).toHaveTextContent('2h 31m 00s'))
 })
-it('records an external POS receipt without contacting a payment processor', async () => {
-  let body: unknown
-  server.use(http.post('/api/v1/gaming-billing/customers/:id/time-grants', async ({ request }) => { body = await request.json(); return HttpResponse.json({}) }))
+it('shows the RSD amount without a payment method or reference control', async () => {
   renderPanel()
-  const user = userEvent.setup()
-  await user.selectOptions(screen.getByLabelText('Način evidentiranja uplate'), 'EXTERNAL_POS')
-  await user.type(screen.getByLabelText('POS referenca'), 'POS-42')
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Potvrdi uplatu' })).toBeEnabled())
-  await user.click(screen.getByRole('button', { name: 'Potvrdi uplatu' }))
-  await waitFor(() => expect(body).toEqual({ minutes: 30, priceVersion: 1, method: 'EXTERNAL_POS', reference: 'POS-42' }))
+  const fields = within(screen.getByRole('group', { name: 'Dodaj vreme' }))
+  expect(await fields.findByText('75.00 RSD')).toBeVisible()
+  expect(fields.queryByRole('combobox')).not.toBeInTheDocument()
+  expect(fields.queryByRole('radio')).not.toBeInTheDocument()
+  expect(fields.queryByRole('textbox')).not.toBeInTheDocument()
 })
 it('accepts thirty minutes and rejects shorter or fractional additions', async () => {
   renderPanel()
@@ -69,12 +66,13 @@ it('shows customer time without payment controls or financial history', async ()
   expect(screen.queryByRole('button', { name: 'Potvrdi uplatu' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Dodaj minute')).not.toBeInTheDocument()
 })
-it('keeps payment history in a separate authorized view', async () => {
-  server.use(http.get('/api/v1/gaming-billing/customers/:id/time/transactions', () => HttpResponse.json(pageResponse([{ id: 'old', kind: 'TIME_GRANT', amount: '450.00', created_at: '2026-01-01T10:00:00Z', reason: 'Sačuvana evidencija' }]))))
+it('keeps the original POS method and reference in the authorized history view', async () => {
+  server.use(http.get('/api/v1/gaming-billing/customers/:id/time/transactions', () => HttpResponse.json(pageResponse([{ id: 'old', kind: 'TIME_GRANT', method: 'EXTERNAL_POS', reference: 'POS-42', amount: '450.00', created_at: '2026-01-01T10:00:00Z', reason: 'Sačuvana evidencija' }]))))
   wrapper(<GamingPaymentHistory customerId="customer-1" />)
   expect(screen.queryByText(/Sačuvana evidencija/)).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Istorija uplata' }))
-  expect(await screen.findByText(/450.00 RSD/)).toHaveTextContent('Sačuvana evidencija')
+  expect(await screen.findByText(/450\.00 RSD/)).toHaveTextContent('Spoljni POS · POS-42 · Sačuvana evidencija')
+  expect(screen.queryByText(/Gotovina/)).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Dodaj minute')).not.toBeInTheDocument()
 })
 it('retries an uncertain payment with the same minutes, price version and key', async () => {
@@ -95,7 +93,7 @@ it('adds time to an active account through the same payment form', async () => {
   wrapper(<GamingExtensionDialog station={station} initialMinutes={30} onClose={() => {}} />)
   const submit = screen.getByRole('button', { name: 'Potvrdi uplatu' })
   await waitFor(() => expect(submit).toBeEnabled()); await userEvent.click(submit)
-  await waitFor(() => expect(body).toEqual({ minutes: 30, priceVersion: 1, method: 'CASH' }))
+  await waitFor(() => expect(body).toEqual({ minutes: 30, priceVersion: 1 }))
 })
 it('selects a customer before confirming payment at the desk', async () => {
   let body: unknown
@@ -110,7 +108,7 @@ it('selects a customer before confirming payment at the desk', async () => {
   await user.click(within(picker).getByRole('button', { name: 'Izaberi klijenta Ada' }))
   const submit = screen.getByRole('button', { name: 'Potvrdi uplatu' })
   await waitFor(() => expect(submit).toBeEnabled()); await user.click(submit)
-  await waitFor(() => expect(body).toEqual({ minutes: 30, priceVersion: 1, method: 'CASH' }))
+  await waitFor(() => expect(body).toEqual({ minutes: 30, priceVersion: 1 }))
 })
 it('opens a compact payment dialog with one title', async () => {
   wrapper(<StationFinanceActions station={station} />)

@@ -1,6 +1,10 @@
 import type { StatusTone } from '../components/ui'
 import type { GamingStationCard } from '../types/gamingSession.types'
 
+export const recordedPaymentMethodLabels: Record<string, string> = {
+  CASH: 'Gotovina', EXTERNAL_POS: 'Spoljni POS', WALLET: 'Novčani saldo',
+}
+
 export const stationLabels: Record<GamingStationCard['status'], string> = {
   WAITING_FOR_LOGIN: 'Čeka prijavu',
   CLIENT_ERROR: 'Potrebna provera Client-a',

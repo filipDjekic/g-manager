@@ -1,6 +1,5 @@
 package com.game_manager.gm.idempotency;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,8 +20,7 @@ public class CanonicalRequestHasher {
         this.objectMapper = objectMapper;
     }
 
-    public String hash(byte[] body) throws IOException {
-        JsonNode root = objectMapper.readTree(body);
+    public String hash(JsonNode root) {
         String canonical = canonical(root);
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")

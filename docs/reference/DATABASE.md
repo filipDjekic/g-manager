@@ -4,7 +4,7 @@ Podržana runtime baza u konfiguraciji je MySQL 8.4. Root Compose koristi tag `m
 
 ## Šema i vlasništvo
 
-Jedini verzionisani izvor šeme je [gm/src/main/resources/db/migration](../../gm/src/main/resources/db/migration): **42 SQL migracije, V1-V42**. `flyway_schema_history` beleži primenjene verzije i checksum. JPA entiteti koriste `ddl-auto=validate`; Hibernate ne treba da kreira ili menja produkcione tabele.
+Verzionisani izvori šeme su SQL migracije V1–V50 i Java migracija V51. `flyway_schema_history` beleži primenjene verzije i checksum kada postoji. JPA entiteti koriste `ddl-auto=validate`. [SQL migracije](../../gm/src/main/resources/db/migration) · [Java migracija](../../gm/src/main/java/db/migration/V51__retire_legacy_gaming_billing.java)
 
 | Migracije | Glavne oblasti |
 | --- | --- |
@@ -15,6 +15,9 @@ Jedini verzionisani izvor šeme je [gm/src/main/resources/db/migration](../../gm
 | V30-V36 | Station readiness, gaming lifecycle, komande/cursors, machine trust, session login, potpisana policy i enforcement/reconciliation |
 | V37-V41 | `requires_resource`, employee-resource dodele, floor plan, waitlist management i Client management telemetry |
 | V42 | Opoziv starih aktivacionih kodova, indeksi čišćenja i deljeni SQL limiter/generation lock (`customer_activation_guards`) |
+| V43–V51 | Gaming finansije, trajni saldo vremena, verzionisana cena minuta i istorijska arhiva |
+
+`gaming_financial_operations` i `gaming_history_financial_operations` čuvaju `method` i `reference` radi originalnih zapisa, izveštaja i provera obnove. Backend za nove uplate vremena upisuje `CASH` i izostavlja referencu. Ova promena koristi postojeću šemu.
 
 Postojanje tabele ne znači da postoji aktivan korisnički modul: workflow tabele su primer sačuvane istorije šeme bez aktuelnog workflow API-ja.
 

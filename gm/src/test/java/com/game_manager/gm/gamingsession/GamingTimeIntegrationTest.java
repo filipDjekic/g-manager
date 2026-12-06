@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.game_manager.gm.catalog.*;
 import com.game_manager.gm.common.security.Role;
 import com.game_manager.gm.gamingsession.billing.*;
+import com.game_manager.gm.idempotency.CanonicalRequestHasher;
 import com.game_manager.gm.machine.*;
 import com.game_manager.gm.resource.*;
 import com.game_manager.gm.station.*;
@@ -68,23 +69,36 @@ class GamingTimeIntegrationTest {
   grant(owner,c,121,"payment-one",409);emf.getCache().evictAll();assertThat(time.balance(c.getId())).isEqualTo(18000);
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='GAMING_TIME_GRANTED'",Integer.class)).isEqualTo(2);
  }
- @Test void externalPosReceiptsAreManualAndIdempotencyIncludesMethodAndReference()throws Exception{
+ @Test void newReceiptsAreCashAndRejectClientSuppliedPaymentDetails()throws Exception{
   var owner=user(Role.OWNER);var c=user(Role.CUSTOMER);
   String path="/api/v1/gaming-billing/customers/"+c.getId()+"/time-grants";
-  var body=Map.of("minutes",31,"priceVersion",1,"method","EXTERNAL_POS","reference","POS-42");
-  command(path,owner,body,"pos-receipt",200);command(path,owner,body,"pos-receipt",200);
-  command(path,owner,Map.of("minutes",31,"priceVersion",1,"method","CASH","reference","POS-42"),"pos-receipt",409);
-  command(path,owner,Map.of("minutes",31,"priceVersion",1,"method","EXTERNAL_POS","reference","POS-43"),"pos-receipt",409);
-  command(path,owner,Map.of("minutes",31,"priceVersion",1,"method","WALLET"),"unsupported",400);
+  for(String method:List.of("EXTERNAL_POS","CARD","ONLINE_PAYMENT","WALLET","CASH"))
+   command(path,owner,Map.of("minutes",31,"priceVersion",1,"method",method),"cash-receipt",400);
+  command(path,owner,Map.of("minutes",31,"priceVersion",1,"reference","POS-42"),"cash-receipt",400);
+  assertThat(time.balance(c.getId())).isZero();
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isZero();
+  grant(owner,c,31,"cash-receipt",200);grant(owner,c,31,"cash-receipt",200);
   assertThat(time.balance(c.getId())).isEqualTo(1860);
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isEqualTo(1);
   var payment=jdbc.queryForMap("SELECT method,amount,reference FROM gaming_financial_operations");
-  assertThat(payment.get("method")).isEqualTo("EXTERNAL_POS");assertThat(payment.get("reference")).isEqualTo("POS-42");
+  assertThat(payment.get("method")).isEqualTo("CASH");assertThat(payment.get("reference")).isNull();
   assertThat((BigDecimal)payment.get("amount")).isEqualByComparingTo("77.50");
+ }
+ @Test void legacyPosRequestsAreRejectedEvenWithACachedSuccess()throws Exception{
+  var owner=user(Role.OWNER);var c=user(Role.CUSTOMER);
+  String path="/api/v1/gaming-billing/customers/"+c.getId()+"/time-grants";
+  var body=Map.of("minutes",31,"priceVersion",1,"method","EXTERNAL_POS","reference","POS-42");
+  String id=UUID.randomUUID().toString(), key="legacy-pos-receipt";
+  String hash=new CanonicalRequestHasher(json).hash(json.readTree(json.writeValueAsString(body)));
+  var now=Timestamp.from(clock.now);var expires=Timestamp.from(clock.now.plusSeconds(3600));
+  jdbc.update("INSERT INTO idempotency_keys(id,principal_id,idempotency_key,endpoint,request_hash,status,response_status,response_body,processing_token,lease_expires_at,created_at,expires_at) VALUES(?,?,?,?,?,'COMPLETED',200,'{}',?,?,?,?)",
+      id,owner.getId().toString(),key,"POST "+path,hash,id,expires,now,expires);
+  command(path,owner,body,key,400);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isZero();
  }
  @Test void archivedReceiptsAreReadableButNeverAddedToCurrentFinanceTotals()throws Exception{
   var owner=user(Role.OWNER);var c=user(Role.CUSTOMER);grant(owner,c,30,"new-payment",200);
-  jdbc.update("INSERT INTO gaming_history_financial_operations(id,customer_id,actor_id,kind,method,amount,currency,status,created_at) VALUES(?,?,?,'CREDIT_TOPUP','CASH',500,'RSD','RECORDED',?)",
+  jdbc.update("INSERT INTO gaming_history_financial_operations(id,customer_id,actor_id,kind,method,amount,currency,status,reference,created_at) VALUES(?,?,?,'CREDIT_TOPUP','EXTERNAL_POS',500,'RSD','RECORDED','POS-42',?)",
       UUID.randomUUID().toString(),c.getId().toString(),owner.getId().toString(),Timestamp.from(clock.now));
   var response=mvc.perform(get("/api/v1/gaming-billing/report").header("Authorization",bearer(owner))
       .param("from",clock.now.minusSeconds(1).toString()).param("until",clock.now.plusSeconds(1).toString())).andExpect(status().isOk()).andReturn();
@@ -92,7 +106,11 @@ class GamingTimeIntegrationTest {
   var totals=report.get("totals");var historical=report.get("historical");
   assertThat((totals.has("external_receipts")?totals.get("external_receipts"):totals.get("EXTERNAL_RECEIPTS")).asText()).isIn("75.00","75.0","75");
   assertThat((historical.has("external_receipts")?historical.get("external_receipts"):historical.get("EXTERNAL_RECEIPTS")).asText()).isIn("500.00","500.0","500");
-  mvc.perform(get("/api/v1/gaming-billing/customers/"+c.getId()+"/time/historical-transactions").header("Authorization",bearer(c))).andExpect(status().isForbidden());
+  String history="/api/v1/gaming-billing/customers/"+c.getId()+"/time/historical-transactions";
+  mvc.perform(get(history).header("Authorization",bearer(owner))).andExpect(status().isOk())
+      .andExpect(jsonPath("$.content[0].method").value("EXTERNAL_POS"))
+      .andExpect(jsonPath("$.content[0].reference").value("POS-42"));
+  mvc.perform(get(history).header("Authorization",bearer(c))).andExpect(status().isForbidden());
   assertThat(time.balance(c.getId())).isEqualTo(1800);
  }
  @Test void legacyPurchasesAndDirectSessionStartsAreUnavailable()throws Exception{
@@ -187,7 +205,9 @@ class GamingTimeIntegrationTest {
   mvc.perform(put("/api/v1/gaming-billing/time-price").header("Authorization",bearer(owner)).contentType(MediaType.APPLICATION_JSON).content("{\"pricePerMinute\":2.50,\"version\":0}")).andExpect(status().isOk());
   mvc.perform(put("/api/v1/gaming-billing/time-price").header("Authorization",bearer(admin)).contentType(MediaType.APPLICATION_JSON).content("{\"pricePerMinute\":3.25,\"version\":1}")).andExpect(status().isOk());
   grant(owner,c,30,"stale-price",409);
-  command("/api/v1/gaming-billing/customers/"+c.getId()+"/time-grants",owner,Map.of("minutes",30,"priceVersion",2,"amount","0"),"current-price",200);
+  String grantPath="/api/v1/gaming-billing/customers/"+c.getId()+"/time-grants";
+  command(grantPath,owner,Map.of("minutes",30,"priceVersion",2,"amount","0"),"current-price",400);
+  command(grantPath,owner,Map.of("minutes",30,"priceVersion",2),"current-price",200);
   assertThat(jdbc.queryForObject("SELECT amount FROM gaming_financial_operations",BigDecimal.class)).isEqualByComparingTo("97.50");
   assertThat(time.balance(c.getId())).isEqualTo(1800);
  }

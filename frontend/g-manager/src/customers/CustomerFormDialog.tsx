@@ -9,10 +9,11 @@ import { ActivationResult } from './ActivationResult'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { useConfirmDialog } from '../components/ui/useConfirmDialog'
 import type { CustomerChoice } from '../types/customer.types'
+import './customers.css'
 
-export function CustomerFormDialog({ customer, onClose, onSaved, returnFocusRef, onContinue }: {
+export function CustomerFormDialog({ customer, onClose, onSaved, returnFocusRef, onContinue, continueLabel = 'Kod je predat - nastavi sesiju' }: {
   customer?: CustomerListItem; onClose: () => void; onSaved: () => void
-  returnFocusRef?: RefObject<HTMLButtonElement | null>; onContinue?: (customer: CustomerChoice) => void
+  returnFocusRef?: RefObject<HTMLButtonElement | null>; onContinue?: (customer: CustomerChoice) => void; continueLabel?: string
 }) {
   const [name, setName] = useState(customer?.name ?? '')
   const [email, setEmail] = useState(customer?.email ?? '')
@@ -56,7 +57,7 @@ export function CustomerFormDialog({ customer, onClose, onSaved, returnFocusRef,
     titleIcon={<NavigationIcon to="/customers" />} initialFocusRef={firstInput} returnFocusRef={returnFocusRef} onClose={close}
     footer={<div className="ui-actions customers-dialog-actions">
       {activation ? <><Button type="button" variant="secondary" onClick={close}>Zatvori</Button>{onContinue && createdCustomer &&
-        <Button onClick={() => { const choice = createdCustomer; setActivation(null); onContinue(choice) }}>Kod je predat - nastavi sesiju</Button>}</> : <>
+        <Button onClick={() => { const choice = createdCustomer; setActivation(null); onContinue(choice) }}>{continueLabel}</Button>}</> : <>
         <Button type="button" variant="secondary" disabled={busy} onClick={close}>Otkaži</Button>
         <Button type="submit" form={formId} className="customers-pink-button" loading={busy} disabled={!valid}>
           {customer ? 'Sačuvaj podatke' : 'Kreiraj klijenta'}</Button>

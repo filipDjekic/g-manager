@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,6 +84,15 @@ class OpenApiContractIntegrationTest {
                 .isEqualTo("http");
         assertThat(document.at("/components/schemas/ApiError/properties/code")).isNotNull();
         assertThat(document.at("/components/schemas/ApiError/properties/fieldErrors")).isNotNull();
+
+        JsonNode grantSchema = paths.get("/api/v1/gaming-billing/customers/{id}/time-grants")
+                .at("/post/requestBody/content/application~1json/schema");
+        JsonNode grantRef = grantSchema.path("$ref");
+        if (grantRef.isTextual()) grantSchema = document.at(grantRef.asText().substring(1));
+        assertThat(grantSchema.path("properties").propertyStream().map(Map.Entry::getKey).toList())
+                .containsExactlyInAnyOrder("minutes", "priceVersion");
+        assertThat(grantSchema.path("additionalProperties").isBoolean()).isTrue();
+        assertThat(grantSchema.path("additionalProperties").asBoolean()).isFalse();
 
         REQUIRED_PATHS.forEach(path -> paths.get(path).properties().forEach(entry -> {
             JsonNode operation = entry.getValue();

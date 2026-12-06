@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -20,12 +21,15 @@ import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingResponseWrapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
 @RequiredArgsConstructor
 public class IdempotencyFilter extends OncePerRequestFilter {
     public static final String REPLAY_HEADER = "Idempotency-Replayed";
+    private static final Set<String> TIME_GRANT_FIELDS = Set.of("minutes", "priceVersion");
     private final IdempotencyService idempotencyService;
     private final CanonicalRequestHasher requestHasher;
     private final ApiErrorFactory apiErrorFactory;
@@ -64,16 +68,23 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         }
 
         byte[] body = request.getInputStream().readAllBytes();
-        String requestHash;
+        JsonNode payload;
         try {
-            requestHash = requestHasher.hash(body);
-        } catch (IOException exception) {
+            payload = objectMapper.readTree(body);
+        } catch (JacksonException exception) {
             writeError(request, response, HttpStatus.BAD_REQUEST, "Request body must be valid JSON");
+            return;
+        }
+        // Apply the current purchase contract before a stored response can be replayed.
+        if (request.getRequestURI().matches("/api/v1/gaming-billing/customers/[^/]+/time-grants")
+                && (payload == null || !payload.isObject()
+                    || payload.propertyStream().anyMatch(field -> !TIME_GRANT_FIELDS.contains(field.getKey())))) {
+            writeError(request, response, HttpStatus.BAD_REQUEST, "Time purchases accept only minutes and priceVersion");
             return;
         }
         String endpoint = request.getMethod() + " " + request.getRequestURI();
         IdempotencyService.ReservationResult result =
-                idempotencyService.reserve(user.id(), key, endpoint, requestHash);
+                idempotencyService.reserve(user.id(), key, endpoint, requestHasher.hash(payload));
         switch (result.outcome()) {
             case DIFFERENT_HASH -> writeError(request, response, HttpStatus.CONFLICT,
                     "Idempotency-Key was already used with a different request");

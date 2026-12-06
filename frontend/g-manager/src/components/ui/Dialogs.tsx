@@ -23,11 +23,11 @@ function synchronizeDialogs() {
 }
 
 function DialogSurface({ title, children, onClose, className = '', initialFocusRef, returnFocusRef,
-  closeDisabled = false, descriptionId, footer, titleIcon }: {
+  closeDisabled = false, descriptionId, description, footer, titleIcon }: {
   title: string; children: ReactNode; onClose: () => void; className?: string
   initialFocusRef?: React.RefObject<HTMLElement | null>
   returnFocusRef?: React.RefObject<HTMLElement | null>
-  closeDisabled?: boolean; descriptionId?: string; footer?: ReactNode; titleIcon?: ReactNode
+  closeDisabled?: boolean; descriptionId?: string; description?: string; footer?: ReactNode; titleIcon?: ReactNode
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -48,7 +48,7 @@ function DialogSurface({ title, children, onClose, className = '', initialFocusR
     dialogStack.push(surface)
     synchronizeDialogs()
     const focusable = () => Array.from(surface.querySelectorAll<HTMLElement>(
-      'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])',
     )).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[hidden], [inert]') && element.getClientRects().length > 0
       && getComputedStyle(element).visibility !== 'hidden')
       .sort((first, second) => (first.tabIndex || Infinity) - (second.tabIndex || Infinity)
@@ -93,8 +93,10 @@ function DialogSurface({ title, children, onClose, className = '', initialFocusR
     }
   }, [initialFocusRef, returnFocusRef])
   return <div ref={dialogRef} tabIndex={-1} className={className} role="dialog" aria-modal="true"
-    aria-labelledby={titleId} aria-describedby={descriptionId} aria-busy={closeDisabled || undefined}>
-    <div className="ui-dialog-heading"><h2 id={titleId}>{titleIcon}{title}</h2>
+    aria-labelledby={titleId} aria-describedby={description ? `${titleId}-description` : descriptionId} aria-busy={closeDisabled || undefined}>
+    <div className="ui-dialog-heading">{description ? <div className="ui-dialog-title">
+      {titleIcon}<div><h2 id={titleId}>{title}</h2><p id={`${titleId}-description`}>{description}</p></div>
+    </div> : <h2 id={titleId}>{titleIcon}{title}</h2>}
       <Button ref={closeRef} disabled={closeDisabled} variant="ghost" iconOnly type="button" onClick={onClose} aria-label="Zatvori">×</Button></div>
     <div className="ui-dialog-body">{children}</div>
     {footer && <div className="ui-dialog-footer">{footer}</div>}
@@ -102,11 +104,11 @@ function DialogSurface({ title, children, onClose, className = '', initialFocusR
 }
 
 export function Modal({ open, title, children, onClose, initialFocusRef, returnFocusRef,
-  closeDisabled = false, descriptionId, footer, className = '', titleIcon, size = 'standard' }: {
+  closeDisabled = false, descriptionId, description, footer, className = '', titleIcon, size = 'standard' }: {
   open: boolean; title: string; children: ReactNode; onClose: () => void
   initialFocusRef?: React.RefObject<HTMLElement | null>
   returnFocusRef?: React.RefObject<HTMLElement | null>
-  closeDisabled?: boolean; descriptionId?: string; footer?: ReactNode; className?: string; titleIcon?: ReactNode; size?: 'small' | 'standard' | 'wide'
+  closeDisabled?: boolean; descriptionId?: string; description?: string; footer?: ReactNode; className?: string; titleIcon?: ReactNode; size?: 'small' | 'standard' | 'wide'
 }) {
   if (!open) return null
   // Keep fixed positioning relative to the viewport, outside filtered layout containers.
@@ -114,7 +116,7 @@ export function Modal({ open, title, children, onClose, initialFocusRef, returnF
     if (event.target === event.currentTarget) { event.preventDefault(); if (!closeDisabled) onClose() }
   }}>
     <DialogSurface title={title} onClose={onClose} className={`ui-dialog ui-dialog--${size} ${className}`} closeDisabled={closeDisabled}
-      descriptionId={descriptionId} footer={footer} titleIcon={titleIcon} initialFocusRef={initialFocusRef} returnFocusRef={returnFocusRef}>{children}</DialogSurface>
+      descriptionId={descriptionId} description={description} footer={footer} titleIcon={titleIcon} initialFocusRef={initialFocusRef} returnFocusRef={returnFocusRef}>{children}</DialogSurface>
   </div>, document.body)
 }
 

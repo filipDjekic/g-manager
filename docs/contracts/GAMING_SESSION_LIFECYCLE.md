@@ -18,7 +18,7 @@ Zajednički obračun `GamingTimeService` koriste lease obnova, periodični obra�
 
 ## API
 
-- `POST /api/v1/gaming-billing/customers/{id}/time-grants`: najmanje 30 celih minuta, verzija cene, `CASH`/`EXTERNAL_POS`, opciona referenca; zahteva `GAMING_PAYMENT_RECORD` i `Idempotency-Key`.
+- `POST /api/v1/gaming-billing/customers/{id}/time-grants` prihvata samo `minutes` (najmanje 30 celih minuta) i `priceVersion`. Zahteva `GAMING_PAYMENT_RECORD` i `Idempotency-Key`. Backend evidentira `CASH`, a za dodatna polja vraća `400`.
 - `POST /api/v1/gaming-billing/assignments` i `/assignments/{id}/cancel`: dodela i otkazivanje uz postojeća prava i resource scope.
 - `POST /api/v1/machine/session-login`: station-bound machine autentikacija i lozinka dodeljenog registrovanog korisnika. Jedino ovo aktivira sesiju.
 - `POST /api/v1/machine/session-logout`: završetak ili `CLIENT_RECOVERY`.

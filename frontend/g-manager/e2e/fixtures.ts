@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from '@playwright/test'
+import type { TimeGrant } from '../src/api/gamingTimeApi'
 import { addDays } from '../src/calendar/calendarModel'
 import { businessLocalToInstant } from '../src/reservations/dateTime'
 
@@ -34,8 +35,11 @@ export async function installApi(page: Page, role: Role, aiEnabled = false, rese
     if (/^\/gaming-billing\/customers\/[^/]+\/time$/.test(path)) return json({ balanceSeconds: gamingBalanceSeconds, assignments: [] })
     if (/^\/gaming-billing\/customers\/[^/]+\/time\//.test(path)) return json(emptyPage)
     if (path.endsWith('/time-grants') && request.method() === 'POST') {
-      const input = request.postDataJSON() as { minutes: number; priceVersion: number; method?: string; reference?: string }
-      if (!request.headers()['idempotency-key'] || !Number.isInteger(input.minutes) || input.minutes < 30 || input.priceVersion !== 1 || !['CASH', 'EXTERNAL_POS'].includes(input.method ?? 'CASH')) return json({ message: 'Invalid time purchase' }, 400)
+      const input = request.postDataJSON() as TimeGrant | null
+      if (!input || !request.headers()['idempotency-key'] || !Number.isInteger(input.minutes) || input.minutes < 30
+        || input.minutes > 5256000 || input.priceVersion !== 1 || Object.keys(input).length !== 2) {
+        return json({ message: 'Invalid time purchase' }, 400)
+      }
       gamingBalanceSeconds += input.minutes * 60
       return json({ balanceSeconds: gamingBalanceSeconds, assignments: [] })
     }

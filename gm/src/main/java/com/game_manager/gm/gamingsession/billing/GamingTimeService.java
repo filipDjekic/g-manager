@@ -1,5 +1,6 @@
 package com.game_manager.gm.gamingsession.billing;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.game_manager.gm.audit.*;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.common.security.*;
@@ -12,6 +13,7 @@ import com.game_manager.gm.reservation.*;
 import com.game_manager.gm.station.*;
 import com.game_manager.gm.user.*;
 import com.game_manager.gm.workinghours.WorkingHoursService;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
 import java.math.*;
 import java.sql.Timestamp;
@@ -49,11 +51,13 @@ public class GamingTimeService {
     @Value("${app.gaming-client.lease-duration-seconds:30}") private long leaseSeconds=30;
     @Value("${app.gaming-session.login-timeout-seconds:300}") private long loginSeconds=300;
 
-    public enum PaymentMethod { CASH, EXTERNAL_POS }
+    @Schema(description = "Records a cash payment for gaming time", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
     public record Grant(@NotNull @DecimalMin("30") @DecimalMax("5256000") @Digits(integer=7,fraction=0) BigDecimal minutes,
-                        @NotNull @PositiveOrZero Long priceVersion, PaymentMethod method, @Size(max=160) String reference) {
-        // Requests from installed frontends that predate the method field remain cash receipts.
-        public Grant { if(method==null) method=PaymentMethod.CASH; reference=reference==null || reference.isBlank()?null:reference.trim(); }
+                        @NotNull @PositiveOrZero Long priceVersion) {
+        @JsonAnySetter
+        public void rejectUnknownField(String name, Object value) {
+            throw new IllegalArgumentException("Unexpected field in time purchase");
+        }
     }
     public record TimePrice(@DecimalMin("0.01") @Digits(integer=10,fraction=2) BigDecimal pricePerMinute,
                             @NotNull @PositiveOrZero Long version) {}
@@ -133,9 +137,8 @@ public class GamingTimeService {
             throw fail(HttpStatus.BAD_REQUEST,"Add at least 30 whole minutes and confirm the current price");
         long seconds=Math.multiplyExact(request.minutes().longValueExact(),60);
         if(hasEntry(source)) {
-            var original=jdbc.queryForMap("SELECT f.granted_seconds,f.price_version,f.method,f.reference FROM gaming_financial_operations f JOIN gaming_time_ledger l ON l.operation_id=f.id WHERE l.source_key=?",source);
-            if(((Number)original.get("granted_seconds")).longValue()!=seconds || original.get("price_version")==null || ((Number)original.get("price_version")).longValue()!=request.priceVersion()
-                    || !request.method().name().equals(original.get("method")) || !Objects.equals(request.reference(),original.get("reference")))
+            var original=jdbc.queryForMap("SELECT f.granted_seconds,f.price_version FROM gaming_financial_operations f JOIN gaming_time_ledger l ON l.operation_id=f.id WHERE l.source_key=?",source);
+            if(((Number)original.get("granted_seconds")).longValue()!=seconds || original.get("price_version")==null || ((Number)original.get("price_version")).longValue()!=request.priceVersion())
                 throw fail(HttpStatus.CONFLICT,"Idempotency-Key was already used with a different purchase");
             return account(customerId);
         }
@@ -147,10 +150,10 @@ public class GamingTimeService {
         GamingSession active=lockActive(customerId);
         if(active!=null) settle(active,clock.instant());
         UUID operation=UUID.randomUUID();
-        jdbc.update("INSERT INTO gaming_financial_operations(id,customer_id,resource_id,location_id,actor_id,kind,method,amount,currency,status,granted_seconds,minute_price,price_version,reference,created_at) VALUES(?,?,?,?,?,'TIME_GRANT',?,?,'RSD','RECORDED',?,?,?,?,?)",
-                str(operation),str(customerId),str(context),resource==null?null:str(resources.locationId(resource)),str(actor.id()),request.method().name(),amount,seconds,price.pricePerMinute(),price.version(),request.reference(),ts(clock.instant()));
+        jdbc.update("INSERT INTO gaming_financial_operations(id,customer_id,resource_id,location_id,actor_id,kind,method,amount,currency,status,granted_seconds,minute_price,price_version,created_at) VALUES(?,?,?,?,?,'TIME_GRANT','CASH',?,'RSD','RECORDED',?,?,?,?)",
+                str(operation),str(customerId),str(context),resource==null?null:str(resources.locationId(resource)),str(actor.id()),amount,seconds,price.pricePerMinute(),price.version(),ts(clock.instant()));
         append(customerId,null,operation,actor.id(),seconds,"GRANT",null,source);
-        audit.write("GAMING_TIME_GRANTED","GAMING_FINANCE",operation,null,Map.of("customerId",customerId,"amount",amount,"seconds",seconds,"pricePerMinute",price.pricePerMinute(),"method",request.method().name()),null,AuditVisibility.MANAGEMENT);
+        audit.write("GAMING_TIME_GRANTED","GAMING_FINANCE",operation,null,Map.of("customerId",customerId,"amount",amount,"seconds",seconds,"pricePerMinute",price.pricePerMinute(),"method","CASH"),null,AuditVisibility.MANAGEMENT);
         if(active!=null && active.getStatus()==GamingSessionStatus.ACTIVE) refreshEnd(active);
         return account(customerId);
     }

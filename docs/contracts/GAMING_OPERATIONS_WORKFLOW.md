@@ -2,7 +2,7 @@
 
 Osoblje koristi `/gaming-sessions`. `GET /api/v1/gaming-operations/board` vraća samo stanice dozvoljene postojećim pravima i resource scope-om. OWNER/ADMIN imaju postojeći globalni pristup; EMPLOYEE koristi aktivne dodele resursa.
 
-1. „Dodaj vreme“ evidentira već primljenu gotovinsku ili spoljnu POS uplatu za najmanje 30 celih minuta po aktuelnoj ceni. Ne aktivira računar.
+1. „Dodaj vreme“ evidentira primljenu gotovinu za najmanje 30 celih minuta po aktuelnoj ceni. Računar se aktivira tek kroz dodelu i prijavu korisnika.
 2. „Dodeli računar“ povezuje registrovanog korisnika sa slobodnom, pripremljenom stanicom. `WAITING_FOR_LOGIN` ne troši vreme.
 3. Korisnik se lozinkom prijavljuje na dodeljenom Windows Client-u. Backend aktivira `TIME_BALANCE` sesiju; Client proverava potpisani lease i redosled komandi pre pristupa.
 4. Aktivna kartica prikazuje korisnika, početak, dozvoljeni kraj i preostalo vreme. Dopuna koristi isti trajni račun; ne postoji tarifna session-payment operacija.

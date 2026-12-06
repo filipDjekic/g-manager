@@ -4,9 +4,9 @@ Aktuelne ispravke i izvršne provere za CI #146 opisane su u [izveštaju provere
 
 ## Aktivni sistem
 
-Jedini aktivni režim je `TIME_BALANCE`: ručno primljena uplata za najmanje 30 celih minuta, jedna verzionisana cena minuta u RSD, dodela računara i potvrđena prijava registrovanog korisnika. `CASH` i `EXTERNAL_POS` su oznake već primljene uplate; nema poziva procesoru plaćanja. Izostavljen `method` iz starijeg zahteva znači `CASH`.
+Aktivni režim `TIME_BALANCE` koristi ručno primljenu gotovinsku uplatu za najmanje 30 celih minuta po verzionisanoj ceni u RSD. Backend dodeljuje oznaku `CASH` svakoj novoj uplati. Dodela računara i potvrđena prijava registrovanog korisnika pokreću korišćenje kupljenog vremena.
 
-`GamingTimeService` zadržava postojeće zaključavanje korisnika, stanice, sesije i vremenskog računa, obračun u sekundama, jedinstvene izvore u ledger-u i granicu potpisanog lease-a. Ključ idempotentnosti dopune vezan je za minute, verziju cene, način evidentiranja i referencu. Nepotrošeno vreme nema rok.
+`GamingTimeService` zadržava postojeće zaključavanje korisnika, stanice, sesije i vremenskog računa, obračun u sekundama, jedinstvene izvore u ledger-u i granicu potpisanog lease-a. Ključ idempotentnosti dopune vezan je za minute i verziju cene. Nepotrošeno vreme nema rok.
 
 ## Uklonjeni backend delovi
 
@@ -28,7 +28,7 @@ Postojeće rute cene, time account-a, `time-grants`, dodela i završetka sesije 
 ## Frontend
 
 - `GamingWalletPanel` zamenjen je nazivom `GamingTimePanel`; prikazuje samo trajno vreme i ručnu dopunu. Profil klijenta i korisnička početna stranica koriste isti prikaz.
-- `useGamingPurchase`, `PurchaseFields`, `gamingTimeApi`: izbor gotovine ili spoljnog POS-a, opciona POS referenca i isti obračun minuta/cene.
+- `useGamingPurchase`, `PurchaseFields` i `gamingTimeApi` obračunavaju iznos u RSD i potvrđuju kupovinu slanjem minuta i verzije cene.
 - `StationFinanceActions`, `GamingStationViews`, `GamingVisitList`, session tipovi i `gamingBillingApi`: uklonjeni wallet, tarifni i stari session-payment prikazi.
 - `GamingPaymentHistory`: aktuelne uplate i zaseban izbor istorijske arhive.
 - `GamingFinanceReport`: samo aktuelne ručne uplate/refundacije u tekućim tabelama; jasno odvojena istorijska evidencija.
@@ -52,7 +52,7 @@ Pre prvog uklanjanja proverava aktivne stare sesije, usaglašenost vremenskog ra
 
 Kopije zadržavaju originalne identifikatore, tipove i nullability kolona, preciznost iznosa i mikrosekundi, snimke pravila i datume. Tabele se eksplicitno kreiraju iz JDBC metapodataka sa primarnim ključem pre unosa; CTAS nije dovoljan jer na H2 uklanja `NOT NULL` sa `id`. Generisane vrednosti sesija čuvaju se kao obične kolone. Pre uklanjanja izvora proveravaju se broj redova i null-safe jednakost svih kolona po originalnom ID-ju. Nemaju operativne strane ključeve ka korisnicima ili katalogu, pa kasnije poslovne promene ne brišu arhivu. Backend ne izlaže operacije pisanja u arhivske tabele.
 
-Tek kada su sve kopije potpune, stare wallet/package/tariff/charge/policy tabele se uklanjaju. Cena i verzija prelaze u `gaming_time_price`. Iz aktivne finansijske tabele izdvajaju se stare operacije, a ograničenja dozvoljavaju samo `TIME_GRANT`/`TIME_REFUND` i `CASH`/`EXTERNAL_POS`.
+Tek kada su sve kopije potpune, stare wallet/package/tariff/charge/policy tabele se uklanjaju. Cena i verzija prelaze u `gaming_time_price`. V51 izdvaja starije vrste finansijskih operacija. Ograničenja u `gaming_financial_operations` omogućavaju čuvanje ranijih `TIME_GRANT` i `TIME_REFUND` redova sa izvornim `CASH` ili `EXTERNAL_POS`. Backend upisuje nove uplate kao `CASH`.
 
 Stari završeni session redovi ostaju pod istim ID-jem zbog veza sa komandama, audit-om i istorijom poseta. Dobijaju oznaku `HISTORICAL`, koja baznim ograničenjem ne može biti `ACTIVE`; izvorni režim i svi uklonjeni atributi sačuvani su u arhivi. Tarifne kolone, novčani obračun i `legacy_minutes` uklonjeni su iz operativne sesije. Default novih sesija je `TIME_BALANCE`.
 
@@ -83,8 +83,8 @@ Restore alat bira finansijsku proveru prema stvarnoj obnovljenoj Flyway verziji:
 Naknadno izvršiti:
 
 - `GamingTimeMigrationTest` i `GamingTimeMigrationIT`: V47/V48/V49 → V50 → V51, nepromenjeni checksum-ovi, arhiva, bez duplih minuta i prekid za nerešene stare sesije.
-- `GamingTimeIntegrationTest`, `GamingTimeMySqlIT`, `PilotGamingCenterIT`: cene, CASH/POS, idempotentnost, ovlašćenja, konkurentne dopune i potrošnja, istek, odjava, nastavak sledeće posete i finansijski izveštaj.
+- `GamingTimeIntegrationTest`, `GamingTimeMySqlIT` i `PilotGamingCenterIT` pokrivaju cene, gotovinske uplate, odbijanje drugih metoda, idempotentnost, ovlašćenja, konkurentne dopune i potrošnju, istek, odjavu, nastavak sledeće posete i finansijski izveštaj.
 - Session, resource, reconciliation, performance i report regresije zbog uklonjenih DTO polja i novih ograničenja.
-- `GamingTimePanel.test.tsx`, `e2e/gaming-time.spec.ts` i frontend regresije: dopuna, POS referenca, neizvestan odgovor, istorijska arhiva, profili i finansijski pregled.
+- `GamingTimePanel.test.tsx`, `e2e/gaming-time.spec.ts` i frontend regresije pokrivaju dopunu bez izbora metode, neizvestan odgovor, istorijske reference, profile i finansijski pregled.
 - Client `TimeBalanceLeaseTests`, `SessionLeaseFailureTests`, `PilotRecoveryTests` i ostatak Client regresije; fizičko zaključavanje, odjava, mrežni prekid, restart i obnova na stvarnoj Windows stanici.
 - Backend/frontend/Client build i ostale projektne kontrole: aktuelni izvršni rezultati i ograničenja su u [CI #146 izveštaju](CI_146_REMEDIATION.md).
