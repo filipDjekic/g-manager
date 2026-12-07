@@ -94,7 +94,9 @@ test('employee navigates calendar ranges and opens reservation details', async (
   await expect(page.getByRole('heading', { name: 'Kalendar', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Sledeći period' }).click()
   await page.getByRole('button', { name: /Test usluga, CUSTOMER E2E/ }).click()
-  await expect(page.getByRole('dialog', { name: /Test usluga.*2028/ })).toBeVisible()
+  const details = page.getByRole('dialog', { name: 'Detalji rezervacije' })
+  await expect(details.getByRole('heading', { name: 'Test usluga' })).toBeVisible()
+  await expect(details.locator('time[datetime="2028-03-16T10:00:00Z"]')).toBeVisible()
 })
 
 test('employee performs an order status transition', async ({ page }) => {
@@ -116,7 +118,8 @@ test('employee assigns a station without starting the gaming timer', async ({ pa
   await login(page, 'EMPLOYEE')
   await page.goto('/gaming-sessions')
   await expect(page.getByRole('heading', { name: 'Radni ekran' })).toBeVisible()
-  await expect(page.locator('article.ops-station')).toHaveCount(1)
+  const station = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Pregled stanice Arena PC 01' }) })
+  await expect(station).toHaveCount(1)
   await page.screenshot({ path:testInfo.outputPath('gaming-board.png'),fullPage:true })
   await page.getByRole('button', { name: 'Dodeli ra\u010dunar', exact: true }).first().click()
   await page.getByRole('button', { name: 'Izaberi klijenta', exact: true }).click()
@@ -131,8 +134,8 @@ test('employee assigns a station without starting the gaming timer', async ({ pa
   expect(assignment.headers()['idempotency-key']).toBeTruthy()
   expect(assignment.postDataJSON()).toMatchObject({ customerId:'customer-1', resourceId:'station-1' })
   expect(assignment.postDataJSON()).not.toHaveProperty('purchase')
-  await expect(page.locator('article.ops-station').getByText('\u010ceka prijavu', { exact: true })).toBeVisible()
-  await expect(page.locator('article.ops-station').getByText('Aktivna sesija')).toHaveCount(0)
+  await expect(station.getByText('Čeka prijavu', { exact: true })).toBeVisible()
+  await expect(station.getByText('Aktivna sesija')).toHaveCount(0)
 })
 
 test('employee completes daily work from the Today workspace', async ({ page }) => {

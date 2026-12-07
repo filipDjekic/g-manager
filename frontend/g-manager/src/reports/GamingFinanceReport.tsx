@@ -8,8 +8,8 @@ import { recordedPaymentMethodLabels } from '../gaming/presentation'
 import { reportPeriod, reportPreset } from './reportPresentation'
 const labels: Record<string, string> = { recorded_RSD: 'Ručno evidentirano RSD', granted_seconds: 'Dodeljene sekunde', created_at: 'Datum', reference: 'Referenca transakcije', reason: 'Napomena', kind: 'Vrsta', method: 'Evidentirana metoda', transactions: 'Broj operacija', amount: 'Iznos RSD', name: 'Naziv', actor_id: 'ID zaposlenog', resource_id: 'ID računara', location_id: 'ID lokacije', external_receipts: 'Primljene uplate (RSD)', external_refunds: 'Povraćaji (RSD)', status: 'Status', sessions: 'Broj sesija', duration_seconds: 'Potrošene sekunde', id: 'ID transakcije', customer_id: 'ID klijenta', customer_name: 'Klijent', orders_count: 'Broj narudžbina', order_value: 'Vrednost narudžbina RSD' }
 const values: Record<string, string> = { TIME_GRANT: 'Ručna uplata i dodela vremena', TIME_REFUND: 'Povraćaj ručne uplate', ACTIVE: 'Aktivna', TERMINATED: 'Završena', EXPIRED: 'Istekla' }
-function Rows({ rows }: { rows: Record<string, string | number>[] }) {
-  rows = rows.filter(Boolean)
+function Rows({ rows: sourceRows }: { rows: Record<string, string | number>[] }) {
+  const rows = sourceRows.filter(Boolean)
   if (!rows.length) return <p>Nema stavki za izabrani period.</p>
   const keys = Object.keys(rows[0]).filter(key => key !== 'reference' || rows.some(row => row.reference))
   return <TableShell label="Gaming finansijski pregled"><table className="ui-data-table"><thead><tr>{keys.map(k => <th scope="col" key={k}>{labels[k] ?? k}</th>)}</tr></thead><tbody>{rows.map((r, i) => <tr key={i}>{keys.map(k => {

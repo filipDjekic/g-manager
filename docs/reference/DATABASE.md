@@ -4,7 +4,7 @@ Podržana runtime baza u konfiguraciji je MySQL 8.4. Root Compose koristi tag `m
 
 ## Šema i vlasništvo
 
-Verzionisani izvori šeme su SQL migracije V1–V50 i Java migracija V51. `flyway_schema_history` beleži primenjene verzije i checksum kada postoji. JPA entiteti koriste `ddl-auto=validate`. [SQL migracije](../../gm/src/main/resources/db/migration) · [Java migracija](../../gm/src/main/java/db/migration/V51__retire_legacy_gaming_billing.java)
+Verzionisani izvori šeme su SQL migracije V1–V50 i V52–V55, kao i Java migracija V51. `flyway_schema_history` beleži primenjene verzije i checksum kada postoji. JPA entiteti koriste `ddl-auto=validate`. [SQL migracije](../../gm/src/main/resources/db/migration) · [Java migracija](../../gm/src/main/java/db/migration/V51__retire_legacy_gaming_billing.java)
 
 | Migracije | Glavne oblasti |
 | --- | --- |
@@ -16,6 +16,7 @@ Verzionisani izvori šeme su SQL migracije V1–V50 i Java migracija V51. `flywa
 | V37-V41 | `requires_resource`, employee-resource dodele, floor plan, waitlist management i Client management telemetry |
 | V42 | Opoziv starih aktivacionih kodova, indeksi čišćenja i deljeni SQL limiter/generation lock (`customer_activation_guards`) |
 | V43–V51 | Gaming finansije, trajni saldo vremena, verzionisana cena minuta i istorijska arhiva |
+| V52–V55 | Gaming rezervacije, poreklo porudžbine, detalji notifikacija i ispravka teksta razvojnih podataka |
 
 `gaming_financial_operations` i `gaming_history_financial_operations` čuvaju `method` i `reference` radi originalnih zapisa, izveštaja i provera obnove. Backend za nove uplate vremena upisuje `CASH` i izostavlja referencu. Ova promena koristi postojeću šemu.
 
@@ -36,6 +37,8 @@ Za konkurentnost postoje `version`, unique/FK/index pravila i eksplicitni row lo
 - **Local:** jedan razvojni DB nalog može izvršavati Flyway pri startu. Za host backend uskladiti adresu/port i korisnika prema [lokalnom vodiču](../development/LOCAL_SETUP.md).
 - **Test:** `application-test.yml` koristi efemernu H2 bazu. Test-only H2 migration adapter je deo test podrške; ne prepisuje produkcione SQL fajlove.
 - **Prod:** `application-prod.yml` isključuje Flyway. `ops/deploy/compose.yml` ima `migrate` servis, Flyway 11.7.2 i zaseban `gmanager_migrator` nalog. Pokreće `validate`, `migrate`, `info` nad SQL-om iz checkout-a, pre starta novog backend image-a.
+
+Produkcioni Compose migrator montira samo SQL direktorijum. Njegova konfiguracija ne uključuje kompajliranu Java migraciju V51. Pre nadogradnje koja obuhvata V51 proveriti da je migrator otkriva i izvršava na izolovanoj kopiji i uporediti rezultat sa istorijom migracija.
 
 Produkcioni `mysql-init.sh` ograničava aplikacionog korisnika i daje migrator-u DDL prava. Trenutno hardkoduje naziv `gmanager`, pa secret `db_username` mora odgovarati tom imenu. Init skripta radi samo pri inicijalizaciji praznog data volume-a; promena environment-a ne popravlja postojeće grant-ove ili lozinke.
 

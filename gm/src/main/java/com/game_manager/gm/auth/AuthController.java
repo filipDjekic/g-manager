@@ -10,7 +10,6 @@ import com.game_manager.gm.common.config.GManagerProperties;
 import com.game_manager.gm.customer.CustomerAccountService;
 import com.game_manager.gm.customer.CustomerActivationGuard;
 import io.swagger.v3.oas.annotations.Hidden;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;

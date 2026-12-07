@@ -9,8 +9,9 @@ public sealed record ClientEnvironment(bool Development, string StateDirectory, 
     public static ClientEnvironment Load(string[] args, out IConfiguration settings)
     {
         bool development = args.Contains("--development", StringComparer.OrdinalIgnoreCase);
+        using var identity = WindowsIdentity.GetCurrent();
         using var installed = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\GManagerClient");
-        if (development && (installed is not null || WindowsIdentity.GetCurrent().IsSystem))
+        if (development && (installed is not null || identity.IsSystem))
             throw new InvalidOperationException("Development režim nije dozvoljen na instaliranoj produkcionoj stanici ili kao SYSTEM.");
         if(!development && installed is null && !args.Contains("--enroll-stdin",StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Produkcioni Service zahteva instalaciju. Za ručno pokretanje koristite Development Mode.");
@@ -25,13 +26,13 @@ public sealed record ClientEnvironment(bool Development, string StateDirectory, 
         var backend = new Uri(settings["Backend:BaseUrl"] ?? "");
         if (!string.IsNullOrEmpty(backend.UserInfo) || backend.Scheme != "https" && !(development && backend.IsLoopback && backend.Scheme == "http"))
             throw new InvalidOperationException("Potreban je HTTPS; lokalni HTTP je dozvoljen samo u development režimu.");
-        if (!development && !WindowsIdentity.GetCurrent().IsSystem &&
-            !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        if (!development && !identity.IsSystem &&
+            !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Produkcioni Service zahteva SYSTEM ili lokalnog administratora.");
         string? player = settings["Client:PlayerSid"];
         if (!development && (string.IsNullOrWhiteSpace(player) || settings["Client:Version"]?.Contains('-') != false))
             throw new InvalidOperationException("Produkcija zahteva standardni Windows nalog i release verziju.");
-        return new(development, directory, development ? "GManager.Client.Dev." + WindowsIdentity.GetCurrent().User!.Value : "GManager.Client",
+        return new(development, directory, development ? "GManager.Client.Dev." + identity.User!.Value : "GManager.Client",
             settings["Client:Version"] ?? "development", player);
     }
 }

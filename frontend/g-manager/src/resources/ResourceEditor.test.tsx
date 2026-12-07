@@ -44,8 +44,8 @@ describe('resource editing transactions', () => {
       fireEvent.change(screen.getByLabelText('Usluga'), { target: { value: 'service-1' } })
       fireEvent.change(screen.getByLabelText('Tip'), { target: { value: 'PLAYSTATION' } })
       change('Kapacitet', '2')
-      await user.click(screen.getByText('Pozicija i dimenzije na mapi', { selector: 'summary' }))
-      for (const [label, value] of Object.entries({ X: '40', Y: '50', Širina: '160', Visina: '100', Rotacija: '90' })) change(label, value)
+      await user.click(screen.getByText('Dimenzije na mapi', { selector: 'summary' }))
+      for (const [label, value] of Object.entries({ Širina: '160', Visina: '100', Rotacija: '90' })) change(label, value)
       await user.click(screen.getByLabelText('Dozvoljeno zakazivanje'))
     }
     if (kind !== 'LOCATION') change('Redosled prikaza', '2')
@@ -55,7 +55,11 @@ describe('resource editing transactions', () => {
     expect(requests).toHaveLength(1)
     expect(requests[0]).toMatchObject({ method: existing ? 'PUT' : 'POST', body: { name: 'Updated name', code: 'NEW', description: 'Updated description', active: false, ...(existing ? { version: records[kind].version } : {}) } })
     expect(requests[0].path).toBe(existing ? `/api/v1/resources/${kind === 'LOCATION' ? 'locations/' : kind === 'AREA' ? 'areas/' : ''}${records[kind].id}` : kind === 'LOCATION' ? '/api/v1/resources/locations' : kind === 'AREA' ? '/api/v1/resources/locations/loc-1/areas' : '/api/v1/resources/areas/area-1')
-    if (kind === 'RESOURCE') expect(requests[0].body).toMatchObject({ serviceId: 'service-1', type: 'PLAYSTATION', capacity: 2, x: 40, y: 50, width: 160, height: 100, rotation: 90, bookable: false })
+    if (kind === 'RESOURCE') {
+      expect(requests[0].body).toMatchObject({ serviceId: 'service-1', type: 'PLAYSTATION', capacity: 2, width: 160, height: 100, rotation: 90, bookable: false })
+      expect(requests[0].body).not.toHaveProperty('x')
+      expect(requests[0].body).not.toHaveProperty('y')
+    }
     if (kind === 'AREA') expect(requests[0].body).toMatchObject({ mapWidth: 1200, mapHeight: 900 })
     if (kind === 'LOCATION') expect(requests[0].body).toMatchObject({ address: 'New address', timezone: 'Europe/London' })
   })

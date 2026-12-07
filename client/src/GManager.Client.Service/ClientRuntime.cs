@@ -240,8 +240,8 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         {
             Tick();
             if(maintenance || trusted.Now()<preparingUntil) return new(false,"Stanica je u režimu održavanja.",State);
-            bool logoutRequested=request.Type=="logout" && request.SessionId is not null && request.SessionId==State.SessionId;
-            if(logoutRequested) { LockLocal("Customer logout"); SaveRecovery(); }
+            var logoutSession = request.Type == "logout" && request.SessionId == State.SessionId ? request.SessionId : null;
+            if (logoutSession.HasValue) { LockLocal("Customer logout"); SaveRecovery(); }
             await EnsureToken(ct);
             cryptographicPhase=CryptographicFailurePhase.LocalAction;
             if (request.Type is "order-products" or "order")
@@ -290,18 +290,16 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             }
             if(request.Type=="launch" && State.Mode==ClientMode.Active && request.ApplicationCode is not null)
                 return new(true,null,State,policy.VisibleApplications,[policy.Launch(request.ApplicationCode)]);
-            if(logoutRequested)
+            if (logoutSession is Guid sessionId)
             {
                 LockLocal("Customer logout");
-                if(request.SessionId is Guid sessionId) {
-                    await protocol.LogoutAsync(token!,sessionId,ct); ObserveServerConnection(true);
-                    var envelope=await protocol.LeaseAsync(token!,ct);var lease=leases.Verify(envelope,Identity!.StationId);
-                    LeaseRecoveryPolicy.Validate(recovery,lease);
-                    if(lease.Directive!="LOCK" || lease.SessionId is not null) return new(false,"Server još nije potvrdio završetak igranja.",State);
-                    trusted.Observe(lease.IssuedAt);
-                    lock(stateSync) recovery=new(envelope,lease,recovery?.AppliedSequence??0,trusted.Now(),recovery?.PendingLockSequence,recovery?.PendingLockSessionId,true,recovery?.BlockedSessionId,recovery?.PendingCommandAckSequence);
-                    await ReconcileCommands(ct);ApplyLease(lease);await AckPendingLock(ct);
-                }
+                await protocol.LogoutAsync(token!,sessionId,ct); ObserveServerConnection(true);
+                var envelope=await protocol.LeaseAsync(token!,ct);var lease=leases.Verify(envelope,Identity!.StationId);
+                LeaseRecoveryPolicy.Validate(recovery,lease);
+                if(lease.Directive!="LOCK" || lease.SessionId is not null) return new(false,"Server još nije potvrdio završetak igranja.",State);
+                trusted.Observe(lease.IssuedAt);
+                lock(stateSync) recovery=new(envelope,lease,recovery?.AppliedSequence??0,trusted.Now(),recovery?.PendingLockSequence,recovery?.PendingLockSessionId,true,recovery?.BlockedSessionId,recovery?.PendingCommandAckSequence);
+                await ReconcileCommands(ct);ApplyLease(lease);await AckPendingLock(ct);
                 SaveRecovery();
                 return new(true,null,State);
             }

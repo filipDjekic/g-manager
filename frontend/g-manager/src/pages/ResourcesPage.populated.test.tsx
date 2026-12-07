@@ -14,6 +14,10 @@ function Location() { const location = useLocation(); return <output aria-label=
 function page(path = '/resources?view=list') {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Location /><ResourcesPage /></MemoryRouter></QueryClientProvider>)
 }
+async function openResource() {
+  fireEvent.keyDown(await screen.findByRole('button', { name: /Gaming PC 01.*Slobodan/ }), { key: 'Enter' })
+  return screen.findByRole('dialog', { name: 'Gaming PC 01' })
+}
 async function menu(label: string, action: string) {
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: label }))
@@ -38,9 +42,7 @@ describe('populated resource workspace', () => {
 
   it('opens each contextual editor and keeps location, zone and detail selection in the URL', async () => {
     page(); const user = userEvent.setup()
-    await screen.findByRole('button', { name: 'Akcije · Gaming PC 01' })
-    await menu('Akcije · Gaming PC 01', 'Detalji')
-    const detail = await screen.findByRole('dialog', { name: 'Gaming PC 01' })
+    const detail = await openResource()
     expect(await within(detail).findByText('Game hour')).toBeVisible()
     expect(within(detail).getByText('Dozvoljeno')).toBeVisible()
     expect(screen.getByLabelText('URL')).toHaveTextContent('resourceId=pc-1')
@@ -52,7 +54,7 @@ describe('populated resource workspace', () => {
       expect(within(dialog).getByLabelText('Naziv')).toBeVisible()
       await user.click(within(dialog).getByRole('button', { name: 'Zatvori' }))
     }
-    await menu('Akcije · Gaming PC 01', 'Podesi resurs')
+    await user.click(within(await openResource()).getByRole('button', { name: 'Podesi resurs' }))
     expect(screen.getByRole('dialog', { name: 'Izmeni resurs' })).toBeVisible()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Zatvori' }))
     await user.selectOptions(screen.getByLabelText('Zona'), 'all')
@@ -62,20 +64,18 @@ describe('populated resource workspace', () => {
     expect(screen.getByLabelText('URL')).not.toHaveTextContent('areaId=')
   }, 15000)
 
-  it('shows the same availability on the map and the list and recovers from a failed availability request', async () => {
+  it('recovers availability on the map and opens details from a legacy list URL', async () => {
     let calls = 0
     server.use(http.get('/api/v1/resources/areas/area-1/availability', () => ++calls === 1 ? HttpResponse.json({ message: 'Availability unavailable' }, { status: 503 }) : HttpResponse.json([testMapResource()])))
     page(); const user = userEvent.setup()
     expect(await screen.findByText('Mapu i dostupnost nije moguće učitati.')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Pokušaj ponovo' }))
-    await screen.findByRole('button', { name: 'Akcije · Gaming PC 01' })
-    await user.click(screen.getByRole('button', { name: 'Mapa' }))
     expect(await screen.findByRole('group', { name: /^Mapa prostora/ })).toBeVisible()
     fireEvent.keyDown(screen.getByRole('button', { name: /Gaming PC 01.*Slobodan/ }), { key: 'Enter' })
     expect(await screen.findByRole('dialog', { name: 'Gaming PC 01' })).toBeVisible()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Zatvori' }))
-    await user.click(screen.getByRole('button', { name: 'Lista' }))
-    expect(await screen.findByRole('table')).toBeVisible()
+    expect(screen.getByLabelText('URL')).not.toHaveTextContent('view=list')
+    expect(screen.queryByRole('button', { name: 'Lista' })).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Početak intervala'), { target: { value: '' } })
     expect(screen.getByText('Unesite validan datum i vreme za proveru dostupnosti.')).toBeVisible()
   })
@@ -83,10 +83,10 @@ describe('populated resource workspace', () => {
   it('offers customers only active locations and the permitted reservation handoff', async () => {
     useAuthStore.setState({ user: authUser('CUSTOMER') })
     page(); const user = userEvent.setup()
-    await screen.findByRole('button', { name: 'Akcije · Gaming PC 01' })
+    await screen.findByRole('button', { name: /Gaming PC 01.*Slobodan/ })
     expect(screen.queryByRole('option', { name: /Closed location/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Upravljanje prostorom' })).not.toBeInTheDocument()
-    await menu('Akcije · Gaming PC 01', 'Detalji')
+    await openResource()
     expect(screen.queryByRole('button', { name: 'Podesi resurs' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Zakaži termin' }))
     await waitFor(() => expect(screen.getByLabelText('URL')).toHaveTextContent('/my-reservations?serviceId=service-1&resourceId=pc-1'))
@@ -101,12 +101,12 @@ describe('populated resource workspace', () => {
       http.put('/api/v1/resources/pc-1/employees/employee-1', async ({ request }) => { expect(await request.json()).toEqual({ active: true }); resourceAssigned = true; return HttpResponse.json({}) }),
     )
     page(); const user = userEvent.setup()
-    await screen.findByRole('button', { name: 'Akcije · Gaming PC 01' })
+    await screen.findByRole('button', { name: /Gaming PC 01.*Slobodan/ })
     await user.click(screen.getByRole('button', { name: 'Zaposleni na lokaciji' }))
     await user.click(await screen.findByRole('button', { name: 'Dodeli lokaciju' }))
     expect(await screen.findByText('Dodeljena lokacija')).toBeVisible()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Zatvori' }))
-    await menu('Akcije · Gaming PC 01', 'Zaposleni na resursu')
+    await user.click(within(await openResource()).getByRole('button', { name: 'Zaposleni na resursu' }))
     await user.click(await screen.findByRole('button', { name: 'Dodeli stanicu' }))
     expect(await screen.findByText('Dodeljena stanica')).toBeVisible()
     expect(locationAssigned && resourceAssigned).toBe(true)

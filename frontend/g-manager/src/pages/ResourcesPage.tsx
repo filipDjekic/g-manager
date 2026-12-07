@@ -13,10 +13,9 @@ import { businessInstantToLocal, businessLocalToInstant } from '../reservations/
 import { ResourceEditor, type ResourceEditorKind } from '../resources/ResourceEditor'
 import { ResourceEmployees } from '../resources/ResourceEmployees'
 import { LocationEmployees } from '../resources/LocationEmployees'
-import { ResourceDetails } from '../resources/ResourceDetails'
+import { ResourceDetails, type ResourceDetailAction } from '../resources/ResourceDetails'
 import { ResourceFloorMap } from '../resources/ResourceFloorMap'
 import { ResourceIcon } from '../resources/ResourceIcon'
-import type { ResourceMenuAction } from '../resources/ResourceMenu'
 import { completeGeometry, type MapResource } from '../resources/floorPlanGeometry'
 import type { LocationView, AreaView, ResourceView } from '../types/resource.types'
 import '../resources/resources.css'
@@ -51,10 +50,17 @@ export function ResourcesPage() {
   const metadata=useQueries({queries:visibleAreas.map(value=>({queryKey:['resources','list',value.id],queryFn:()=>resourceApi.resources(value.id),enabled:hasCapability(actor,'RESOURCE_READ')&&!editing}))})
   const floorPlan=useQuery({queryKey:['resources','floor-plan',locationId],queryFn:()=>resourceApi.floorPlan(locationId),enabled:!!locationId&&!editing})
   const allMetadata=metadata.flatMap(query=>query.data??[])
-  const resources:MapResource[]=availability.flatMap((query,index)=>(query.data??[]).map(value=>{
-    const details=metadata[index]?.data?.find(item=>item.id===value.id)
-    return{...value,...details,areaName:visibleAreas[index].name,details}
-  }))
+  const resources: MapResource[] = availability.flatMap((query, index) => {
+    if (!query.data?.length) return []
+    const byId = new Map<string, ResourceView>()
+    for (const item of metadata[index]?.data ?? []) {
+      if (!byId.has(item.id)) byId.set(item.id, item)
+    }
+    return query.data.map(value => {
+      const details = byId.get(value.id)
+      return { ...value, ...details, areaName: visibleAreas[index].name, details }
+    })
+  })
   const geometry=useMemo(()=>floorPlan.data?completeGeometry({...floorPlan.data.geometry,rooms:floorPlan.data.geometry.rooms.filter(room=>!room.areaId||visibleAreas.some(value=>value.id===room.areaId))},visibleAreas,allMetadata):null,[floorPlan.data,visibleAreas,allMetadata])
   const selected=resources.find(value=>value.id===params.get('resourceId'))
   const availabilityError=availability.find(query=>query.error)?.error,metadataError=metadata.some(query=>query.error)
@@ -91,8 +97,8 @@ export function ResourcesPage() {
     setEditing(true)
     setSavedNotice('')
   }
-  function actions(value:MapResource):ResourceMenuAction[] {
-    const result:ResourceMenuAction[]=[{label:'Detalji',onClick:()=>details(value.id)}]
+  function actions(value:MapResource):ResourceDetailAction[] {
+    const result:ResourceDetailAction[]=[]
     if(actor?.role==='CUSTOMER') {
       if(hasCapability(actor,'RESERVATION_READ_OWN')&&['AVAILABLE','OCCUPIED'].includes(value.status)) {
         const book=hasCapability(actor,'RESERVATION_CREATE')&&value.details?.bookable===true&&value.details.active

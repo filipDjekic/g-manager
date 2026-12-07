@@ -68,8 +68,8 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
   const [frequency,setFrequency] = useState<RecurrenceFrequency>('WEEKLY'), [interval,setInterval] = useState(1), [occurrences,setOccurrences] = useState(4)
   const [conflictPolicy,setConflictPolicy] = useState<RecurrenceConflictPolicy>('ALL_OR_NOTHING')
   const [seriesResult,setSeriesResult] = useState<RecurrenceCreateResult | null>(null)
-  const [keys] = useState(() => new IdempotencyKeyManager()), pending = useRef<ReservationCreationRequest | null>(null), submitting = useRef(false)
-  const initializedService = useRef('')
+  const [keys] = useState(() => new IdempotencyKeyManager()), pending = useRef<ReservationCreationRequest | null>(null), submittingRef = useRef(false)
+  const initializedServiceRef = useRef('')
   const lastValidStart = useRef('')
   const services = useQuery({queryKey: ['catalog','reservation-services','all-active'], queryFn: activeServices})
   const service = services.data?.find(item => item.id === serviceId)
@@ -117,17 +117,16 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
   const bookingEmployee = gaming ? undefined : employeeId || undefined
   const employees = useQuery({queryKey: ['users','reservation-employees'],queryFn: userApi.employees,enabled: !!rules && !gaming})
   useEffect(() => {
-    if (!rules || !serviceId || !validTime(range.from) || !range.date || keys.pendingKey() || submitting.current) return
-    if (rules.variableDuration && initializedService.current === serviceId) return
+    if (!rules || !serviceId || !validTime(range.from) || !range.date || keys.pendingKey() || submittingRef.current) return
+    if (rules.variableDuration && initializedServiceRef.current === serviceId) return
     try {
       const begin = resolveInstant(range.date, range.from, range.startInstant)
       const initialDuration = rules.variableDuration
         ? Math.min(rules.maximumDurationMinutes, Math.max(rules.minimumDurationMinutes, rules.defaultDurationMinutes))
         : rules.defaultDurationMinutes
       const next = localRange(begin, new Date(Date.parse(begin) + initialDuration * 60000).toISOString())
-      initializedService.current = serviceId
+      initializedServiceRef.current = serviceId
       // Synchronize the default or fixed duration when the service rules arrive.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRange(current => current.to === next.to && current.endDate === next.endDate && current.endInstant === next.endInstant
         ? current : { ...current, to: next.to, endDate: next.endDate, endInstant: next.endInstant })
     } catch { /* incomplete or nonexistent local time */ }
@@ -186,7 +185,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
     },onError: async error => {
       keys.failed(error); if (!keys.pendingKey()) pending.current = null
       await Promise.all([options.refetch(),settings.refetch(),scope.refetch(),plan.refetch()])
-    },onSettled: () => {submitting.current = false}})
+    },onSettled: () => {submittingRef.current = false}})
   const permitted = scope.data?.allResources || !needsResource && !!rules && actor?.role === 'EMPLOYEE' && employeeId === actor.id || (repeat ? (conflictPolicy === 'ALL_OR_NOTHING'
       ? preview.data?.occurrences.every(item => item.available && !!item.resourceId && scope.data?.resourceIds.includes(item.resourceId))
       : preview.data?.occurrences.some(item => item.available && !!item.resourceId && scope.data?.resourceIds.includes(item.resourceId)))
@@ -229,7 +228,7 @@ export function useStaffBooking({ onClose, onCreated, initial }: StaffBookingPro
     employeeId, setEmployeeId, locationId, setLocationId, areaId, setAreaId, resourceId,
     setResourceId, range, setRange, changeStart, note, setNote, review, setReview,
     repeat, setRepeat, frequency, setFrequency, interval, setInterval, occurrences,
-    setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submitting, initializedService, services,
+    setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submittingRef, initializedServiceRef, services,
     service, customer, gaming, employees, locations, areas, scope, settings,
     rules, needsResource, start, end, inputError, errorField, duration, options,
     compatible, resource, validScope, validResource, plan, applyAlternative, preview,

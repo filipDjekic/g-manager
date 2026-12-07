@@ -4,7 +4,7 @@ import { StationFinanceActions } from './StationFinanceActions'
 import { memo } from 'react'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
-import { Badge, Button, EmptyState, TableShell, Card } from '../components/ui'
+import { Badge, Button, TableShell, Card } from '../components/ui'
 import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { GamingStationCard } from '../types/gamingSession.types'
 import { enforcementLabels, remaining, stationLabels, stationTones } from './presentation'
@@ -106,7 +106,7 @@ export const StationTile = memo(function StationTile({ station, seconds, selecte
         title={connectivity.label} aria-label={`Gaming Client: ${connectivity.label}`}><span aria-hidden="true">●</span>{connectionLabel}</span>
     </div>
     {station.sessionId && <div className="ops-station-session">
-      <strong className="ops-station-customer">{station.customerDisplayName ?? (station.sessionId ? 'Klijent' : 'Bez sesije')}</strong>
+      <strong className="ops-station-customer">{station.customerDisplayName ?? 'Klijent'}</strong>
       <strong className="ops-timer" aria-label={`Preostalo vreme ${remaining(seconds)}`}>{stationTimer(seconds)}</strong>
     </div>}
     {!station.sessionId && station.privacyReady === false && <p className="ops-station-warning">Obavezna priprema privatnosti</p>}
@@ -115,40 +115,37 @@ export const StationTile = memo(function StationTile({ station, seconds, selecte
   </Card>
 })
 
-export function StationDetailsPanel({ station, now, disabled, handlers, unavailable, outsidePage }: {
-  station?: GamingStationCard; now: number; disabled: boolean; handlers: StationActionHandlers; unavailable?: boolean; outsidePage?: boolean
+export function StationDetailsPanel({ station, now, disabled, handlers, outsidePage }: {
+  station: GamingStationCard; now: number; disabled: boolean; handlers: StationActionHandlers; outsidePage?: boolean
 }) {
-  const connectivity = station && stationConnection(station)
-  const seconds = station ? stationSeconds(station, now) : 0
+  const connectivity = stationConnection(station)
+  const seconds = stationSeconds(station, now)
   return <aside id="ops-selected-station" className="ui-card ops-detail-panel" aria-labelledby="ops-detail-title">
     <div className="ops-section-heading"><div><p className="eyebrow">Kontrolni panel</p><h2 id="ops-detail-title">Detalji stanice</h2></div><GamingOperationsIcon /></div>
-    {!station ? <EmptyState title={unavailable ? 'Izabrana stanica više nije dostupna' : 'Izaberite računar'}
-      description="Izaberite karticu ili red u tabeli da biste videli trenutno stanje i dozvoljene akcije." /> : <>
-      <div className="ops-detail-identity"><span className="ops-detail-monitor"><GamingOperationsIcon /></span>
-        <h3>{station.resourceName}</h3><span>{station.resourceCode}</span><Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge></div>
-      {outsidePage && <p className="ops-detail-note">Izabrana stanica nije u trenutnom prikazu kartica.</p>}
-      {station.sessionId ? <div className="ops-detail-countdown"><span className="ops-timer-label">Preostalo vreme</span>
-        <strong className={`ops-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`} aria-label={`Preostalo vreme ${remaining(seconds)}`}>{stationTimer(seconds)}</strong></div> :
-        <p className={`ops-station-message${station.status === 'LOCK_PENDING' || station.status === 'EXPIRED' ? ' ops-text-warning' : station.status === 'OFFLINE' ? ' ops-text-danger' : ''}`}>{stationMessage(station)}</p>}
-      <details className="ui-advanced-filters"><summary>Tehnički podaci i istorija komande</summary><dl className="ops-detail-list">
-        {station.sessionId && <><div><dt>Klijent</dt><dd>{station.customerDisplayName ?? (station.sessionId ? 'Klijent' : 'Bez sesije')}</dd></div>
-          <div><dt>Početak</dt><dd>{station.startedAt ? <time dateTime={station.startedAt}>{formatBusinessDateTime(station.startedAt)}</time> : '-'}</dd></div>
-          <div><dt>Planirani kraj</dt><dd>{station.endsAt ? <time dateTime={station.endsAt}>{formatBusinessDateTime(station.endsAt)}</time> : '-'}</dd></div></>}
-        <div><dt>Lokacija</dt><dd>{station.locationName ?? '-'}{station.areaName && ` / ${station.areaName}`}</dd></div>
-        <div><dt>Aplikacioni profil</dt><dd>{station.applicationProfileName ?? 'Nije podešen'}</dd></div>
-        <div><dt>Gaming Client</dt><dd>{connectivity && <Badge tone={connectivity.tone}>{connectivity.label}</Badge>}</dd></div>
-        <div><dt>Client / verzija</dt><dd>{station.clientVersion ?? 'Nije prijavljen'}</dd></div>
-        <div><dt>Poslednji update status</dt><dd>{station.updateStatus ?? 'Nema podataka'}{station.staleHeartbeat && ' (zastareo heartbeat)'}</dd></div>
-        <div><dt>Heartbeat</dt><dd>{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt)}</time> : 'Nema heartbeat-a'}</dd></div>
-        <div><dt>Enforcement</dt><dd>{enforcementLabels[station.enforcementStatus]}</dd></div>
-        <div><dt>Poslednji lock ACK</dt><dd>{station.lastLockAckAt ? formatBusinessDateTime(station.lastLockAckAt) : 'Nema potvrde'}</dd></div>
-        <div><dt>Poslednja komanda</dt><dd>{station.commandType ?? 'Nema komandi'}{station.commandSequence ? ` #${station.commandSequence}` : ''}
-          {station.commandSequence ? station.commandAcknowledgedAt ? ' · Potvrđena' : ' · Čeka potvrdu' : ''}</dd></div>
-      </dl></details>
-      <StationWarnings station={station} />
-      <StationFinanceActions station={station} />
-      <div className="ops-detail-actions"><StationActions station={station} disabled={disabled} handlers={handlers} /></div>
-    </>}
+    <div className="ops-detail-identity"><span className="ops-detail-monitor"><GamingOperationsIcon /></span>
+      <h3>{station.resourceName}</h3><span>{station.resourceCode}</span><Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge></div>
+    {outsidePage && <p className="ops-detail-note">Izabrana stanica nije u trenutnom prikazu kartica.</p>}
+    {station.sessionId ? <div className="ops-detail-countdown"><span className="ops-timer-label">Preostalo vreme</span>
+      <strong className={`ops-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`} aria-label={`Preostalo vreme ${remaining(seconds)}`}>{stationTimer(seconds)}</strong></div> :
+      <p className={`ops-station-message${station.status === 'LOCK_PENDING' || station.status === 'EXPIRED' ? ' ops-text-warning' : station.status === 'OFFLINE' ? ' ops-text-danger' : ''}`}>{stationMessage(station)}</p>}
+    <details className="ui-advanced-filters"><summary>Tehnički podaci i istorija komande</summary><dl className="ops-detail-list">
+      {station.sessionId && <><div><dt>Klijent</dt><dd>{station.customerDisplayName ?? 'Klijent'}</dd></div>
+        <div><dt>Početak</dt><dd>{station.startedAt ? <time dateTime={station.startedAt}>{formatBusinessDateTime(station.startedAt)}</time> : '-'}</dd></div>
+        <div><dt>Planirani kraj</dt><dd>{station.endsAt ? <time dateTime={station.endsAt}>{formatBusinessDateTime(station.endsAt)}</time> : '-'}</dd></div></>}
+      <div><dt>Lokacija</dt><dd>{station.locationName ?? '-'}{station.areaName && ` / ${station.areaName}`}</dd></div>
+      <div><dt>Aplikacioni profil</dt><dd>{station.applicationProfileName ?? 'Nije podešen'}</dd></div>
+      <div><dt>Gaming Client</dt><dd><Badge tone={connectivity.tone}>{connectivity.label}</Badge></dd></div>
+      <div><dt>Client / verzija</dt><dd>{station.clientVersion ?? 'Nije prijavljen'}</dd></div>
+      <div><dt>Poslednji update status</dt><dd>{station.updateStatus ?? 'Nema podataka'}{station.staleHeartbeat && ' (zastareo heartbeat)'}</dd></div>
+      <div><dt>Heartbeat</dt><dd>{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt)}</time> : 'Nema heartbeat-a'}</dd></div>
+      <div><dt>Enforcement</dt><dd>{enforcementLabels[station.enforcementStatus]}</dd></div>
+      <div><dt>Poslednji lock ACK</dt><dd>{station.lastLockAckAt ? formatBusinessDateTime(station.lastLockAckAt) : 'Nema potvrde'}</dd></div>
+      <div><dt>Poslednja komanda</dt><dd>{station.commandType ?? 'Nema komandi'}{station.commandSequence ? ` #${station.commandSequence}` : ''}
+        {station.commandSequence ? station.commandAcknowledgedAt ? ' · Potvrđena' : ' · Čeka potvrdu' : ''}</dd></div>
+    </dl></details>
+    <StationWarnings station={station} />
+    <StationFinanceActions station={station} />
+    <div className="ops-detail-actions"><StationActions station={station} disabled={disabled} handlers={handlers} /></div>
   </aside>
 }
 

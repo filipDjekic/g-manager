@@ -6,20 +6,20 @@ import { Badge, Button, Drawer } from '../components/ui'
 import { formatBusinessIntervalEnd, formatBusinessTime } from '../reservations/dateTime'
 import { ResourceIcon } from './ResourceIcon'
 import { resourceStatusLabels, resourceStatusTones, resourceTypeLabels, type MapResource } from './floorPlanGeometry'
-import type { ResourceMenuAction } from './ResourceMenu'
+
+export type ResourceDetailAction = { label: string; onClick: () => void; disabled?: boolean }
 
 const intervalDate = new Intl.DateTimeFormat('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'long' })
 
 export function ResourceDetails({ resource, locationName, actions, onClose, metadataError }: {
-  resource: MapResource; locationName?: string; actions: ResourceMenuAction[]; onClose: () => void; metadataError: boolean
+  resource: MapResource; locationName?: string; actions: ResourceDetailAction[]; onClose: () => void; metadataError: boolean
 }) {
   const actor=useAuthStore(state=>state.user)
   const services=useQuery({queryKey:['resources','service-options'],queryFn:()=>catalogApi.list({page:0,size:100,type:'SERVICE',active:true,sort:'name',direction:'ASC'}),enabled:hasCapability(actor,'CATALOG_READ')})
   const service=services.data?.content.find(value=>value.id===resource.serviceId)
-  const availableActions = actions.filter(action => action.label !== 'Detalji')
   return <Drawer open size="wide" title={resource.name} className="resource-details-drawer" onClose={onClose}
-    footer={availableActions.length > 0 && <div className="ui-actions resource-details-actions">
-      {availableActions.map((action, index) => <Button key={action.label} variant={index === 0 ? 'primary' : 'secondary'}
+    footer={actions.length > 0 && <div className="ui-actions resource-details-actions">
+      {actions.map((action, index) => <Button key={action.label} variant={index === 0 ? 'primary' : 'secondary'}
         disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>)}
     </div>}>
     <div className="resource-details-content">

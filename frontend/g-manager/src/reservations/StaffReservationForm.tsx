@@ -19,7 +19,7 @@ export function StaffReservationForm(props: StaffBookingProps) {
     formId, customerId, setCustomerId, customerName, setCustomerName, serviceId, setServiceId,
     employeeId, setEmployeeId, locationId, setLocationId, areaId, setAreaId, setResourceId,
     note, setNote, review, setReview, repeat, setRepeat, frequency, setFrequency, interval, setInterval,
-    occurrences, setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submitting, initializedService,
+    occurrences, setOccurrences, conflictPolicy, setConflictPolicy, seriesResult, submittingRef, initializedServiceRef,
     services, service, customer, gaming, employees, locations, areas, scope, needsResource, start, end, inputError,
     duration, resource, preview, frozen, create, blocked, dismiss, areaName, canSubmit, submitIssue,
   } = booking
@@ -64,9 +64,9 @@ export function StaffReservationForm(props: StaffBookingProps) {
       <RecurrenceResultPanel result={seriesResult} locale="sr-Latn-RS" />
     </div> : <form id={formId} className="ui-form-grid reservation-create-form" onSubmit={event => {
       event.preventDefault()
-      if (submitting.current || create.isPending || (!canSubmit && !frozen)) return
+      if (submittingRef.current || create.isPending || (!canSubmit && !frozen)) return
       if (repeat && !review) { setReview(true); return }
-      submitting.current = true
+      submittingRef.current = true
       create.mutate()
     }}>
       {create.error && <ErrorState message={apiErrorMessage(create.error, 'Rezervaciju nije moguće kreirati.')} />}
@@ -84,7 +84,7 @@ export function StaffReservationForm(props: StaffBookingProps) {
           <div className="reservation-booking-grid">
             <label>Usluga
               <Select required disabled={blocked || services.isLoading || !!services.error} value={serviceId} onChange={event => {
-                initializedService.current = ''
+                initializedServiceRef.current = ''
                 setServiceId(event.target.value)
                 setResourceId('')
               }}>

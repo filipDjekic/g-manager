@@ -54,7 +54,8 @@ public partial class MainWindow : Window
     async Task<LocalResponse> Send(LocalRequest request)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" ? 12 : 5));
-        string name = development ? "GManager.Client.Dev." + WindowsIdentity.GetCurrent().User!.Value : "GManager.Client";
+        using var identity = development ? WindowsIdentity.GetCurrent() : null;
+        string name = development ? "GManager.Client.Dev." + identity!.User!.Value : "GManager.Client";
         await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(2000, timeout.Token);
         if (!development) VerifyService(pipe);
@@ -152,7 +153,13 @@ public partial class MainWindow : Window
             if (!response.Success && response.Error is not null) Dashboard.Notify(response.Error, true);
             if (response.Success && response.Launches is not null)
                 foreach (var launch in response.Launches)
-                    Process.Start(new ProcessStartInfo(launch.ExecutablePath, launch.Arguments ?? "") { UseShellExecute = false, WorkingDirectory = System.IO.Path.GetDirectoryName(launch.ExecutablePath)! });
+                {
+                    using var process = Process.Start(new ProcessStartInfo(launch.ExecutablePath, launch.Arguments ?? "")
+                    {
+                        UseShellExecute = false,
+                        WorkingDirectory = Path.GetDirectoryName(launch.ExecutablePath)!,
+                    });
+                }
         }
         catch
         {

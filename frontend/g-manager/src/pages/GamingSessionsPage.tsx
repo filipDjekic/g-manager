@@ -1,2 +1,2 @@
 import { GamingOperationsWorkspace } from '../gaming/GamingOperationsWorkspace'
-export function GamingSessionsPage() { return <GamingOperationsWorkspace workday tableOnly /> }
+export function GamingSessionsPage() { return <GamingOperationsWorkspace tableOnly /> }

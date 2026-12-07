@@ -3,8 +3,8 @@ import type { CalendarReservation } from '../types/reservation.types'
 import { addDays } from './calendarModel'
 
 export const quarterHour = 15 * 60 * 1000
-export type WeekSlot = { key: string; label: string; occurrence: number; instant: number }
-export type WeekEvent = { item: CalendarReservation; start: number; end: number; lane: number; columns: number }
+type WeekSlot = { key: string; label: string; occurrence: number; instant: number }
+type WeekEvent = { item: CalendarReservation; start: number; end: number; lane: number; columns: number }
 
 /** Wall-clock rows are shared by every day. DST gaps are empty and repeated hours have separate rows. */
 export function weeklyAxis(days: string[]) {

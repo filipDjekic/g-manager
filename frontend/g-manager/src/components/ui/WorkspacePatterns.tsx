@@ -15,23 +15,11 @@ export function SegmentedControl<T extends string>({ label, value, options, onCh
     </Button>)}</div>
 }
 
-export function AdvancedFilters({ children, active = false, label = 'Više filtera' }: {
-  children: ReactNode; active?: boolean; label?: string
-}) {
-  return <details className="ui-advanced-filters" open={active || undefined}>
-    <summary>{label}{active && <span className="ui-count">Aktivni</span>}</summary><div>{children}</div>
-  </details>
-}
-
-export function ListToolbar({ children, search, actions }: { children?: ReactNode; search?: ReactNode; actions?: ReactNode }) {
-  return <div className="ui-list-toolbar"><div className="ui-list-toolbar-main">{search}{children}</div>{actions && <div className="ui-actions">{actions}</div>}</div>
-}
-
 export function MetricStrip({ children, label = 'Sažeti pregled' }: { children: ReactNode; label?: string }) {
   return <section className="ui-metric-strip" aria-label={label}>{children}</section>
 }
 
-export interface ViewNavigationItem {
+interface ViewNavigationItem {
   label: string; to: string; active?: boolean; children?: { label: string; to: string; active?: boolean }[]
 }
 

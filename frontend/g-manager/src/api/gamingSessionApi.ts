@@ -11,10 +11,8 @@ export const gamingSessionApi = {
   customerHistory: (id: string, page: number, size: number) => apiClient.get<PageResponse<GamingSessionVisit>>(`/gaming-sessions/customer/${id}/history`, { params: { page, size } }).then(({data}) => data),
   mine: () => apiClient.get<GamingSessionVisit[]>('/gaming-sessions/me/active').then(({data}) => data),
   customerVisits: (id:string) => apiClient.get<GamingSessionVisit[]>(`/gaming-sessions/customer/${id}/active`).then(({data}) => data),
-  active: () => apiClient.get<GamingSession[]>('/gaming-sessions').then(({data}) => data),
   board: (locationId?:string) => apiClient.get<GamingOperationsBoard>('/gaming-operations/board',
     {params:locationId?{locationId}:undefined}).then(({data}) => data),
-  get: (id:string) => apiClient.get<GamingSession>(`/gaming-sessions/${id}`).then(({data}) => data),
   terminate: (id:string,reason:string,version:number,key:string) =>
     apiClient.post<GamingSession>(`/gaming-sessions/${id}/terminate`,{reason,version},command(key)).then(({data}) => data),
   forceLock: (stationId:string) => apiClient.post(`/gaming-operations/stations/${stationId}/force-lock`),

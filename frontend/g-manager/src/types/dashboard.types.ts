@@ -1,11 +1,5 @@
 import type { ReservationStatus } from './reservation.types'
 
-export interface DashboardSummary {
-  totalRevenueCompleted: number
-  completedOrdersCount: number
-  reservationsByStatus: Record<ReservationStatus, number>
-}
-
 export interface DashboardToday {
   date: string; timezone: string; workingDayStart: string | null; workingDayEnd: string | null
   appointments: Array<{ id: string; customerName: string; serviceName: string; startTime: string; endTime: string

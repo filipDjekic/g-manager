@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { apiErrorMessage } from '../api/client'
@@ -17,7 +17,6 @@ import { useOrderActionConfirmation } from '../order/useOrderActionConfirmation'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { currentBusinessMonth } from '../dashboard/dateRange'
 import { DashboardHeader, DashboardMetricCard, DashboardQuickActions, DashboardSection } from '../dashboard/DashboardComponents'
-import { DashboardStatusChart, DashboardTrendChart, DashboardWorkloadChart } from '../dashboard/DashboardAnalytics'
 import { EmployeeDashboard } from '../dashboard/EmployeeDashboard'
 import { dashboardActionLabels, formatAttentionDetail, formatDashboardDate, formatDashboardMoney } from '../dashboard/presentation'
 import '../dashboard/dashboard.css'
@@ -25,6 +24,10 @@ import type { DashboardAttention, DashboardToday, DashboardTrends, DashboardWidg
 import type { ReservationStatus } from '../types/reservation.types'
 import type { OrderStatus } from '../types/order.types'
 import { todayInBusinessZone } from '../reservations/dateTime'
+const DashboardTrendChart = lazy(() => import('../dashboard/DashboardAnalytics').then(module => ({ default: module.DashboardTrendChart })))
+const DashboardStatusChart = lazy(() => import('../dashboard/DashboardAnalytics').then(module => ({ default: module.DashboardStatusChart })))
+const DashboardWorkloadChart = lazy(() => import('../dashboard/DashboardAnalytics').then(module => ({ default: module.DashboardWorkloadChart })))
+
 const defaults: DashboardWidgetPreference[] = [
   { widgetKey: 'trends', position: 0, visible: true, threshold: null },
   { widgetKey: 'statuses', position: 1, visible: true, threshold: null },
@@ -46,7 +49,7 @@ function Change({ value }: { value: number | null }) {
 export function DashboardPage() {
   const user = useAuthStore(state => state.user)
   return user?.role === 'EMPLOYEE' && hasCapability(user, 'GAMING_SESSION_READ')
-    ? <GamingOperationsWorkspace workday /> : <ManagementDashboardPage />
+    ? <GamingOperationsWorkspace /> : <ManagementDashboardPage />
 }
 function ManagementDashboardPage() {
   const user = useAuthStore((state) => state.user)
@@ -361,7 +364,7 @@ function ManagementDashboardPage() {
       </details>
       {!visibleWidgets.length && <EmptyState title="Svi widgeti su sakriveni" description="Otvorite „Prilagodi dashboard“ i izaberite preglede koje želite da vidite." />}
       <div className="dashboard-chart-grid">{view === 'analytics' && visibleWidgets.map((item) =>
-        <div key={item.widgetKey} className={`dashboard-widget dashboard-widget--${item.widgetKey}`}>{widgets[item.widgetKey]}</div>)}
+        <div key={item.widgetKey} className={`dashboard-widget dashboard-widget--${item.widgetKey}`}><Suspense fallback={<Skeleton lines={4} />}>{widgets[item.widgetKey]}</Suspense></div>)}
       </div>
     </div>
   </PageLayout>

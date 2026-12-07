@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { hasCapability } from '../auth/capabilities'
 import { Badge, Button, TableShell } from '../components/ui'
 import { permitsStationAction, stationSeconds, stationTimer } from '../gaming/operationsPresentation'
-import { ResourceMenu } from '../resources/ResourceMenu'
+import { ActionMenu } from '../components/ui/ActionMenu'
 import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { AuthUser } from '../types/auth.types'
 import { StationIcon } from './stationPresentation'
@@ -50,7 +50,7 @@ export function StationsTable({ stations, user, now, selectedId, handlers }: {
         <td data-label="Aktivna sesija"><SessionPreview station={station} user={user} now={now} /></td>
         <td data-label="Poslednji kontakt">{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt, false, 'sr-Latn-RS')}</time> : 'Nema kontakta'}</td>
         <td data-label="Akcije"><div className="gm-stations-table-actions">
-          <ResourceMenu label={`Akcije za ${station.resourceName}`} actions={stationMenuActions(station, user, handlers)}>⋯</ResourceMenu>
+          <ActionMenu compact={false} label={`Akcije za ${station.resourceName}`} actions={stationMenuActions(station, user, handlers)}>⋯</ActionMenu>
         </div></td>
       </tr>
     })}</tbody>

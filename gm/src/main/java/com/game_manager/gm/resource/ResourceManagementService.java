@@ -48,9 +48,6 @@ public class ResourceManagementService {
  }
 
  /** Include restricted resources so occupancy cannot be inferred from missing free slots. */
- @Transactional(readOnly=true,noRollbackFor=ApplicationException.class) public List<PhysicalResource> bookingCandidates(UUID serviceId,UUID requestedId,UUID locationId){
-  return bookingCandidates(serviceId,requestedId,locationId,null);
- }
  @Transactional(readOnly=true,noRollbackFor=ApplicationException.class) public List<PhysicalResource> bookingCandidates(UUID serviceId,UUID requestedId,UUID locationId,UUID areaId){
   requireBookingArea(areaId,locationId);
   List<PhysicalResource> values=requestedId==null?resources.findByServiceIdOrderByIdAsc(serviceId):List.of(resource(requestedId));
@@ -115,21 +112,19 @@ public class ResourceManagementService {
    .filter(v->locationId==null||locationId.equals(locationId(v)))
    .sorted(Comparator.comparing(PhysicalResource::getId)).toList();
  }
- @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESOURCE_READ')")
- public BookingOptionsResponse bookingOptions(UUID serviceId,UUID locationId,Instant start,Instant end){
-  return bookingOptions(serviceId,locationId,start,end,null,null);
- }
  @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESOURCE_READ')") public BookingOptionsResponse bookingOptions(UUID serviceId,UUID locationId,Instant start,Instant end,Set<UUID> allowedIds,UUID excludeId){
   return bookingOptions(serviceId,locationId,start,end,allowedIds,excludeId,null);
  }
  @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESOURCE_READ')") public BookingOptionsResponse bookingOptions(UUID serviceId,UUID locationId,Instant start,Instant end,Set<UUID> allowedIds,UUID excludeId,UUID areaId){
-  requireService(serviceId);
+  CatalogItem service = catalog.getActiveById(serviceId);
+  if (service.getType() != ItemType.SERVICE)
+   throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Resource must reference a service");
   if((start==null)!=(end==null)||(start!=null&&!end.isAfter(start)))
    throw new ApplicationException(HttpStatus.BAD_REQUEST,"Resource interval is invalid");
   List<PhysicalResource> candidates=bookingCandidates(serviceId,null,locationId,areaId).stream().filter(v->allowedIds==null||allowedIds.contains(v.getId())).toList();
   Map<UUID,BookingResourceView> references=resourceReferences(candidates.stream().map(PhysicalResource::getId).collect(java.util.stream.Collectors.toSet()));
   Map<UUID,String> restrictions=bookingRestrictions(candidates);
-  var rules=durations.rules(catalog.getActiveById(serviceId));
+  var rules=durations.rules(service);
   return new BookingOptionsResponse(requiresResource(serviceId),candidates.stream().map(v->{
    BookingResourceView ref=references.get(v.getId());
    String reason=restrictions.get(v.getId());
@@ -141,18 +136,6 @@ public class ResourceManagementService {
    return new BookingResourceView(ref.id(),ref.serviceId(),ref.code(),ref.name(),ref.type(),ref.locationId(),ref.locationName(),
     reason==null,ref.areaId(),ref.areaName(),reason);
   }).toList(),rules.variable(),rules.minimum(),rules.maximum(),rules.defaultMinutes());
- }
- @Transactional(readOnly=true) public boolean isAvailableForBooking(PhysicalResource v,Instant start,Instant end){return isAvailableForBooking(v,start,end,null);}
- private boolean isAvailableForBooking(PhysicalResource v,Instant start,Instant end,UUID excludeId){
-  if(!isBookableState(v,v.getServiceId())||!availability.isResourceAvailable(v.getId(),start,end,excludeId))return false;
-  try{workingHours.validateWithinWorkingHours(locationId(v),start,end);return true;}
-  catch(ApplicationException exception){if(exception.getStatus()!=HttpStatus.CONFLICT)throw exception;return false;}
- }
- @Transactional(noRollbackFor=ApplicationException.class) public PhysicalResource selectForBooking(UUID serviceId,UUID requestedId,UUID locationId,Instant start,Instant end){
-  return selectForBooking(serviceId,requestedId,locationId,start,end,null);
- }
- @Transactional(noRollbackFor=ApplicationException.class) public PhysicalResource selectForBooking(UUID serviceId,UUID requestedId,UUID locationId,Instant start,Instant end,Set<UUID> allowedIds){
-  return selectForBooking(serviceId,requestedId,locationId,start,end,allowedIds,null);
  }
  @Transactional(noRollbackFor=ApplicationException.class) public PhysicalResource selectForBooking(UUID serviceId,UUID requestedId,UUID locationId,Instant start,Instant end,Set<UUID> allowedIds,UUID areaId){
   requireBookingArea(areaId,locationId);
@@ -180,8 +163,7 @@ public class ResourceManagementService {
 
  @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESERVATION_READ_ALL')")
  public List<BookingResourceView> reservationResources(){
-  var refs=resourceReferences(resources.findAll().stream().map(PhysicalResource::getId).collect(java.util.stream.Collectors.toSet()));
-  return refs.values().stream().sorted(Comparator.comparing(BookingResourceView::locationName).thenComparing(BookingResourceView::code)).toList();
+  return resources.allReferences().stream().sorted(Comparator.comparing(BookingResourceView::locationName).thenComparing(BookingResourceView::code)).toList();
  }
  @Transactional(readOnly=true) public Map<UUID,String> resourceNames(Set<UUID> ids){
   if(ids.isEmpty())return Map.of();
@@ -250,7 +232,6 @@ public class ResourceManagementService {
  private Location location(UUID id){return locations.findById(id).orElseThrow(()->new ApplicationException(HttpStatus.NOT_FOUND,"Location not found"));}
  private Area area(UUID id){return areas.findById(id).orElseThrow(()->new ApplicationException(HttpStatus.NOT_FOUND,"Area not found"));}
  private PhysicalResource resource(UUID id){return resources.findById(id).orElseThrow(()->new ApplicationException(HttpStatus.NOT_FOUND,"Resource not found"));}
- private void requireService(UUID id){CatalogItem item=catalog.getActiveById(id);if(item.getType()!=ItemType.SERVICE)throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Resource must reference a service");}
  private static void version(Long actual,Long expected){if(expected==null||!actual.equals(expected))throw new ApplicationException(HttpStatus.CONFLICT,"Resource was changed; refresh and try again");}
  private static void validateZone(String value){try{ZoneId.of(value);}catch(Exception e){throw new ApplicationException(HttpStatus.BAD_REQUEST,"Location timezone is invalid");}}
  private static void apply(Location v,LocationRequest r){v.setCode(r.code().trim());v.setName(r.name().trim());v.setAddress(r.address().trim());v.setDescription(trim(r.description()));v.setTimezone(r.timezone());v.setActive(r.active());}

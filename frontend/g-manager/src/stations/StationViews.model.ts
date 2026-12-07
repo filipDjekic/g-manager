@@ -3,7 +3,7 @@
 import { hasCapability } from '../auth/capabilities'
 
 
-import { type ResourceMenuAction } from '../resources/ResourceMenu'
+import type { MenuAction } from '../components/ui/ActionMenu'
 
 import type { AuthUser } from '../types/auth.types'
 
@@ -17,8 +17,8 @@ export interface StationViewHandlers {
   employees: (station: StationView) => void
 }
 export const operationsUrl = (station: StationView) => `/gaming-sessions?stationId=${encodeURIComponent(station.resourceId)}`
-export function stationMenuActions(station: StationView, user: AuthUser | null, handlers: StationViewHandlers): ResourceMenuAction[] {
-  const actions: ResourceMenuAction[] = [{ label: 'Detalji stanice', onClick: () => handlers.details(station) }]
+export function stationMenuActions(station: StationView, user: AuthUser | null, handlers: StationViewHandlers): MenuAction[] {
+  const actions: MenuAction[] = [{ label: 'Detalji stanice', onClick: () => handlers.details(station) }]
   if (hasCapability(user, 'STATION_MAINTENANCE')) actions.push({ label: 'Podesi stanicu', onClick: () => handlers.configure(station), disabled: handlers.configurationDisabled })
   if (hasCapability(user, 'MACHINE_IDENTITY_MANAGE')) actions.push({ label: 'Identitet Gaming Client-a', onClick: () => handlers.identity(station), disabled: handlers.administrationDisabled })
   if (hasCapability(user, 'RESOURCE_MANAGE')) actions.push({ label: 'Zaposleni na resursu', onClick: () => handlers.employees(station), disabled: handlers.administrationDisabled })

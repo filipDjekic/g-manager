@@ -4,7 +4,6 @@ import com.game_manager.gm.catalog.CatalogItem;
 import com.game_manager.gm.common.config.GamingSessionProperties;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.resource.PhysicalResourceRepository;
-import com.game_manager.gm.resource.ResourceType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;

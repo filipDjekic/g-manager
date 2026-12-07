@@ -18,6 +18,8 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 /** The same data-preservation contracts run on H2 and disposable MySQL 8.4. */
 public abstract class GamingTimeMigrationContract {
+    private static final int LATEST_SCHEMA_VERSION = 55;
+
     protected abstract SingleConnectionDataSource database();
 
     @Test
@@ -85,7 +87,7 @@ public abstract class GamingTimeMigrationContract {
         var source=database();
         try {
             var db=new JdbcTemplate(source);
-            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(52);
+            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(LATEST_SCHEMA_VERSION);
             assertThat(db.queryForObject("SELECT COUNT(*) FROM gaming_time_accounts",Integer.class)).isZero();
             assertThat(db.queryForObject("SELECT minute_price FROM gaming_time_price WHERE id=1",BigDecimal.class)).isNull();
             assertThat(flyway(source,null).migrate().migrationsExecuted).isZero();
@@ -119,7 +121,7 @@ public abstract class GamingTimeMigrationContract {
             var packages=db.queryForList("SELECT * FROM gaming_time_packages ORDER BY id");
             var audit=db.queryForList("SELECT * FROM audit_events ORDER BY id");
             var applied=db.queryForList("SELECT version,checksum FROM flyway_schema_history ORDER BY installed_rank");
-            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(2);
+            assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(LATEST_SCHEMA_VERSION - 50);
             for(String archive:archives.values()) {
                 assertThat(db.queryForList("SELECT * FROM "+archive+" ORDER BY id")).as(archive).isEqualTo(archiveRows.get(archive));
                 assertThat(columnTypes(source,archive)).as(archive+" column types and nullability").isEqualTo(archiveTypes.get(archive));
