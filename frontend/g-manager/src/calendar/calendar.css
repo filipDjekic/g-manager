@@ -80,7 +80,7 @@
 .gm-calendar-mobile-agenda { display: none; }
 .gm-calendar-unassigned { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .gm-calendar-unassigned h3, .gm-calendar-month-agenda h3 { margin: var(--space-1) 0 var(--space-3); font-size: var(--font-size-sm); }
-.gm-calendar-unassigned > div, .gm-calendar-month-agenda > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(15rem,100%),1fr)); gap: var(--space-3); }
+.gm-calendar-unassigned > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(15rem,100%),1fr)); gap: var(--space-3); }
 .gm-calendar-agenda-event { position: relative; display: grid; align-content: start; gap: var(--space-1); width: 100%; min-width: 0; padding: var(--space-3); border: 1px solid color-mix(in srgb, var(--event-color) 40%, var(--color-border)); border-left: 3px solid var(--event-color); border-radius: var(--radius-md); color: var(--color-text); background: color-mix(in srgb, var(--event-color) 8%, var(--color-surface-raised)); text-align: start; }
 .gm-calendar-agenda-event:hover, .gm-calendar-agenda-event:focus-visible { border-color: var(--event-color); }
 .gm-calendar-agenda-event > * { min-width: 0; overflow-wrap: anywhere; }
@@ -102,6 +102,11 @@
 .gm-calendar-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; min-height: 5px; }
 .gm-calendar-dots > i { width: 4px; height: 4px; border-radius: var(--radius-circle); background: var(--event-color); }
 .gm-calendar-month-agenda { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.gm-calendar-month-table { --table-min-width: 46rem; --table-row-height: 2.75rem; --table-heading-height: 2.5rem; --table-cell-padding-block: var(--space-2); --table-cell-padding-inline: var(--space-3); }
+.gm-calendar-month-table td:first-child { min-width: 8rem; font-variant-numeric: tabular-nums; }
+.gm-calendar-month-duration { white-space: nowrap; }
+.gm-calendar-month-table .gm-calendar-status-cancelled .ui-badge { color: var(--event-color); }
+.gm-calendar-month-table td small { display: block; margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .gm-calendar-views { display:flex; flex-wrap:wrap; gap:var(--space-2); }
 .gm-calendar-views .ui-button { min-width: 0; }
 .gm-calendar-page .ui-button:focus-visible, .gm-calendar-page button:focus-visible, .gm-calendar-page a:focus-visible, .gm-calendar-detail button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }

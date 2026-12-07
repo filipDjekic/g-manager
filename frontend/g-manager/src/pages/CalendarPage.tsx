@@ -17,8 +17,9 @@ import { StaffReservationForm } from '../reservations/StaffReservationForm'
 import { businessLocalToInstant, todayInBusinessZone } from '../reservations/dateTime'
 import type { ReservationScope, ReservationStatus } from '../types/reservation.types'
 import { CalendarMonth } from '../calendar/CalendarMonth'
+import { CalendarMonthReservations } from '../calendar/CalendarMonthReservations'
 import { CalendarWeek } from '../calendar/CalendarWeek'
-import { CalendarEvent, CalendarTimeline } from '../calendar/CalendarTimeline'
+import { CalendarTimeline } from '../calendar/CalendarTimeline'
 import { addDays, addMonths, calendarViews, dateLabel, eventsByDay, monthLabel, rangeFor, validDate, type CalendarView } from '../calendar/calendarModel'
 import '../calendar/calendar.css'
 
@@ -34,6 +35,7 @@ export function CalendarPage() {
   const scope: ReservationScope = url.state.scope === 'MANAGEABLE' ? 'MANAGEABLE' : 'ALL'
   const view: CalendarView = Object.hasOwn(calendarViews,url.state.view) ? url.state.view as CalendarView : 'day'
   const anchor = validDate(url.state.date) ? url.state.date : defaults.date
+  const [monthPageSize, setMonthPageSize] = useState(5)
   const [createOpen,setCreateOpen] = useState(false)
   const [moreFilters,setMoreFilters] = useState(!!url.state.customerId), [message,setMessage] = useState('')
   const [createStart, setCreateStart] = useState<string>()
@@ -139,8 +141,11 @@ export function CalendarPage() {
             onOpen={openReservation} onDay={date => setUrl({ date, view: 'day' })}
             onCreate={canCreate ? (instant, event) => { returnFocus.current=event.currentTarget; setCreateStart(instant); setCreateOpen(true) } : undefined} />
         </>
-        : <><CalendarMonth month={anchor} selected={anchor} byDay={byDay} onSelect={selectDate}/><section className="gm-calendar-month-agenda"><h3>{dateLabel(anchor,true)}</h3>
-          <div>{(byDay[anchor]??[]).map(item=><CalendarEvent key={item.id} item={item} onOpen={openReservation}/>)}</div>{!byDay[anchor]?.length && <p>Nema rezervacija za izabrani dan.</p>}</section></>}
+        : <>
+          <CalendarMonth month={anchor} selected={anchor} byDay={byDay} onSelect={selectDate} />
+          <CalendarMonthReservations key={anchor} date={anchor} reservations={byDay[anchor] ?? []}
+            pageSize={monthPageSize} onPageSizeChange={setMonthPageSize} onOpen={openReservation} />
+        </>}
     </section></div>
     {createOpen&&canCreate&&<StaffReservationForm initial={{ startTime: createStart, employeeId: url.state.employeeId, resourceId: url.state.resourceId, locationId: url.state.locationId, areaId: url.state.areaId }} onClose={()=>setCreateOpen(false)} onCreated={(id,summaryText)=>{setCreateOpen(false);setMessage(summaryText??'Rezervacija je kreirana.');setUrl({reservationId:id});void refresh()}}/>}
     <ReservationDetailsDrawer reservationId={url.state.reservationId||null} onClose={()=>setUrl({reservationId:''})} onChanged={refresh}
