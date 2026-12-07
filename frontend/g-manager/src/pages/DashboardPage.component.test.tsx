@@ -53,33 +53,18 @@ describe('DashboardPage', () => {
       .filter(({ impact }) => impact === 'serious' || impact === 'critical')).toHaveLength(0)
   })
 
-  it('lets an employee act on today work and renders an actionable empty state', async () => {
+  it('shows the employee operations board without loading the removed daily work summary', async () => {
     useAuthStore.setState({ user: authUser('EMPLOYEE'), accessToken: 'employee-token', isInitializing: false })
-    let confirmed = false
-    server.use(
-      http.get('/api/v1/dashboard/today', () => HttpResponse.json({
-        date: '2026-08-11', timezone: 'Europe/Belgrade', workingDayStart: '2026-08-11T06:00:00Z', workingDayEnd: '2026-08-11T14:00:00Z',
-        appointments: confirmed ? [] : [{ id: 'reservation-1', customerName: 'Mila', serviceName: 'Tretman',
-          startTime: '2026-08-11T08:00:00Z', endTime: '2026-08-11T09:00:00Z', status: 'PENDING', version: 0,
-          allowedActions: ['CONFIRMED', 'REJECTED', 'CANCELLED'] }],
-        gaps: [{ startTime: '2026-08-11T06:00:00Z', endTime: '2026-08-11T08:00:00Z' }],
-        unclaimedOrders: [], assignedOrders: [], attentionNotifications: [],
-      })),
-      http.patch('/api/v1/reservations/reservation-1/status', async ({ request }) => {
-        expect((await request.json() as { status: string }).status).toBe('CONFIRMED'); confirmed = true
-        return HttpResponse.json({ id: 'reservation-1', status: 'CONFIRMED', version: 1 })
-      }),
-    )
+    let requests = 0
+    server.use(http.get('/api/v1/dashboard/today', () => {
+      requests += 1
+      return HttpResponse.json({})
+    }))
     renderPage()
 
     expect(await screen.findByRole('heading', { name: 'Radni ekran' })).toBeVisible()
-    await screen.findByText(/Tretman · do 11:00/)
-    expect(screen.getByText(/Tretman · do 11:00/)).toBeVisible()
-    expect(screen.getByText('10:00 · Mila')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Odbij' })).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Potvrdi' }))
-    expect(await screen.findByRole('heading', { name: 'Nema današnjih termina' })).toBeVisible()
-    await userEvent.click(screen.getByText('Ceo dnevni pregled i važni događaji', { selector: 'summary' }))
-    expect(screen.getByText('Nema novih važnih događaja.')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Nema dostupnih stanica' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Dnevni zadaci' })).not.toBeInTheDocument()
+    expect(requests).toBe(0)
   })
 })

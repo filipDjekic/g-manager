@@ -4,7 +4,6 @@ import type { GamingStationCard } from '../types/gamingSession.types'
 import { StationTile } from './GamingStationViews'
 import { needsAttention } from './presentation'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import { GamingPilotHealth } from './GamingPilotHealth'
@@ -26,11 +25,10 @@ it('hides previously healthy server and database values after a failed refresh',
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   server.use(http.get('/api/v1/gaming-operations/health', () => HttpResponse.json({ checkedAt: '2026-11-03T12:00:00Z', backend: 'UP', database: 'UP', financialLedger: 'UP' })))
   render(<QueryClientProvider client={client}><GamingPilotHealth visible /></QueryClientProvider>)
-  await userEvent.click(screen.getByText('Dijagnostika sistema'))
-  await screen.findByText(/Server: U redu/)
+  expect((await screen.findByText('Server')).parentElement).toHaveTextContent('U redu')
   server.use(http.get('/api/v1/gaming-operations/health', () => new HttpResponse(null, { status: 503 })))
   await client.invalidateQueries({ queryKey: ['gaming-pilot-health'] })
   expect(await screen.findByRole('alert')).toHaveTextContent('Stanje servera i baze nije potvrđeno')
-  expect(screen.queryByText(/Server: U redu/)).not.toBeInTheDocument()
+  expect(screen.queryByText('Server')).not.toBeInTheDocument()
   client.clear()
 })

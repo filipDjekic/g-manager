@@ -86,7 +86,7 @@ export function CalendarPage() {
   const move = (direction: number) => setUrl({date: view === 'month' ? addMonths(anchor,direction) : addDays(anchor,direction*(view==='day'?1:7))})
   const selectDate = (date: string) => {if(validDate(date))setUrl({date})}
   const kpis = [
-    {label:'Rezervacije danas',value:summary.error?undefined:summary.data?.todayReservations,kind:'calendar' as const,accent:'blue',hint:'Današnji termini · Europe/Belgrade'},
+    {label:'Rezervacije danas',value:summary.error?undefined:summary.data?.todayReservations,kind:'calendar' as const,accent:'blue',hint:'Europe/Belgrade'},
     {label:'Predstojeće',value:summary.error?undefined:summary.data?.upcomingReservations,kind:'clock' as const,accent:'purple',hint:'Na čekanju i potvrđene · narednih 7 dana'},
     {label:'Zauzete stanice',value:context.error?undefined:context.data?.occupiedStations,kind:'users' as const,accent:'blue',hint:'Aktivne gaming sesije · izabrani resursi'},
     {label:'Otkazane za danas',value:summary.error?undefined:summary.data?.cancelledTodayAppointments,kind:'cancel' as const,accent:'pink',hint:'Otkazane rezervacije za današnje termine'},

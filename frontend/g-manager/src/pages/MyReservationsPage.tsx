@@ -121,7 +121,7 @@ export function MyReservationsPage() {
     <details className="ui-advanced-filters"><summary>Pregled mojih termina</summary>
     <section className="ui-stat-grid gm-my-reservation-kpis" aria-label="Statistika mojih termina" aria-busy={summary.isLoading}>
       <StatCard icon={<CalendarClock />} label="Predstojeći" value={summary.data ? summary.data.upcomingReservations : '-'} description="Budući termini na čekanju ili potvrđeni" />
-      <StatCard label={<>Danas</>} value={<>{summary.data ? summary.data.todayReservations : '-'}</>} icon={<CustomerReservationIcon kind="clock" />} description={<>Današnji termini na čekanju ili potvrđeni</>} />
+      <StatCard label={<>Danas</>} value={<>{summary.data ? summary.data.todayReservations : '-'}</>} icon={<CustomerReservationIcon kind="clock" />} description="Na čekanju ili potvrđene" />
       <StatCard label={<>Završeni</>} value={<>{summary.data ? summary.data.completedReservations : '-'}</>} icon={<CustomerReservationIcon kind="check" />} description={<>Sve završene rezervacije</>} />
     </section>
     {summary.isError && <ErrorState message={customerReservationError(summary.error, 'Statistiku termina nije moguće osvežiti.')} action={<Button variant="secondary" type="button" onClick={() => summary.refetch()}>Pokušaj ponovo</Button>} />}

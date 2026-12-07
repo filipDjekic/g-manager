@@ -21,7 +21,7 @@ export function GamingOverview() {
       <EmptyState title="Gaming stanice još nisu dostupne" description="Proverite konfiguraciju i dodeljene lokacije." action={hasCapability(actor,'STATION_READ') && <Link to="/stations">Pregled stanica</Link>} /> : <>
         <div className="ui-stat-grid operations-metrics">
           <StatCard to="/gaming-sessions?ready=true" label="Slobodne stanice" value={stations.filter((s) => s.allowedActions.includes('START')).length} />
-          <StatCard to="/gaming-sessions?sessions=true" label="Aktivne sesije" value={stations.filter((s) => s.sessionId).length} />
+          <StatCard label="Aktivne sesije" value={stations.filter((s) => s.sessionId).length} />
           <StatCard to="/gaming-sessions?expiring=true" label="Ističe za ≤10 min" value={expiring.length} tone="warning" />
           <StatCard to="/gaming-sessions?attention=true" label="Stanice za proveru" value={attention.length} tone="accent" />
         </div>

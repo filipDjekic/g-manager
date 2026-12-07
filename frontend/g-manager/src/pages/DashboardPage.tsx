@@ -1,10 +1,8 @@
 import { type FormEvent, type ReactNode, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { apiErrorMessage } from '../api/client'
 import { dashboardApi } from '../api/dashboardApi'
 import { orderApi } from '../api/orderApi'
-import { reservationApi } from '../api/reservationApi'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
 import { Badge, Button, EmptyState, ErrorState, Input, Select, Skeleton, PageLayout, Card, Alert, Checkbox } from '../components/ui'
@@ -12,16 +10,14 @@ import { Tabs } from '../components/ui/Tabs'
 import { useToast } from '../components/ui/toastContext'
 import { GamingOperationsWorkspace } from '../gaming/GamingOperationsWorkspace'
 import { GamingOverview } from '../gaming/GamingOverview'
-import { ActionDialog } from '../components/ui/ActionDialog'
 import { useOrderActionConfirmation } from '../order/useOrderActionConfirmation'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { currentBusinessMonth } from '../dashboard/dateRange'
 import { DashboardHeader, DashboardMetricCard, DashboardQuickActions, DashboardSection } from '../dashboard/DashboardComponents'
 import { EmployeeDashboard } from '../dashboard/EmployeeDashboard'
-import { dashboardActionLabels, formatAttentionDetail, formatDashboardDate, formatDashboardMoney } from '../dashboard/presentation'
+import { formatAttentionDetail, formatDashboardDate, formatDashboardMoney } from '../dashboard/presentation'
 import '../dashboard/dashboard.css'
 import type { DashboardAttention, DashboardToday, DashboardTrends, DashboardWidgetPreference, DashboardWorkload } from '../types/dashboard.types'
-import type { ReservationStatus } from '../types/reservation.types'
 import type { OrderStatus } from '../types/order.types'
 import { todayInBusinessZone } from '../reservations/dateTime'
 const DashboardTrendChart = lazy(() => import('../dashboard/DashboardAnalytics').then(module => ({ default: module.DashboardTrendChart })))
@@ -64,9 +60,6 @@ function ManagementDashboardPage() {
   useDirtyGuard(actionBusy || savingPreferences, { pending: actionBusy || savingPreferences })
   const toast = useToast()
   const operationalDate = todayInBusinessZone()
-  const dailyReservations = useQuery({ queryKey: ['dashboard', 'reservation-count', operationalDate],
-    queryFn: () => reservationApi.list({ page: 0, size: 1, from: operationalDate, to: operationalDate }),
-    enabled: management && hasCapability(user, 'RESERVATION_READ_ALL'), refetchInterval: 30000 })
   const initial = useMemo(() => currentBusinessMonth(), [])
   const [from, setFrom] = useState(initial.from); const [to, setTo] = useState(initial.to)
   const [employeeId, setEmployeeId] = useState('')
@@ -77,9 +70,6 @@ function ManagementDashboardPage() {
   const [attention, setAttention] = useState<DashboardAttention | null>(null)
   const [preferences, setPreferences] = useState(defaults)
   const [loading, setLoading] = useState(true); const [error, setError] = useState('')
-  const [reservationAction, setReservationAction] = useState<{
-    id: string; version: number; status: ReservationStatus
-  } | null>(null)
 
   useEffect(() => {
     // Starting the external dashboard request resets its loading state; response writes are asynchronous.
@@ -124,7 +114,6 @@ function ManagementDashboardPage() {
         setAttention(await dashboardApi.attention())
         void dashboardApi.trends(from, to).then(setTrends).catch(cause => setError(apiErrorMessage(cause,'Analitika nije osvežena.')))
         if (view === 'analytics') void dashboardApi.workload(from, to, employeeId || undefined).then(data => { setWorkload(data); if (!employeeId) setEmployeeOptions(data.employees) }).catch(cause => setError(apiErrorMessage(cause,'Opterećenje nije osveženo.')))
-        if (hasCapability(user, 'RESERVATION_READ_ALL')) void dailyReservations.refetch()
       } else if (operational) setToday(await dashboardApi.today())
     } catch (cause) { setError(apiErrorMessage(cause, 'Dashboard nije moguće učitati.')) }
     finally { setLoading(false) }
@@ -181,14 +170,6 @@ function ManagementDashboardPage() {
     finally { setLoading(false) }
   }
 
-  async function changeAppointment(id: string, version: number, status: ReservationStatus, reason?: string) {
-    if (actionInFlight.current) return
-    actionInFlight.current = true; setActionBusy(true)
-    try { await reservationApi.changeStatus({ id, version }, status, reason); setReservationAction(null); await refreshToday() }
-    catch (cause) { setError(apiErrorMessage(cause, 'Termin nije moguće ažurirati.')); throw cause }
-    finally { actionInFlight.current = false; setActionBusy(false) }
-  }
-
   async function changeOrder(id: string, version: number, status: OrderStatus) {
     if (actionInFlight.current) return
     actionInFlight.current = true; setActionBusy(true)
@@ -206,7 +187,7 @@ function ManagementDashboardPage() {
   const headerDescription = management
     ? adminPriority ? 'Stanje igraonice, rezervacije i narudžbine koje zahtevaju vašu pažnju.'
       : 'Poslovni rezultati i gaming operativa na jednom mestu.'
-    : 'Termini, narudžbine i zadaci koji su danas pred vama.'
+    : 'Narudžbine, obaveštenja i dostupni intervali u toku radnog dana.'
   const hasDashboardData = management ? Boolean(attention) : Boolean(today)
 
   if (!management && !operational) return <PageLayout className="g-dashboard">
@@ -231,18 +212,8 @@ function ManagementDashboardPage() {
 
   if (!management && today) return <EmployeeDashboard today={today} busy={actionBusy} refreshing={loading} error={error}
     onRefresh={() => void refreshToday()}
-    onAppointmentAction={(item, action) => action === 'CANCELLED' || action === 'REJECTED'
-      ? setReservationAction({ id: item.id, version: item.version, status: action })
-      : void changeAppointment(item.id, item.version, action).catch(() => {})}
     onOrderAction={(order, action) => orderAction(order, action)}>
     {orderConfirmation.confirmationDialog}
-    <ActionDialog open={Boolean(reservationAction)}
-      title={`${reservationAction ? dashboardActionLabels[reservationAction.status] : ''} termin`}
-      description="Promena će odmah biti sačuvana i evidentirana."
-      confirmLabel={reservationAction ? dashboardActionLabels[reservationAction.status] ?? 'Potvrdi' : 'Potvrdi'}
-      reasonLabel="Razlog" reasonRequired danger loading={actionBusy} onClose={() => setReservationAction(null)}
-      onConfirm={async (reason) => { if (reservationAction && reason) await changeAppointment(
-        reservationAction.id, reservationAction.version, reservationAction.status, reason) }} />
   </EmployeeDashboard>
 
   const operationalItems = (attention?.items ?? []).filter((item) =>
@@ -269,18 +240,8 @@ function ManagementDashboardPage() {
     <DashboardMetricCard label="Završene narudžbine" icon="/orders" tone="success" value={trends?.completedOrders.current ?? '-'}
       detail="U izabranom periodu"><Change value={trends?.completedOrders.percentChange ?? null} /></DashboardMetricCard>
   </>
-  const dailyCard = hasCapability(user, 'RESERVATION_READ_ALL') && <DashboardMetricCard
-    label="Današnje rezervacije" icon="/calendar" value={dailyReservations.data?.totalElements ?? '-'}
-    detail={dailyReservations.error ? 'Dnevni pregled nije osvežen' : 'Današnji termini · svi statusi'}>
-    <Link to={`/reservations?status=&from=${operationalDate}&to=${operationalDate}`}>Pregled termina →</Link>
-    {dailyReservations.error && <Button type="button" variant="secondary" loading={dailyReservations.isFetching}
-      onClick={() => void dailyReservations.refetch()}>Pokušaj ponovo</Button>}
-  </DashboardMetricCard>
-  const unclaimedCard = hasCapability(user, 'ORDER_READ_ALL') && <DashboardMetricCard
-    label="Nepreuzete narudžbine" icon="/orders" tone="warning"
-    value={attention?.items.find((item) => item.key === 'orders-unclaimed')?.count ?? '-'}
-    detail="Primljene narudžbine bez zaposlenog"><Link to="/orders?status=CREATED">Otvori narudžbine →</Link>
-  </DashboardMetricCard>
+  const showPendingReservations = adminPriority && hasCapability(user, 'RESERVATION_READ_ALL')
+  const showOrders = hasCapability(user, 'ORDER_READ_ALL')
 
   return <PageLayout className={`g-dashboard ${adminPriority ? 'dashboard-admin' : 'dashboard-owner'}`} aria-busy={loading || undefined}>
     <DashboardHeader title="Pregled" eyebrow={headerEyebrow} description={headerDescription}
@@ -292,22 +253,24 @@ function ManagementDashboardPage() {
 
     <div className="dashboard-tab-panel" role="tabpanel" id="dashboard-panel-operations"
       aria-labelledby="dashboard-tab-operations" hidden={view !== 'operations'}>
-      {adminPriority ? <div className="ui-stat-grid dashboard-kpis dashboard-kpis--compact" aria-label="Današnja operativa">
-        {dailyCard}
-        {hasCapability(user, 'RESERVATION_READ_ALL') && <DashboardMetricCard label="Rezervacije na čekanju" icon="/waitlist" tone="warning"
+      {(showPendingReservations || showOrders) && <div className="ui-stat-grid dashboard-kpis dashboard-kpis--compact" aria-label="Današnja operativa">
+        {showPendingReservations && <DashboardMetricCard label="Rezervacije na čekanju" icon="/waitlist" tone="warning"
           value={attention?.items.find((item) => item.key === 'pending-today')?.count ?? '-'} detail="Početak termina je danas">
           <Link to={`/reservations?status=PENDING&from=${attention?.date ?? operationalDate}&to=${attention?.date ?? operationalDate}`}>Pregled rezervacija →</Link>
         </DashboardMetricCard>}
-        {unclaimedCard}
-        {hasCapability(user, 'ORDER_READ_ALL') && <DashboardMetricCard label="Narudžbine u obradi" icon="/orders"
+        {showOrders && <DashboardMetricCard label="Nepreuzete narudžbine" icon="/orders" tone="warning"
+          value={attention?.items.find((item) => item.key === 'orders-unclaimed')?.count ?? '-'}
+          detail="Primljene narudžbine bez zaposlenog"><Link to="/orders?status=CREATED">Otvori narudžbine →</Link>
+        </DashboardMetricCard>}
+        {adminPriority && showOrders && <DashboardMetricCard label="Narudžbine u obradi" icon="/orders"
           value={attention?.items.find((item) => item.key === 'orders-in-progress')?.count ?? '-'} detail="Sve trenutno aktivne narudžbine">
           <Link to="/orders?status=IN_PROGRESS">Pregled narudžbina →</Link>
         </DashboardMetricCard>}
-      </div> : <div className="ui-stat-grid dashboard-kpis dashboard-kpis--compact" aria-label="Današnja operativa">{dailyCard}{unclaimedCard}</div>}
+      </div>}
       {hasCapability(user, 'GAMING_SESSION_READ') && <div className="dashboard-gaming"><GamingOverview /></div>}
       <DashboardSection title={adminPriority ? 'Zahteva pažnju · današnja operativa' : 'Zahteva pažnju'} icon="/notification-preferences"
         description={attention && `Pregled za ${formatDashboardDate(attention.date)} · ${attention.timezone}. Narudžbine obuhvataju sve aktivne stavke.`}>
-        {!flaggedItems.length ? <EmptyState title="Nema operativnih upozorenja" description="Pregledajte gaming stanje i današnje termine." /> :
+        {!flaggedItems.length ? <EmptyState title="Nema operativnih upozorenja" /> :
           <div className="dashboard-attention-grid">{flaggedItems.map((item) => <article key={item.key}
             className={`dashboard-attention dashboard-attention--${item.severity}`}>
             <div className="dashboard-attention-heading"><Badge tone={item.severity === 'critical' ? 'danger' : item.severity === 'warning' ? 'warning' : 'info'}>

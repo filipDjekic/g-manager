@@ -134,7 +134,7 @@ export function ReservationsPage() {
   const metrics = summary.error ? undefined : summary.data
   const kpis = [
     { label: 'Rezervacije danas', value: metrics?.todayReservations, icon: 'calendar' as const, tone: 'blue',
-      hint: metrics ? calendarDate(metrics.today) : 'Današnji termini' },
+      hint: metrics ? calendarDate(metrics.today) : undefined },
     { label: 'Predstojeće rezervacije', value: metrics?.upcomingReservations, icon: 'clock' as const, tone: 'violet',
       hint: metrics ? `Narednih 7 dana · do ${calendarDate(metrics.upcomingThrough)}` : 'Narednih 7 dana' },
     { label: 'Klijenti', value: metrics?.uniqueCustomers, icon: 'users' as const, tone: 'blue',
@@ -148,7 +148,7 @@ export function ReservationsPage() {
     <PageHeader title="Rezervacije" description={<>Upravljanje terminima, rezervacijama i dostupnošću resursa.</>} icon={<ReservationIcon />} actions={<><Button className="reservations-create-button" onClick={() => setCreateOpen(true)}><span aria-hidden="true">+</span> Nova rezervacija</Button></>} />
     <details className="ui-advanced-filters"><summary>Statistika rezervacija</summary>
     <section className="ui-stat-grid reservations-kpis" aria-label="Statistika rezervacija" aria-busy={summary.isFetching}>
-      {kpis.map(kpi => <StatCard label={<>{kpi.label}</>} value={summary.isLoading ? <Skeleton lines={1} label={`Učitavanje: ${kpi.label}`} /> : <>{kpi.value?.toLocaleString('sr-Latn-RS') ?? '-'}</>} icon={<ReservationIcon kind={kpi.icon} />} description={<>{kpi.hint}</>} tone={kpi.tone} key={kpi.label} />)}
+      {kpis.map(kpi => <StatCard label={<>{kpi.label}</>} value={summary.isLoading ? <Skeleton lines={1} label={`Učitavanje: ${kpi.label}`} /> : <>{kpi.value?.toLocaleString('sr-Latn-RS') ?? '-'}</>} icon={<ReservationIcon kind={kpi.icon} />} description={kpi.hint} tone={kpi.tone} key={kpi.label} />)}
     </section>
     <p className="reservations-statistics-note">Statistika po opsegu, pretrazi, lokaciji, resursu, zaposlenom i klijentu; sve statusne kategorije.
       {metrics && ` Poslovna vremenska zona: ${metrics.timezone}.`}</p>

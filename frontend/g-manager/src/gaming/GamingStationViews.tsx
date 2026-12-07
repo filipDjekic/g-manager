@@ -1,10 +1,10 @@
 import { gamingTimeApi } from '../api/gamingTimeApi'
 import { useFinancialCommand } from './useFinancialCommand'
 import { StationFinanceActions } from './StationFinanceActions'
-import { memo } from 'react'
+import { memo, useRef, type RefObject } from 'react'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
-import { Badge, Button, TableShell, Card } from '../components/ui'
+import { Badge, Button, TableShell, Card, Drawer } from '../components/ui'
 import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { GamingStationCard } from '../types/gamingSession.types'
 import { enforcementLabels, remaining, stationLabels, stationTones } from './presentation'
@@ -38,7 +38,6 @@ function StationActions({ station, disabled, handlers, variant = 'panel' }: {
   const actor = useAuthStore((state) => state.user)
   const assignmentCommand = useFinancialCommand()
   const permit = (action: Parameters<typeof permitsStationAction>[2]) => permitsStationAction(actor, station, action)
-  const compact = variant !== 'panel'
   const additional = <>
     {permit('EXTEND') && <>
       <Button type="button" variant="secondary" disabled={disabled} onClick={() => handlers.onExtend(station, 60)}>+60 min</Button>
@@ -47,8 +46,7 @@ function StationActions({ station, disabled, handlers, variant = 'panel' }: {
     {hasCapability(actor, 'GAMING_SESSION_READ') && <Button type="button" variant="secondary" onClick={() => handlers.onHistory(station)}>Detalji i istorija</Button>}
   </>
   if (variant === 'card' && !permit('START') && !permit('EXTEND') && !permit('TERMINATE') && !permit('CANCEL_ASSIGNMENT')) return null
-  return <div className={`ops-station-actions${compact ? ' ops-station-actions--compact' : ''}`}
-    onClick={event => event.stopPropagation()}>
+  return <div className="ops-station-actions" onClick={event => event.stopPropagation()}>
     {assignmentCommand.feedback}
     {permit('CANCEL_ASSIGNMENT') && station.assignmentId && <Button variant="secondary" disabled={disabled || assignmentCommand.locked} onClick={() => { const id=station.assignmentId!; void assignmentCommand.run(key => gamingTimeApi.cancel(id,key)) }}>Otkaži dodelu</Button>}
     {permit('START') && <Button variant="primary" type="button" disabled={disabled} onClick={() => handlers.onStart(station)}>Dodeli računar</Button>}
@@ -85,18 +83,19 @@ function StationWarnings({ station, compact = false }: { station: GamingStationC
 
 export const StationTile = memo(function StationTile({ station, seconds, selected, disabled, onSelect, handlers }: {
   station: GamingStationCard; seconds: number; selected: boolean; disabled: boolean
-  onSelect: (station: GamingStationCard) => void; handlers: StationActionHandlers
+  onSelect: (station: GamingStationCard, opener: HTMLButtonElement | null) => void; handlers: StationActionHandlers
 }) {
+  const opener = useRef<HTMLButtonElement>(null)
   const connectivity = stationConnection(station)
   const expiring = !!station.sessionId && seconds <= 600
   const connectionLabel = connectivity.tone === 'success' ? 'Povezan' : connectivity.tone === 'danger' ? 'Veza nepoznata' : connectivity.label
   return <Card as="article" id={`station-${station.resourceId}`}
     className={`ops-station ops-station--${station.status.toLowerCase().replace('_', '-')}${selected ? ' ops-station--selected' : ''}${expiring ? ' ops-station--expiring' : ''}`}
-    onClick={(event) => { if (!(event.target as Element).closest('button, a')) onSelect(station) }}>
+    onClick={(event) => { if (!(event.target as Element).closest('button, a')) onSelect(station, opener.current) }}>
     <header className="ops-station-header">
       <span className="ops-monitor"><GamingOperationsIcon /></span>
-      <h3><Button variant="ghost" type="button" className="ops-station-select" aria-pressed={selected}
-        aria-controls={selected ? 'ops-selected-station' : undefined} aria-label={`Pregled stanice ${station.resourceName}`} onClick={() => onSelect(station)}>
+      <h3><Button ref={opener} variant="ghost" type="button" className="ops-station-select" aria-haspopup="dialog"
+        aria-label={`Pregled stanice ${station.resourceName}`} onClick={event => onSelect(station, event.currentTarget)}>
         {station.resourceName}
       </Button></h3>
     </header>
@@ -115,43 +114,65 @@ export const StationTile = memo(function StationTile({ station, seconds, selecte
   </Card>
 })
 
-export function StationDetailsPanel({ station, now, disabled, handlers, outsidePage }: {
+export function StationDetailsDrawer({ station, now, disabled, handlers, outsidePage, onClose, returnFocusRef }: {
   station: GamingStationCard; now: number; disabled: boolean; handlers: StationActionHandlers; outsidePage?: boolean
+  onClose: () => void; returnFocusRef: RefObject<HTMLButtonElement | null>
 }) {
   const connectivity = stationConnection(station)
   const seconds = stationSeconds(station, now)
-  return <aside id="ops-selected-station" className="ui-card ops-detail-panel" aria-labelledby="ops-detail-title">
-    <div className="ops-section-heading"><div><p className="eyebrow">Kontrolni panel</p><h2 id="ops-detail-title">Detalji stanice</h2></div><GamingOperationsIcon /></div>
-    <div className="ops-detail-identity"><span className="ops-detail-monitor"><GamingOperationsIcon /></span>
-      <h3>{station.resourceName}</h3><span>{station.resourceCode}</span><Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge></div>
-    {outsidePage && <p className="ops-detail-note">Izabrana stanica nije u trenutnom prikazu kartica.</p>}
-    {station.sessionId ? <div className="ops-detail-countdown"><span className="ops-timer-label">Preostalo vreme</span>
-      <strong className={`ops-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`} aria-label={`Preostalo vreme ${remaining(seconds)}`}>{stationTimer(seconds)}</strong></div> :
-      <p className={`ops-station-message${station.status === 'LOCK_PENDING' || station.status === 'EXPIRED' ? ' ops-text-warning' : station.status === 'OFFLINE' ? ' ops-text-danger' : ''}`}>{stationMessage(station)}</p>}
-    <details className="ui-advanced-filters"><summary>Tehnički podaci i istorija komande</summary><dl className="ops-detail-list">
-      {station.sessionId && <><div><dt>Klijent</dt><dd>{station.customerDisplayName ?? 'Klijent'}</dd></div>
-        <div><dt>Početak</dt><dd>{station.startedAt ? <time dateTime={station.startedAt}>{formatBusinessDateTime(station.startedAt)}</time> : '-'}</dd></div>
-        <div><dt>Planirani kraj</dt><dd>{station.endsAt ? <time dateTime={station.endsAt}>{formatBusinessDateTime(station.endsAt)}</time> : '-'}</dd></div></>}
-      <div><dt>Lokacija</dt><dd>{station.locationName ?? '-'}{station.areaName && ` / ${station.areaName}`}</dd></div>
-      <div><dt>Aplikacioni profil</dt><dd>{station.applicationProfileName ?? 'Nije podešen'}</dd></div>
-      <div><dt>Gaming Client</dt><dd><Badge tone={connectivity.tone}>{connectivity.label}</Badge></dd></div>
-      <div><dt>Client / verzija</dt><dd>{station.clientVersion ?? 'Nije prijavljen'}</dd></div>
-      <div><dt>Poslednji update status</dt><dd>{station.updateStatus ?? 'Nema podataka'}{station.staleHeartbeat && ' (zastareo heartbeat)'}</dd></div>
-      <div><dt>Heartbeat</dt><dd>{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt)}</time> : 'Nema heartbeat-a'}</dd></div>
-      <div><dt>Enforcement</dt><dd>{enforcementLabels[station.enforcementStatus]}</dd></div>
-      <div><dt>Poslednji lock ACK</dt><dd>{station.lastLockAckAt ? formatBusinessDateTime(station.lastLockAckAt) : 'Nema potvrde'}</dd></div>
-      <div><dt>Poslednja komanda</dt><dd>{station.commandType ?? 'Nema komandi'}{station.commandSequence ? ` #${station.commandSequence}` : ''}
-        {station.commandSequence ? station.commandAcknowledgedAt ? ' · Potvrđena' : ' · Čeka potvrdu' : ''}</dd></div>
-    </dl></details>
-    <StationWarnings station={station} />
+  const footer = <div className="ops-detail-actions">
+    <StationActions station={station} disabled={disabled} handlers={handlers} />
     <StationFinanceActions station={station} />
-    <div className="ops-detail-actions"><StationActions station={station} disabled={disabled} handlers={handlers} /></div>
-  </aside>
+  </div>
+  return <Drawer open size="wide" title="Detalji računara" className="gaming-ops-page ops-detail-drawer"
+    onClose={onClose} returnFocusRef={returnFocusRef} footer={footer}>
+    <div className="ops-detail-content">
+      <div className="ops-detail-identity">
+        <span className="ops-monitor"><GamingOperationsIcon /></span>
+        <div><h3>{station.resourceName}</h3><small>{station.resourceCode}</small></div>
+        <Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge>
+      </div>
+      {outsidePage && <p className="ops-detail-note">Izabrana stanica nije na trenutnoj stranici rezultata.</p>}
+      {station.sessionId ? <section className="ops-detail-section">
+        <h3><GamingOperationsIcon kind="clock" /> Sesija</h3>
+        <div className="ops-detail-countdown"><span className="ops-timer-label">Preostalo vreme</span>
+          <strong role="timer" className={`ops-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`} aria-label={`Preostalo vreme ${remaining(seconds)}`}>{stationTimer(seconds)}</strong>
+        </div>
+        <dl className="ops-detail-list">
+          <div><dt>Klijent</dt><dd>{station.customerDisplayName ?? 'Klijent'}</dd></div>
+          <div><dt>Početak</dt><dd>{station.startedAt ? <time dateTime={station.startedAt}>{formatBusinessDateTime(station.startedAt)}</time> : '—'}</dd></div>
+          <div><dt>Planirani kraj</dt><dd>{station.endsAt ? <time dateTime={station.endsAt}>{formatBusinessDateTime(station.endsAt)}</time> : '—'}</dd></div>
+        </dl>
+      </section> :
+        <p className={`ops-station-message${station.status === 'LOCK_PENDING' || station.status === 'EXPIRED' ? ' ops-text-warning' : station.status === 'OFFLINE' ? ' ops-text-danger' : ''}`}>{stationMessage(station)}</p>}
+      <StationWarnings station={station} />
+      <section className="ops-detail-section">
+        <h3><GamingOperationsIcon /> Stanica</h3>
+        <dl className="ops-detail-list">
+          <div><dt>Lokacija</dt><dd>{station.locationName ?? '—'}{station.areaName && ` / ${station.areaName}`}</dd></div>
+          <div><dt>Aplikacioni profil</dt><dd>{station.applicationProfileName ?? 'Nije podešen'}</dd></div>
+        </dl>
+      </section>
+      <section className="ops-detail-section">
+        <h3><GamingOperationsIcon kind="connection" /> Gaming Client i komande</h3>
+        <dl className="ops-detail-list">
+          <div><dt>Veza</dt><dd><Badge tone={connectivity.tone}>{connectivity.label}</Badge></dd></div>
+          <div><dt>Verzija klijenta</dt><dd>{station.clientVersion ?? 'Nije prijavljen'}</dd></div>
+          <div><dt>Poslednje ažuriranje</dt><dd>{station.updateStatus ?? 'Nema podataka'}{station.staleHeartbeat && ' (zastareo heartbeat)'}</dd></div>
+          <div><dt>Heartbeat</dt><dd>{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt)}</time> : 'Nema heartbeat-a'}</dd></div>
+          <div><dt>Enforcement</dt><dd>{enforcementLabels[station.enforcementStatus]}</dd></div>
+          <div><dt>Poslednja potvrda zaključavanja</dt><dd>{station.lastLockAckAt ? formatBusinessDateTime(station.lastLockAckAt) : 'Nema potvrde'}</dd></div>
+          <div><dt>Poslednja komanda</dt><dd>{station.commandType ?? 'Nema komandi'}{station.commandSequence ? ` #${station.commandSequence}` : ''}
+            {station.commandSequence ? station.commandAcknowledgedAt ? ' · Potvrđena' : ' · Čeka potvrdu' : ''}</dd></div>
+        </dl>
+      </section>
+    </div>
+  </Drawer>
 }
 
 export function GamingSessionsTable({ stations, selectedId, now, onSelect }: {
   stations: GamingStationCard[]; selectedId: string; now: number
-  onSelect: (station: GamingStationCard) => void
+  onSelect: (station: GamingStationCard, opener: HTMLButtonElement) => void
 }) {
   return <TableShell label="Računari i sesije"><table className="ui-data-table ops-session-table">
     <caption className="ops-sr-only">Trenutno operativno stanje računara</caption>
@@ -160,12 +181,13 @@ export function GamingSessionsTable({ stations, selectedId, now, onSelect }: {
     <tbody>{stations.map((station) => {
       const seconds = stationSeconds(station, now)
       return <tr key={station.resourceId} className={selectedId === station.resourceId ? 'ops-session-row--selected' : undefined}>
-        <th scope="row"><Button variant="ghost" type="button" className="ops-table-select" aria-pressed={selectedId === station.resourceId}
-          aria-label={`Pregled stanice ${station.resourceName}`} onClick={() => onSelect(station)}><GamingOperationsIcon /><span>{station.resourceName}<small>{station.resourceCode}</small></span></Button></th>
+        <th scope="row"><Button variant="ghost" type="button" className="ops-table-select" aria-haspopup="dialog"
+          aria-label={`Pregled stanice ${station.resourceName}`} onClick={event => onSelect(station, event.currentTarget)}><GamingOperationsIcon /><span>{station.resourceName}<small>{station.resourceCode}</small></span></Button></th>
         <td>{station.customerDisplayName ?? (station.sessionId ? 'Klijent' : 'Bez sesije')}</td><td>{station.locationName ?? '-'}</td>
         <td>{station.startedAt ? <time dateTime={station.startedAt}>{formatBusinessDateTime(station.startedAt)}</time> : '-'}</td>
         <td>{station.endsAt ? <time dateTime={station.endsAt}>{formatBusinessDateTime(station.endsAt)}</time> : '-'}</td>
-        <td><strong className={`ops-table-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`}>{station.sessionId ? stationTimer(seconds) : '-'}</strong></td>
+        <td><strong role={station.sessionId ? 'timer' : undefined} className={`ops-table-timer${seconds <= 600 ? ' ops-timer--warning' : ''}`}
+          aria-label={station.sessionId ? `Preostalo vreme ${remaining(seconds)}` : undefined}>{station.sessionId ? stationTimer(seconds) : '-'}</strong></td>
         <td><Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge>
           {!!station.commandSequence && !station.commandAcknowledgedAt && <small>Komanda čeka potvrdu</small>}
           {station.staleHeartbeat && <small className="ops-text-danger">Heartbeat zastareo</small>}</td>

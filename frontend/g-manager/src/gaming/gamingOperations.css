@@ -1,24 +1,8 @@
-.gaming-ops-page > *, .gaming-ops-page .ops-workspace > * { min-width: 0; }
-.gaming-ops-page .ops-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.gaming-ops-page .ops-new-session > span { font-size: var(--font-size-xl); font-weight: var(--font-weight-normal); line-height: 1; }
-.gaming-ops-page .ops-live-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--font-size-xs); }
-.gaming-ops-page .ops-live-status > a { margin-inline-start: auto; text-decoration: none; }
-.gaming-ops-page .ops-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.gaming-ops-page .ops-alerts > span { color: var(--color-text-muted); font-size: var(--font-size-xs); }
-.gaming-ops-page .ops-alert { display: inline-flex; align-items: center; }
-.gaming-ops-page .ops-alert svg { width: 1rem; height: 1rem; }
-.gaming-ops-page .ops-alert > strong { padding-inline-start: var(--space-2); font-variant-numeric: tabular-nums; }
-.gaming-ops-page .ops-alert--danger { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 30%, var(--color-border)); background: var(--color-danger-bg); }
+.gaming-ops-page > * { min-width: 0; }
 .gaming-ops-page .ops-filters { display: grid; }
-.gaming-ops-page .ops-primary-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-border); }
-.gaming-ops-page .ops-primary-filters > button { display: flex; align-items: center; }
-.gaming-ops-page .ops-primary-filters > button > span { padding: var(--space-half) var(--space-2); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .gaming-ops-page .ops-filter-fields { display: grid; grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
 .gaming-ops-page .ops-filter-fields label { min-width: 0; }
-.gaming-ops-page .ops-filter-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
-.gaming-ops-page .ops-filter-options > .ui-button { margin-inline-start: auto; }
 .gaming-ops-page .ops-focused-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.gaming-ops-page .ops-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-5); }
 .gaming-ops-page .ops-stations { display: grid; gap: var(--space-4); min-width: 0; container-type: inline-size; }
 .gaming-ops-page .ops-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .gaming-ops-page .ops-section-heading h2 { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
@@ -44,7 +28,7 @@
 .gaming-ops-page .ops-timer-label { color: var(--color-text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-normal); }
 .gaming-ops-page .ops-timer { display: block; color: var(--color-primary); font-family: var(--font-mono); font-size: var(--font-size-timer); font-weight: var(--font-weight-semibold); line-height: 1.25; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
 .gaming-ops-page .ops-timer--warning { color: var(--color-warning); }
-.gaming-ops-page .ops-station-message { margin: 0; min-height: 4.5rem; color: var(--color-text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
+.gaming-ops-page .ops-station-message { margin: 0; color: var(--color-text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
 .gaming-ops-page .ops-station-signals { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .gaming-ops-page .ops-station-connection { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .gaming-ops-page .ops-station-connection--success { color: var(--color-success); }
@@ -53,20 +37,36 @@
 .gaming-ops-page .ops-station-warning--danger { color: var(--color-danger); border-color: var(--color-danger); background: var(--color-danger-bg); }
 .gaming-ops-page .ops-station-actions { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-2); }
 .gaming-ops-page .ops-station-actions .ui-button { min-width: 0; }
-.gaming-ops-page .ops-detail-panel { position: sticky; top: calc(var(--topbar-height) + var(--space-4)); gap: var(--space-4); padding: var(--space-5); border-top-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border)); }
-.gaming-ops-page .ops-detail-panel .eyebrow { margin-bottom: var(--space-2); font-size: var(--font-size-xs); }
-.gaming-ops-page .ops-detail-identity { display: grid; justify-items: center; gap: var(--space-2); text-align: center; padding-block: var(--space-2); }
-.gaming-ops-page .ops-detail-monitor { display: grid; place-items: center; width: 4.5rem; height: 4.5rem; margin-bottom: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-lg); color: var(--color-primary); background: var(--color-primary-bg); }
-.gaming-ops-page .ops-detail-monitor svg { width: 2.75rem; height: 2.75rem; }
-.gaming-ops-page .ops-detail-identity h3 { margin: 0; font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
-.gaming-ops-page .ops-detail-note { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-text-muted); background: var(--color-bg); font-size: var(--font-size-xs); }
-.gaming-ops-page .ops-detail-countdown { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); text-align: center; }
-.gaming-ops-page .ops-detail-countdown .ops-timer { font-size: var(--font-size-timer-large); }
-.gaming-ops-page .ops-detail-list { display: grid; gap: var(--space-3); margin: 0; }
-.gaming-ops-page .ops-detail-list > div { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); font-size: var(--font-size-xs); }
-.gaming-ops-page .ops-detail-list dt { color: var(--color-text-muted); }
-.gaming-ops-page .ops-detail-list dd { margin: 0; color: var(--color-text); text-align: end; overflow-wrap: anywhere; }
-.gaming-ops-page .ops-detail-actions .ui-button { flex: 1 1 auto; }
+.ops-detail-content { display: grid; gap: var(--space-4); min-width: 0; }
+.gaming-ops-page .ops-detail-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.ops-detail-identity > div { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.ops-detail-identity h3 { margin: 0; font-size: var(--font-size-md); }
+.ops-detail-identity small, .ops-detail-note { color: var(--color-text-muted); font-size: var(--font-size-xs); }
+.ops-detail-content > p { margin: 0; }
+.ops-detail-section { display: grid; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.ops-detail-section h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--font-size-sm); }
+.ops-detail-section h3 svg { width: var(--icon-size); height: var(--icon-size); color: var(--color-primary); flex-shrink: 0; }
+.ops-detail-countdown { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-primary-bg); }
+.ops-detail-list { display: grid; gap: var(--space-2); margin: 0; font-size: var(--font-size-sm); }
+.ops-detail-list > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-3); }
+.ops-detail-list dt { color: var(--color-text-muted); }
+.ops-detail-list dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
+.ops-detail-drawer .ui-dialog-footer { max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain; }
+.ops-detail-actions { width: 100%; display: grid; gap: var(--space-2); }
+.ops-detail-actions > :empty { display: none; }
+.ops-detail-actions > :is(.ui-actions, .ops-station-actions) { justify-content: flex-end; }
+.gaming-ops-page .ops-diagnostics[data-tone='danger'] { border-inline-start: 3px solid var(--color-danger); }
+.gaming-ops-page .ops-diagnostics[data-tone='warning'] { border-inline-start: 3px solid var(--color-warning); }
+.ops-diagnostics-title, .ops-diagnostics-status { display: inline-flex; align-items: center; gap: var(--space-2); vertical-align: middle; }
+.ops-diagnostics-title { font-size: var(--font-size-md); color: var(--color-text); }
+.ops-diagnostics-title svg { width: var(--icon-size); height: var(--icon-size); color: var(--color-primary); }
+.ops-diagnostics[data-tone='danger'] .ops-diagnostics-title svg { color: var(--color-danger); }
+.ops-diagnostics[data-tone='warning'] .ops-diagnostics-title svg { color: var(--color-warning); }
+.ops-diagnostics-status { margin-inline-start: var(--space-2); }
+.ops-diagnostics-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-2); margin: 0; }
+.ops-diagnostics-checks > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-sm); }
+.ops-diagnostics-checks dd { margin: 0; }
+.ops-diagnostics-time { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .gaming-ops-page .ops-session-table { width: 100%; min-width: 70rem; table-layout: fixed; border-collapse: collapse; }
 .gaming-ops-page .ops-session-table td > small { margin-top: var(--space-2); }
 .gaming-ops-page .ops-table-select { display: flex; align-items: center; min-width: 7.5rem; text-align: start; }
@@ -89,36 +89,7 @@
 @media (max-width: 1250px) {
   .gaming-ops-page .ops-filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 1100px) {
-  .gaming-ops-page .ops-workspace { grid-template-columns: minmax(0, 1fr); }
-.gaming-ops-page .ops-detail-panel { position: static; }
-.gaming-ops-page .ops-detail-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); }
-.gaming-ops-page .ops-detail-identity { padding: 0; }
-}
 @media (max-width: 620px) {
-  .gaming-ops-page .ops-header-actions { width: 100%; }
-.gaming-ops-page .ops-header-actions > .ui-button { flex: 1; }
-.gaming-ops-page .ops-detail-panel { padding: var(--space-4); }
-.gaming-ops-page .ops-alerts > span { flex-basis: 100%; }
-.gaming-ops-page .ops-filter-fields, .gaming-ops-page .ops-station-grid, .gaming-ops-page .ops-detail-list { grid-template-columns: minmax(0, 1fr); }
-.gaming-ops-page .ops-filter-options > .ui-button { margin-inline-start: 0; }
-.gaming-ops-page .ops-alert { min-height: 2.75rem; }
-.gaming-ops-page .ops-station-actions .ui-button { flex: 1 1 auto; }
+  .gaming-ops-page .ops-filter-fields, .gaming-ops-page .ops-station-grid { grid-template-columns: minmax(0, 1fr); }
+  .gaming-ops-page .ops-station-actions .ui-button, .ops-detail-actions .ui-button { flex: 1 1 auto; }
 }
-@media (max-width: 380px) {
-  .gaming-ops-page .ops-primary-filters > button { flex: 1 1 auto; }
-}
-
-.gaming-ops-page .ops-workspace.has-selection { grid-template-columns:minmax(0,1fr) minmax(20rem,24rem); }
-.gaming-ops-page .ops-primary-filters { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:end; }
-.gaming-ops-page .ops-primary-filters > label { flex:1 1 12rem; }
-.gaming-ops-page .ops-primary-filters > .ops-search { flex:2 1 17rem; }
-.ops-day-summary { display:grid; gap:var(--space-4); }
-.workday-summary { display: grid; gap: var(--section-gap); }
-.workday-summary > p, .workday-summary > .ui-alert > p { margin: 0; }
-.ops-day-summary header { display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); }
-.ops-day-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:var(--space-4); }
-.ops-day-columns article { padding:var(--space-3); border-bottom:1px solid var(--color-border); display:grid; gap:var(--space-2); }
-.ops-day-columns h3 { margin:0; font-size:var(--font-size-md); }
-.ops-day-columns small { color:var(--color-text-muted); }
-.ui-drawer .ops-detail-panel { position:static; padding:0; border:0; box-shadow:none; }
