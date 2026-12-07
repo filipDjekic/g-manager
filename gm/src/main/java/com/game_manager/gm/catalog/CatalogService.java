@@ -276,6 +276,15 @@ public class CatalogService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.List<CatalogItemResponse> orderableProducts() {
+        var filter = CatalogSpecifications.notDeleted()
+                .and(CatalogSpecifications.hasType(ItemType.PRODUCT))
+                .and(CatalogSpecifications.isActive(true));
+        return catalogRepository.findAll(filter, org.springframework.data.domain.Sort.by("name", "id"))
+                .stream().map(CatalogItemResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
     public CatalogReference getReference(UUID id) {
         CatalogItem item = requireItem(id);
         return new CatalogReference(item.getId(), item.getName(), item.getDurationMinutes(), item.isRequiresResource());

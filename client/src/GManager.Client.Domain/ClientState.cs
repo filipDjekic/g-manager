@@ -11,7 +11,13 @@ public sealed record ClientViewState(ClientMode Mode,string Connectivity,string 
  public ClientViewState Welcome(string name)=>this with{Mode=ClientMode.Active,SessionState=GamingClientState.ACTIVE,Heading=$"Welcome, {name}",CustomerName=name};
  public ClientViewState Disconnected()=>this with{Mode=ClientMode.Offline,Connectivity="Server nije dostupan",Heading="Veza sa serverom je prekinuta"};
 }
-public sealed record LocalRequest(string Type,string RequestId,string? Email=null,string? Password=null,Guid? SessionId=null,string? ApplicationCode=null);
+public sealed record LocalRequest(string Type,string RequestId,string? Email=null,string? Password=null,Guid? SessionId=null,
+    string? ApplicationCode=null,IReadOnlyList<ClientOrderItem>? OrderItems=null,decimal? ExpectedOrderTotal=null);
 public sealed record ClientApplication(string Code,string Name,string Type);
 public sealed record ClientLaunch(string ExecutablePath,string? Arguments);
-public sealed record LocalResponse(bool Success,string? Error,ClientViewState State,IReadOnlyList<ClientApplication>? Applications=null,IReadOnlyList<ClientLaunch>? Launches=null);
+public sealed record ClientOrderProduct(Guid Id,string Name,decimal Price);
+public sealed record ClientOrderItem(Guid ProductId,int Quantity);
+public sealed record ClientOrderReceipt(Guid Id,decimal TotalPrice);
+public sealed record LocalResponse(bool Success,string? Error,ClientViewState State,IReadOnlyList<ClientApplication>? Applications=null,
+    IReadOnlyList<ClientLaunch>? Launches=null,IReadOnlyList<ClientOrderProduct>? OrderProducts=null,
+    ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false);

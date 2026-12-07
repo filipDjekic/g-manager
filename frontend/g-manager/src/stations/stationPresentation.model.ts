@@ -14,7 +14,7 @@ export function isNewerClientVersion(available?: string, installed?: string) {
   }
   return false
 }
-export type StationTab = 'OVERVIEW' | 'CONFIGURATION' | 'APPLICATIONS' | 'HISTORY'
+export type StationTab = 'OVERVIEW' | 'CONFIGURATION' | 'APPLICATIONS' | 'PREPARATION' | 'HISTORY'
 export const applicationTypeLabels = { GAME: 'Igra', LAUNCHER: 'Pokretač', HELPER: 'Pomoćna aplikacija' }
 export const operationalLabels = { AVAILABLE: 'Dostupna', MAINTENANCE: 'Održavanje', RETIRED: 'Van upotrebe' }
 export function stationStatus(station: StationView) {

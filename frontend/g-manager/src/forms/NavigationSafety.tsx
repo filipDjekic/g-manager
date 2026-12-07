@@ -1,7 +1,7 @@
 import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { useBlocker } from 'react-router-dom'
 import { useAuthStore } from '../auth/authStore'
-import { subscribeUnsavedWork, unsavedWorkState } from './useDirtyGuard'
+import { hasUnsavedContextChanges, subscribeUnsavedWork, unsavedWorkState } from './useDirtyGuard'
 
 const ConfirmDialog = lazy(() => import('../components/ui/ConfirmDialog').then(module => ({ default: module.ConfirmDialog })))
 
@@ -12,7 +12,7 @@ export function NavigationSafety() {
     const currentWork = unsavedWorkState()
     const pathChanged = currentLocation.pathname !== nextLocation.pathname
     const contextChanged = currentLocation.search !== nextLocation.search || currentLocation.hash !== nextLocation.hash
-    return !!user && currentWork !== 'clean' && (pathChanged || contextChanged && currentWork !== 'dirty')
+    return !!user && currentWork !== 'clean' && (pathChanged || contextChanged && (currentWork !== 'dirty' || hasUnsavedContextChanges()))
   })
   if (blocker.state !== 'blocked') return null
   return <Suspense fallback={null}><ConfirmDialog open

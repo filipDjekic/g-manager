@@ -6,6 +6,9 @@ import com.game_manager.gm.common.search.SearchResourceType;
 import com.game_manager.gm.common.search.SearchSource;
 import com.game_manager.gm.common.security.AuthenticatedUser;
 import com.game_manager.gm.common.security.CurrentUserProvider;
+import com.game_manager.gm.common.security.Permission;
+import com.game_manager.gm.common.security.Role;
+import com.game_manager.gm.common.security.RolePermissions;
 import com.game_manager.gm.common.web.NavigationActionResponse;
 import com.game_manager.gm.events.OutboxConsumer;
 import com.game_manager.gm.events.OutboxMessage;
@@ -16,6 +19,7 @@ import com.game_manager.gm.user.UserService;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.data.domain.PageRequest;
@@ -37,6 +41,7 @@ public class NotificationService implements OutboxConsumer {
     private final CurrentUserProvider currentUser; private final NotificationTemplateRenderer renderer; private final NotificationRealtimeHub realtime;
     private final Map<SearchResourceType, SearchSource> searchSources=new EnumMap<>(SearchResourceType.class);
     private final ObjectMapper mapper; private final Clock clock; private final MeterRegistry metrics; private final GManagerProperties.Notifications config;
+    private final DateTimeFormatter reservationDateTime;
 
     public NotificationService(NotificationRepository notifications,NotificationPreferenceRepository preferences,
             NotificationTemplateRepository templates,NotificationDeliveryRepository deliveries,ReservationService reservationService,
@@ -44,14 +49,18 @@ public class NotificationService implements OutboxConsumer {
             NotificationRealtimeHub realtime,List<SearchSource> sources,ObjectMapper mapper,Clock clock,MeterRegistry metrics,GManagerProperties properties){
         this.notifications=notifications;this.preferences=preferences;this.templates=templates;this.deliveries=deliveries;
         this.reservationService=reservationService;this.orderService=orderService;this.userService=userService;this.currentUser=currentUser;
-        this.renderer=renderer;this.realtime=realtime;sources.forEach(s->searchSources.put(s.type(),s));this.mapper=mapper;this.clock=clock;this.metrics=metrics;this.config=properties.notifications();}
+        this.renderer=renderer;this.realtime=realtime;sources.forEach(s->searchSources.put(s.type(),s));this.mapper=mapper;this.clock=clock;this.metrics=metrics;this.config=properties.notifications();
+        this.reservationDateTime = DateTimeFormatter.ofPattern("dd.MM.yyyy. HH:mm", Locale.forLanguageTag("sr-Latn-RS"))
+                .withZone(properties.businessZone());
+    }
 
     @Override public String name(){return "notification-projector-v1";}
     @Override @Transactional public void consume(OutboxMessage message){
         NotificationType type=mapType(message.eventType()); if(type==null)return;
         Map<String,String> values=payload(message.payload());
-        if (type == NotificationType.RESERVATION_CREATED && "CONFIRMED".equals(values.get("status"))) return;
-        if (type == NotificationType.RESERVATION_STATUS_CHANGED) values.computeIfPresent("status",(key,status) -> switch(status) {
+        if (type == NotificationType.RESERVATION_CREATED || type == NotificationType.RESERVATION_STATUS_CHANGED)
+            values.computeIfPresent("status",(key,status) -> switch(status) {
+            case "PENDING" -> "čeka potvrdu";
             case "CONFIRMED" -> "potvrđena";
             case "REJECTED" -> "odbijena";
             case "CANCELLED" -> "otkazana";
@@ -60,7 +69,15 @@ public class NotificationService implements OutboxConsumer {
             case "NO_SHOW" -> "nedolazak";
             default -> status;
         });
-        for(Recipient recipient:recipients(type,message.aggregateId())) create(message,type,recipient,values);
+        if (type == NotificationType.RESERVATION_CREATED && values.containsKey("start") && values.containsKey("end")) {
+            values.put("details", "%s · %s · %s – %s · Status: %s".formatted(values.get("customer"),
+                    values.get("resource"), reservationDateTime.format(Instant.parse(values.get("start"))),
+                    reservationDateTime.format(Instant.parse(values.get("end"))), values.get("status")));
+        }
+        if (type == NotificationType.RESERVATION_CREATED) values.putIfAbsent("details", "Kreirana je nova rezervacija.");
+        if (type == NotificationType.ORDER_CREATED) values.putIfAbsent("details", "Kreirana je nova narudžbina.");
+        boolean automatic = "true".equals(values.get("automatic"));
+        for(Recipient recipient:recipients(type,message.aggregateId(),automatic)) create(message,type,recipient,values);
     }
 
     @Transactional(readOnly=true) public NotificationPageResponse list(){return list(0);}
@@ -147,18 +164,35 @@ public class NotificationService implements OutboxConsumer {
         if(email&&config.emailEnabled()){NotificationDeliveryAttempt delivery=new NotificationDeliveryAttempt();delivery.setNotification(n);delivery.setChannel("EMAIL");delivery.setStatus(DeliveryStatus.PENDING);delivery.setAvailableAt(clock.instant());deliveries.save(delivery);}
         metrics.counter("gm.notification.created","type",type.name()).increment();if(inApp)afterCommit(()->realtime.send(recipient.id(),NotificationResponse.from(n)));
     }
-    private List<Recipient> recipients(NotificationType type,UUID aggregateId){return switch(type){
+    private List<Recipient> recipients(NotificationType type,UUID aggregateId,boolean automatic){return switch(type){
         case SECURITY_SESSION_STARTED,SECURITY_PASSWORD_CHANGED->List.of(new Recipient(aggregateId,null,"/profile"));
-        case RESERVATION_CREATED -> reservationService.notificationContext(aggregateId)
-                .map(context -> context.staffIds().stream().map(id -> new Recipient(id,SearchResourceType.RESERVATION,
-                        "/reservations?focus="+aggregateId)).toList()).orElse(List.of());
-        case RESERVATION_STATUS_CHANGED -> reservationService.notificationContext(aggregateId).map(context -> {
+        case RESERVATION_CREATED -> reservationService.notificationContext(aggregateId, true)
+                .map(context -> {
+                    Set<UUID> staff = new LinkedHashSet<>(userService.activeStaffWith(
+                            Permission.RESERVATION_CHANGE_STATUS, EnumSet.of(Role.OWNER, Role.ADMIN)));
+                    if (RolePermissions.has(Role.EMPLOYEE, Permission.RESERVATION_CHANGE_STATUS))
+                        staff.addAll(context.staffIds());
+                    return staff.stream().map(id -> new Recipient(id, SearchResourceType.RESERVATION,
+                            "/reservations?scope=ALL&reservationId="+aggregateId)).toList();
+                }).orElse(List.of());
+        case RESERVATION_STATUS_CHANGED -> reservationService.notificationContext(aggregateId, false).map(context -> {
             var result = new ArrayList<Recipient>();
             result.add(new Recipient(context.customerId(),SearchResourceType.RESERVATION,"/my-reservations?focus="+aggregateId));
-            context.staffIds().forEach(id -> result.add(new Recipient(id,SearchResourceType.RESERVATION,"/reservations?focus="+aggregateId)));
+            if (!automatic) context.staffIds().forEach(id -> result.add(new Recipient(id,
+                    SearchResourceType.RESERVATION, "/reservations?scope=ALL&reservationId="+aggregateId)));
             return result;
         }).orElseGet(ArrayList::new);
-        case ORDER_CREATED,ORDER_STATUS_CHANGED->orderService.notificationContext(aggregateId).map(c->List.of(new Recipient(c.customerId(),SearchResourceType.ORDER,"/my-orders?focus="+aggregateId))).orElse(List.of());case REPORT_COMPLETED,WAITLIST_OFFERED,WAITLIST_CANCELLED->List.of();default->List.of();};}
+        case ORDER_CREATED, ORDER_STATUS_CHANGED -> orderService.notificationContext(aggregateId).map(context -> {
+            var result = new ArrayList<Recipient>();
+            result.add(new Recipient(context.customerId(), SearchResourceType.ORDER, "/my-orders?focus="+aggregateId));
+            if (type == NotificationType.ORDER_CREATED) {
+                userService.activeStaffWith(Permission.ORDER_CHANGE_STATUS, EnumSet.of(Role.OWNER, Role.ADMIN, Role.EMPLOYEE))
+                        .forEach(id -> result.add(new Recipient(id, SearchResourceType.ORDER, "/orders?focus="+aggregateId)));
+            }
+            return result;
+        }).orElseGet(ArrayList::new);
+        default -> List.of();
+    };}
     private NotificationType mapType(String type){return switch(type){case "AUTH_SESSION_STARTED","SESSION_STARTED"->NotificationType.SECURITY_SESSION_STARTED;case "USER_PASSWORD_CHANGED"->NotificationType.SECURITY_PASSWORD_CHANGED;
         case "RESERVATION_CREATED"->NotificationType.RESERVATION_CREATED;case "RESERVATION_STATUS_CHANGED"->NotificationType.RESERVATION_STATUS_CHANGED;case "ORDER_CREATED"->NotificationType.ORDER_CREATED;case "ORDER_STATUS_CHANGED"->NotificationType.ORDER_STATUS_CHANGED;default->null;};}
     private Map<String,String> payload(String json){try{JsonNode node=mapper.readTree(json).path("payload");Map<String,String> values=new HashMap<>();node.properties().forEach(entry->values.put(entry.getKey(),entry.getValue().asText()));return values;}catch(RuntimeException e){throw new IllegalArgumentException("Notification event payload is invalid",e);}}

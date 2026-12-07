@@ -42,6 +42,7 @@ export function OrderDetails({ order, user, loading, error, busy, returnFocusRef
                 <div><dt>Datum i vreme</dt><dd>{formatBusinessDateTime(order.createdAt, false, 'sr-Latn-RS')}</dd></div>
                 <div><dt>Status</dt><dd>{orderLabels[order.status]}</dd></div>
                 <div><dt>Obrađuje</dt><dd>{handlerLabel(order, user)}</dd></div>
+                {order.stationId && <div><dt>Gaming stanica</dt><dd>{order.stationName ?? order.stationId}</dd></div>}
                 <div><dt>Broj stavki</dt><dd>{itemCountLabel(order.items.length)} · {orderQuantity(order)} kom.</dd></div>
                 <div><dt>Poslednja izmena</dt><dd>{formatBusinessDateTime(order.updatedAt, false, 'sr-Latn-RS')}</dd></div>
                 <div><dt>Ukupan iznos</dt><dd className="gm-orders-details-total">{orderMoney.format(order.totalPrice)}</dd></div>

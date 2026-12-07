@@ -14,6 +14,7 @@ import com.game_manager.gm.order.dto.OrderManagementItemResponse;
 import com.game_manager.gm.order.dto.OrderManagementResponse;
 import com.game_manager.gm.order.dto.OrderStatisticsResponse;
 import com.game_manager.gm.order.dto.CustomerOrderDetailResponse;
+import com.game_manager.gm.resource.ResourceManagementService;
 import com.game_manager.gm.user.UserRepository;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -43,6 +44,7 @@ public class OrderManagementService {
     private final CurrentUserProvider currentUser;
     private final PageRequestFactory pageRequests;
     private final GManagerProperties properties;
+    private final ResourceManagementService resources;
 
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('ORDER_READ_ALL')")
@@ -123,6 +125,8 @@ public class OrderManagementService {
         Map<UUID, CatalogRepository.ProductDisplay> products = !can(actor, Permission.CATALOG_READ) || productIds.isEmpty()
                 ? Map.of() : catalog.productDisplays(productIds, !can(actor, Permission.CATALOG_MANAGE)).stream()
                         .collect(Collectors.toMap(CatalogRepository.ProductDisplay::getId, Function.identity()));
+        var stationIds = values.stream().map(Order::getStationId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        var stationNames = stationIds.isEmpty() ? Map.<UUID, String>of() : resources.resourceNames(stationIds);
         return values.stream().map(value -> {
             var customer = names.get(value.getCustomerId());
             String customerName = can(actor, Permission.CUSTOMER_READ) && customer != null && customer.getRole() == Role.CUSTOMER
@@ -135,7 +139,8 @@ public class OrderManagementService {
                         var product = products.get(item.getProductId());
                         return new OrderManagementItemResponse(item.getProductId(), item.getQuantity(), item.getUnitPrice(), item.getLineTotal(),
                                 product == null ? null : product.getName(), product == null ? null : product.getImageUrl());
-                    }).toList(), value.getCreatedAt(), value.getUpdatedAt(), value.getVersion(), customerName, handlerName);
+                    }).toList(), value.getCreatedAt(), value.getUpdatedAt(), value.getVersion(), customerName, handlerName,
+                    value.getStationId(), value.getStationId() == null ? null : stationNames.get(value.getStationId()));
         }).toList();
     }
 

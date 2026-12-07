@@ -201,6 +201,10 @@ public sealed class PilotRecoveryTests
     sealed class FakeProtocol:IMachineProtocolClient
     {
         public Task ClaimUpdateAsync(string bearer,Guid? requestId,CancellationToken ct)=>Task.CompletedTask;
+        public Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer,Guid sessionId,CancellationToken ct)
+            => throw new NotSupportedException();
+        public Task<ClientOrderReceipt> OrderAsync(string bearer,Guid sessionId,IReadOnlyList<ClientOrderItem> items,
+            decimal expectedTotal,Guid idempotencyKey,CancellationToken ct) => throw new NotSupportedException();
         readonly Fixture f; public SessionLease CurrentLease; public MachineCommand Command;
         public string? Failure; public bool FailAck,PrunedAck,ActivateTimeOnLogin,FailLogout; public int AckAttempts,Authentications,RecoveryCalls;
         public FakeProtocol(Fixture fixture) { f=fixture; var now=f.Clock.GetUtcNow();

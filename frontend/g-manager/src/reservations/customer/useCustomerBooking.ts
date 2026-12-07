@@ -146,12 +146,20 @@ export function useCustomerBooking({ prefill, services, loading, dataError, onCr
         const request: ReservationCreationRequest = pending.current ?? (recurring ? { kind: 'RECURRING', input: { ...base, frequency, interval: recurrenceInterval, occurrences, conflictPolicy } } : { kind: 'SINGLE', input: base })
         pending.current = request
         let createdId: string | undefined
-        if (request.kind === 'RECURRING') { const created = await reservationApi.createRecurrence(request.input, keys.begin()); setRecurrenceResult(created); createdId = created.created[0]?.id }
-        else createdId = (await reservationApi.create(request.input, keys.begin())).id
+        let message: string
+        if (request.kind === 'RECURRING') {
+          const created = await reservationApi.createRecurrence(request.input, keys.begin())
+          setRecurrenceResult(created)
+          message = 'Serija rezervacija je obrađena.'
+        } else {
+          const created = await reservationApi.create(request.input, keys.begin())
+          createdId = created.id
+          message = created.status === 'CONFIRMED' ? 'Rezervacija je potvrđena.' : 'Rezervacija je sačuvana.'
+        }
         keys.succeeded(); pending.current = null
-        toast(request.kind === 'RECURRING' ? 'Serija rezervacija je obrađena.' : 'Zahtev poslat - čeka potvrdu.', 'success')
+        toast(message, 'success')
         releaseNavigation()
-        await onCreated(request.kind === 'SINGLE' ? createdId : undefined).catch(() => toast('Rezervacija je sačuvana. Osvežite spisak za njen status.', 'info'))
+        await onCreated(createdId).catch(() => toast('Rezervacija je sačuvana. Osvežite spisak za njen status.', 'info'))
       } catch (cause) {
         keys.failed(cause); if (!keys.pendingKey()) pending.current = null
         if (isConflictResponse(cause) && !keys.pendingKey()) {

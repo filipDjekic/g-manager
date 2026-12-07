@@ -65,10 +65,11 @@ export function navigationActive(to: string, pathname: string, search = '', role
   if (to.includes('?')) return pathname === '/my-reservations' && new URLSearchParams(search).get('booking') === 'new'
   if (to === '/my-reservations') return pathname === to && new URLSearchParams(search).get('booking') !== 'new'
   if (to === '/calendar') return ['/calendar', '/reservations', '/waitlist'].includes(pathname)
-  if (to === '/equipment') return ['/equipment', '/resources', '/stations'].includes(pathname)
+  if (to === '/stations') return pathname === '/stations' || pathname === '/gaming-stations'
+  if (to === '/equipment') return ['/equipment', '/resources', '/stations', '/gaming-stations'].includes(pathname)
   if (to === '/management') return ['/management', '/employees', '/users', '/employee-time-off', '/settings', '/reports', '/audit', '/catalog'].includes(pathname)
   if (to === '/employees') return ['/employees', '/users'].includes(pathname)
-  if (to === '/tools') return ['/tools', '/resources', '/stations', '/reports', '/catalog'].includes(pathname)
+  if (to === '/tools') return ['/tools', '/resources', '/stations', '/gaming-stations', '/reports', '/catalog'].includes(pathname)
   if (to === '/catalog' && role === 'CUSTOMER') return ['/catalog', '/my-orders', '/resources'].includes(pathname)
   if (to === '/dashboard' && role === 'EMPLOYEE') return ['/dashboard', '/gaming-sessions'].includes(pathname)
   return to === pathname

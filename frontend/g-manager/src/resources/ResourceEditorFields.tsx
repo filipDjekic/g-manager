@@ -12,11 +12,11 @@ export function AreaGeometryFields({ width, height, onWidth, onHeight, busy }: {
   </div></details>
 }
 
-type Geometry = { x: number; y: number; width: number; height: number; rotation: number }
+type Geometry = { width: number; height: number; rotation: number }
 export function ResourceGeometryFields({ value, onChange, busy }: { value: Geometry; onChange: (patch: Partial<Geometry>) => void; busy: boolean }) {
-  const labels: Record<keyof Geometry,string> = { x:'X',y:'Y',width:'Širina',height:'Visina',rotation:'Rotacija' }
-  return <details className="ui-advanced-filters"><summary>Pozicija i dimenzije na mapi</summary><div className="editor-columns">
+  const labels: Record<keyof Geometry,string> = { width:'Širina',height:'Visina',rotation:'Rotacija' }
+  return <details className="ui-advanced-filters"><summary>Dimenzije na mapi</summary><div className="editor-columns">
     {(Object.keys(labels) as (keyof Geometry)[]).map(key=><label key={key}>{labels[key]}<Input required type="number" disabled={busy} value={value[key]}
-      min={key==='rotation'?undefined:key==='width'||key==='height'?1:0} onChange={event=>onChange({[key]:Number(event.target.value)})}/></label>)}
+      min={key==='rotation'?undefined:1} onChange={event=>onChange({[key]:Number(event.target.value)})}/></label>)}
   </div></details>
 }

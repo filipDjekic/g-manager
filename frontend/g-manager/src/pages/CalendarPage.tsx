@@ -1,15 +1,13 @@
-import { useResettableState } from '../components/useResettableState'
 import { useServerNow } from '../gaming/useServerNow'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { reservationApi } from '../api/reservationApi'
 import { resourceApi } from '../api/resourceApi'
 import { userApi } from '../api/userApi'
 import { hasCapability } from '../auth/capabilities'
 import { useAuthStore } from '../auth/authStore'
-import { Badge, Button, EmptyState, ErrorState, Skeleton, TableShell, PageHeader, PageLayout, Select, Input, StatCard, Card, Alert } from '../components/ui'
-import { reservationLabels, reservationTones } from '../components/ui/statusPresentation'
+import { Button, ErrorState, Skeleton, PageHeader, PageLayout, Select, Input, StatCard, Alert } from '../components/ui'
+import { reservationLabels } from '../components/ui/statusPresentation'
 import { useListUrlState } from '../lists/useListUrlState'
 import { CustomerPicker } from '../reservations/CustomerPicker'
 import { ReservationDetailsDrawer } from '../reservations/ReservationDetailsDrawer'
@@ -21,7 +19,7 @@ import type { ReservationScope, ReservationStatus } from '../types/reservation.t
 import { CalendarMonth } from '../calendar/CalendarMonth'
 import { CalendarWeek } from '../calendar/CalendarWeek'
 import { CalendarEvent, CalendarTimeline } from '../calendar/CalendarTimeline'
-import { addDays, addMonths, calendarViews, dateLabel, eventTime, eventsByDay, instantLabel, monthDays, monthLabel, rangeFor, validDate, type CalendarView } from '../calendar/calendarModel'
+import { addDays, addMonths, calendarViews, dateLabel, eventsByDay, monthLabel, rangeFor, validDate, type CalendarView } from '../calendar/calendarModel'
 import '../calendar/calendar.css'
 
 const allowed = ['scope','customerId','locationId','areaId','view','date','employeeId','status','resourceId','reservationId'] as const
@@ -30,15 +28,14 @@ const statuses = Object.keys(reservationLabels) as ReservationStatus[]
 export function CalendarPage() {
   const actor = useAuthStore(state => state.user), client = useQueryClient()
   const defaults = useMemo(() => ({scope: actor?.role === 'EMPLOYEE' ? 'MANAGEABLE' : 'ALL',customerId: '',locationId: '',areaId: '',
-    view: typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 800px)').matches ? 'list' : 'day',date: todayInBusinessZone(),employeeId: '',status: '',resourceId: '',reservationId: ''}),[actor?.role])
+    view: 'day',date: todayInBusinessZone(),employeeId: '',status: '',resourceId: '',reservationId: ''}),[actor?.role])
   const url = useListUrlState(defaults,allowed)
   const setUrl = url.set
   const scope: ReservationScope = url.state.scope === 'MANAGEABLE' ? 'MANAGEABLE' : 'ALL'
   const view: CalendarView = Object.hasOwn(calendarViews,url.state.view) ? url.state.view as CalendarView : 'day'
   const anchor = validDate(url.state.date) ? url.state.date : defaults.date
-  const [miniMonth,setMiniMonth] = useResettableState(() => anchor, anchor), [createOpen,setCreateOpen] = useState(false)
+  const [createOpen,setCreateOpen] = useState(false)
   const [moreFilters,setMoreFilters] = useState(!!url.state.customerId), [message,setMessage] = useState('')
-  const [contextOpen, setContextOpen] = useState(false)
   const [createStart, setCreateStart] = useState<string>()
   const returnFocus = useRef<HTMLElement | null>(null)
   const canCreate = actor?.role !== 'CUSTOMER' && hasCapability(actor,'RESERVATION_CREATE')
@@ -68,19 +65,15 @@ export function CalendarPage() {
       queryFn: () => reservationApi.calendarContext(params), enabled: view === 'week', refetchInterval: 15000 }
   }) })
   const summary = useQuery({queryKey: ['reservations','summary',actor?.id,filters],queryFn: () => reservationApi.summary(filters),refetchInterval: 15000})
-  const miniDays = useMemo(() => monthDays(miniMonth),[miniMonth])
-  const mini = useQuery({queryKey: ['reservations','calendar',actor?.id,{...filters,status,from: miniDays[0],to: miniDays[41]}],
-    queryFn: () => reservationApi.calendar({...filters,status,from: miniDays[0],to: miniDays[41]}),enabled: contextOpen,refetchInterval: 15000})
   const events = useMemo(() => {
     const start = view === 'day' && context.data ? Date.parse(context.data.rangeStart) : Date.parse(businessLocalToInstant(`${range.from}T00:00`))
     const end = view === 'day' && context.data ? Date.parse(context.data.rangeEnd) : Date.parse(businessLocalToInstant(`${addDays(range.to,1)}T00:00`))
     return result.error ? [] : (result.data??[]).filter(item => Date.parse(item.startTime) < end && Date.parse(item.endTime) > start)
   },[result.data,result.error,context.data,range.from,range.to,view])
   const byDay = useMemo(() => eventsByDay(events,range.days),[events,range.days])
-  const miniByDay = useMemo(() => eventsByDay(mini.error ? [] : mini.data??[],miniDays),[mini.data,mini.error,miniDays])
-  const areaNames = useMemo(() => Object.fromEntries([
-    ...(inventory.data??[]).filter(item=>item.areaName).map(item=>[item.id,item.areaName!]),
-    ...(context.data?.resources??[]).map(item=>[item.id,item.areaName]),
+  const resourceDetails = useMemo(() => Object.fromEntries([
+    ...(inventory.data ?? []).map(({ id, type, areaName }) => [id, { type, areaName }] as const),
+    ...(context.data?.resources ?? []).map(({ id, type, areaName }) => [id, { type, areaName }] as const),
   ]),[context.data?.resources,inventory.data])
   const now = useServerNow(context.data?.serverTime)
   const refresh = () => client.invalidateQueries({queryKey: ['reservations']})
@@ -146,29 +139,11 @@ export function CalendarPage() {
             onOpen={openReservation} onDay={date => setUrl({ date, view: 'day' })}
             onCreate={canCreate ? (instant, event) => { returnFocus.current=event.currentTarget; setCreateStart(instant); setCreateOpen(true) } : undefined} />
         </>
-        : view==='month' ? <><CalendarMonth month={anchor} selected={anchor} byDay={byDay} onSelect={selectDate}/><section className="gm-calendar-month-agenda"><h3>{dateLabel(anchor,true)}</h3>
-          <div>{(byDay[anchor]??[]).map(item=><CalendarEvent key={item.id} item={item} onOpen={openReservation}/>)}</div>{!byDay[anchor]?.length && <p>Nema rezervacija za izabrani dan.</p>}</section></>
-        : events.length ? <TableShell label="Lista rezervacija"><table className="ui-data-table gm-calendar-list"><thead><tr><th>Datum i vreme</th><th>Klijent / usluga</th><th>Resurs / lokal</th><th>Status</th><th>Detalji</th></tr></thead>
-          <tbody>{events.map(item=><tr key={item.id}><td><time dateTime={item.startTime}>{instantLabel(item.startTime)}</time><small>Kraj: {instantLabel(item.endTime)}</small></td>
-            <td><strong>{item.customerName}</strong><small>{item.serviceName}</small><small>{item.employeeName}</small></td><td>{item.resourceCode??item.resourceName??'Bez dodeljenog resursa'}<small>{item.locationName??'Lokal nije dodeljen'}</small></td>
-            <td className={`gm-calendar-status-${item.status.toLowerCase()}`}><Badge tone={reservationTones[item.status]}>{reservationLabels[item.status]}</Badge>{item.readOnly&&<small>Samo pregled</small>}</td>
-            <td><Button type="button" variant="secondary" onClick={event=>openReservation(item.id,event)} aria-label={`Detalji rezervacije: ${item.customerName}, ${eventTime(item)}`}>Detalji</Button></td>
-          </tr>)}</tbody></table></TableShell> : <EmptyState title="Nema rezervacija u periodu" description="Promenite period ili filtere."/>}
-    </section><details className="ui-advanced-filters gm-calendar-side" onToggle={event => setContextOpen(event.currentTarget.open)}><summary>Pomoćni kalendar, legenda i prečice</summary>
-      <Card className="gm-calendar-side-panel" aria-label="Mali mesečni kalendar"><CalendarMonth month={miniMonth} selected={anchor} byDay={miniByDay} mini onMonth={setMiniMonth} onSelect={selectDate}/>
-        {mini.isLoading && <small role="status">Učitavanje indikatora rezervacija…</small>}{mini.error && <p className="search-help">Indikatore rezervacija nije moguće učitati. <Button variant="secondary" type="button" onClick={()=>mini.refetch()}>Pokušaj ponovo</Button></p>}</Card>
-      <Card className="gm-calendar-side-panel"><h2>Statusi rezervacija</h2><ul className="gm-calendar-legend">
-        {statuses.map(item=><li key={item}><i className={`gm-calendar-status-${item.toLowerCase()}`} aria-hidden="true"/>{reservationLabels[item]}</li>)}
-      </ul><ul className="gm-calendar-legend gm-calendar-legend--occupancy"><li><i className="gm-calendar-session" aria-hidden="true"/>Aktivna gaming sesija</li>
-        <li><i className="gm-calendar-busy" aria-hidden="true"/>Zauzeće resursa</li><li><i className="gm-calendar-closed" aria-hidden="true"/>Nedostupno / van radnog vremena</li>
-        {url.state.employeeId && <li><i className="gm-calendar-employee-block" aria-hidden="true"/>Zaposleni zauzet ili na odsustvu</li>}</ul></Card>
-      <Card className="gm-calendar-side-panel"><h2>Brze akcije</h2><div className="gm-calendar-quick-actions">
-        {hasCapability(actor,'RESERVATION_READ_ALL')&&<Link className="gm-calendar-link" to="/reservations">Prikaži sve rezervacije <span aria-hidden="true">↗</span></Link>}
-        {hasCapability(actor,'RESOURCE_READ')&&<Link className="gm-calendar-link" to="/resources">Upravljanje resursima <span aria-hidden="true">↗</span></Link>}
-      </div></Card>
-    </details></div>
+        : <><CalendarMonth month={anchor} selected={anchor} byDay={byDay} onSelect={selectDate}/><section className="gm-calendar-month-agenda"><h3>{dateLabel(anchor,true)}</h3>
+          <div>{(byDay[anchor]??[]).map(item=><CalendarEvent key={item.id} item={item} onOpen={openReservation}/>)}</div>{!byDay[anchor]?.length && <p>Nema rezervacija za izabrani dan.</p>}</section></>}
+    </section></div>
     {createOpen&&canCreate&&<StaffReservationForm initial={{ startTime: createStart, employeeId: url.state.employeeId, resourceId: url.state.resourceId, locationId: url.state.locationId, areaId: url.state.areaId }} onClose={()=>setCreateOpen(false)} onCreated={(id,summaryText)=>{setCreateOpen(false);setMessage(summaryText??'Rezervacija je kreirana.');setUrl({reservationId:id});void refresh()}}/>}
     <ReservationDetailsDrawer reservationId={url.state.reservationId||null} onClose={()=>setUrl({reservationId:''})} onChanged={refresh}
-      appearance="calendar" areaNames={areaNames} returnFocusRef={returnFocus}/>
+      appearance="calendar" resourceDetails={resourceDetails} returnFocusRef={returnFocus}/>
   </PageLayout>
 }

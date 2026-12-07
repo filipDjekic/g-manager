@@ -74,7 +74,7 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
           {date && rules && !rules.variableDuration && <p className="gm-my-booking-note gm-my-full">Usluga ima fiksno trajanje od {rules.defaultDurationMinutes} minuta.</p>}
         </div></section>}
         {date && scopeReady && <section className="gm-my-booking-step"><h3>Izaberite početak</h3>
-          <p className="gm-my-booking-note">Slobodan termin rezervišite uz potvrdu. Za zauzet termin možete se prijaviti na listu čekanja.</p>
+          <p className="gm-my-booking-note">Za zauzet termin možete se prijaviti na listu čekanja.</p>
           {availability.isLoading && <Skeleton lines={3} label="Provera dostupnosti termina" />}
           {availability.isError && <ErrorState message={customerReservationError(availability.error, 'Dostupne termine nije moguće učitati.')} action={<Button variant="secondary" type="button" onClick={() => availability.refetch()}>Pokušaj ponovo</Button>} />}
           {!availability.isLoading && !availability.isError && !slots.some(value => value.status !== 'UNAVAILABLE') && <EmptyState title="Nema ponuđenih termina" description="Proverite razloge nedostupnosti ili izaberite drugi datum, zaposlenog ili resurs." />}
@@ -95,7 +95,7 @@ export function CustomerBookingDialog(props: CustomerBookingProps) {
           </>}
         </details>}
       </fieldset>
-      {selectedStart && <section className="gm-my-booking-review"><h3>3 · Proverite i pošaljite zahtev</h3><p>Rezervacija čeka potvrdu osoblja. Termin i resurs se ponovo proveravaju pri slanju.</p><dl><div><dt>Usluga</dt><dd>{service?.name}</dd></div>
+      {selectedStart && <section className="gm-my-booking-review"><h3>3 · Proverite i pošaljite rezervaciju</h3><p>Ako je termin i dalje dostupan pri slanju, rezervacija se automatski potvrđuje.</p><dl><div><dt>Usluga</dt><dd>{service?.name}</dd></div>
         {!gaming && <div><dt>Zaposleni</dt><dd>{employeeChoice === 'ANY' ? 'Bilo koji slobodan zaposleni' : employees.find(value => value.id === employeeChoice)?.name ?? chosenSlot?.employeeName}</dd></div>}
         <div><dt>Lokal i zona</dt><dd>{chosenSlot?.locationName || selectedResource?.locationName || 'Lokal nije dodeljen'}{assigned?.areaName && ` · ${assigned.areaName}`}</dd></div>
         <div><dt>Računar / resurs</dt><dd>{resolvedResourceId ? [chosenSlot?.resourceCode || assigned?.code, chosenSlot?.resourceName || assigned?.name].filter(Boolean).join(' · ') : resourceRequired ? 'Resurs nije dodeljen' : 'Usluga ne zahteva resurs'}</dd></div>

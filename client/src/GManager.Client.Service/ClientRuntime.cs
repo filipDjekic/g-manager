@@ -244,6 +244,25 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             if(logoutRequested) { LockLocal("Customer logout"); SaveRecovery(); }
             await EnsureToken(ct);
             cryptographicPhase=CryptographicFailurePhase.LocalAction;
+            if (request.Type is "order-products" or "order")
+            {
+                if (State.Mode != ClientMode.Active || request.SessionId is not Guid orderSession
+                    || orderSession != State.SessionId)
+                    return new(false, "Sesija više nije aktivna.", State, OrderOutcomeUnknown: request.Type == "order");
+                if (request.Type == "order-products")
+                {
+                    var products = await protocol.OrderProductsAsync(token!, orderSession, ct);
+                    ObserveServerConnection(true);
+                    return new(true, null, State, OrderProducts: products);
+                }
+                if (request.OrderItems is not { Count: > 0 and <= 100 } items
+                    || request.ExpectedOrderTotal is not decimal expectedTotal
+                    || !Guid.TryParse(request.RequestId, out var orderKey))
+                    return new(false, "Proverite stavke narudžbine.", State);
+                var receipt = await protocol.OrderAsync(token!, orderSession, items, expectedTotal, orderKey, ct);
+                ObserveServerConnection(true);
+                return new(true, null, State, OrderReceipt: receipt);
+            }
             if((request.Type=="login" && request.Email is not null && request.Password is not null) && recovery is not null && !commandGap && recovery.AppliedSequence>=recovery.Lease.CommandCursor &&
                (CanUseAssignment(recovery.Lease) || recovery.Lease.Directive=="ACTIVE" && recovery.BlockedSessionId!=recovery.Lease.SessionId && !LeaseDeadlinePolicy.MustLock(recovery.Lease,trusted.Now())))
             {
@@ -288,8 +307,26 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             }
             return new(false,"Zahtev nije dozvoljen u trenutnom lease stanju.",State);
         }
-        catch(HttpRequestException ex) { ObserveServerConnection(ex.StatusCode is not null); Tick(); return new(false,environment.Development && ex is MachineApiException api ? api.Failure.Summary : "Server nije dostupan ili je odbio zahtev.",State); }
-        catch(OperationCanceledException) when(!ct.IsCancellationRequested) { ObserveServerConnection(false); Tick(); return new(false,"Server nije odgovorio na vreme.",State); }
+        catch (MachineApiException ex) when (request.Type is "order-products" or "order")
+        {
+            ObserveServerConnection(ex.StatusCode is not null);
+            Tick();
+            var status = ex.Failure.StatusCode;
+            bool unknown = request.Type == "order" && status is not (400 or 404 or 409 or 422);
+            string message = unknown ? "Ishod narudžbine nije potvrđen. Ponovite istu narudžbinu."
+                : status switch
+                {
+                    400 or 422 => "Proverite stavke i količine u korpi.",
+                    404 => "Proizvod ili katalog više nije dostupan. Osvežite ponudu.",
+                    409 when ex.Failure.ErrorCode == "ORDER_PRICE_CHANGED" => "Cena narudžbine je promenjena. Osvežite ponudu.",
+                    409 => "Narudžbina nije prihvaćena. Proverite dostupnost i stanje sesije.",
+                    429 => "Sačekajte trenutak i pokušajte ponovo.",
+                    _ => "Ponuda trenutno nije dostupna. Pokušajte ponovo."
+                };
+            return new(false, message, State, OrderOutcomeUnknown: unknown);
+        }
+        catch(HttpRequestException ex) { ObserveServerConnection(ex.StatusCode is not null); Tick(); return new(false,environment.Development && ex is MachineApiException api ? api.Failure.Summary : "Server nije dostupan ili je odbio zahtev.",State,OrderOutcomeUnknown:request.Type=="order"); }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested) { ObserveServerConnection(false); Tick(); return new(false,"Server nije odgovorio na vreme.",State,OrderOutcomeUnknown:request.Type=="order"); }
         catch(Exception ex) when(ex is IOException or CryptographicException or InvalidOperationException or UnauthorizedAccessException)
         { if(ex is CryptographicException cryptographicFailure)events.WriteDevelopmentCryptographicFailure("local-action",cryptographicPhase,cryptographicFailure); LockLocal("Action rejected"); return new(false,"Akcija nije bezbedno izvršena. Pozovite administratora.",State); }
         finally { gate.Release(); }

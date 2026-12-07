@@ -15,7 +15,13 @@ import tools.jackson.databind.ObjectMapper;
 @Component @Order(-90) @RequiredArgsConstructor
 public class BackupAdmissionFilter extends OncePerRequestFilter {
     private final BackupQuiescence barrier;private final ApiErrorFactory errors;private final ObjectMapper json;
-    @Override protected boolean shouldNotFilter(HttpServletRequest request){return !request.getRequestURI().startsWith("/api/v1/")||request.getRequestURI().startsWith("/api/v1/machine/")||java.util.Set.of("GET","HEAD","OPTIONS").contains(request.getMethod());}
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return !path.startsWith("/api/v1/")
+                || path.startsWith("/api/v1/machine/") && !path.equals("/api/v1/machine/orders")
+                || java.util.Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod());
+    }
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws IOException,ServletException {
         AutoCloseable permit;
         try {permit=barrier.enter();}

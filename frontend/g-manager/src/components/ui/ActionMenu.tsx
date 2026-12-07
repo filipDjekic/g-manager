@@ -1,8 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from './Button'
 
-export interface MenuAction { label: string; onClick: (trigger: HTMLButtonElement) => void; disabled?: boolean; danger?: boolean }
+export interface MenuAction { label: string; onClick: (trigger: HTMLButtonElement) => void; disabled?: boolean; danger?: boolean; group?: string; icon?: ReactNode }
 
 export function ActionMenu({ label, actions, children = '⋯', disabled, className = '', compact = true, placement = 'auto-end', menuClassName = '' }: {
   label: string; actions: MenuAction[]; children?: ReactNode; disabled?: boolean; className?: string; compact?: boolean
@@ -55,8 +55,11 @@ export function ActionMenu({ label, actions, children = '⋯', disabled, classNa
       }}>{children}</Button>
     {open && portalContainer && createPortal(<div ref={menu} id={id} role="menu" aria-label={label} className={`ui-menu ui-action-menu ${menuClassName}`} style={position} onKeyDown={keyboard}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget as Node) && !trigger.current?.contains(event.relatedTarget as Node)) setOpen(false) }}>
-      {actions.map(action => <button key={action.label} type="button" role="menuitem" tabIndex={-1} disabled={action.disabled} className={action.danger ? 'is-danger' : undefined}
-        onClick={() => { const target = trigger.current; close(true); if (target) action.onClick(target) }}>{action.label}</button>)}
+      {actions.map((action, index) => <Fragment key={action.label}>
+        {action.group && action.group !== actions[index - 1]?.group && <div className="ui-menu-group-label" role="presentation">{action.group}</div>}
+        <button type="button" role="menuitem" tabIndex={-1} disabled={action.disabled} className={action.danger ? 'is-danger' : undefined}
+          onClick={() => { const target = trigger.current; close(true); if (target) action.onClick(target) }}>{action.icon}{action.label}</button>
+      </Fragment>)}
     </div>, portalContainer)}
   </>
 }

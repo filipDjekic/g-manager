@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => MaskPassword();
         Dashboard.LaunchRequested += Dashboard_LaunchRequested;
         Dashboard.LogoutRequested += Dashboard_LogoutRequested;
+        Dashboard.OrderRequestAsync = SendOrder;
         RenderView();
         timer.Tick += async (_, _) => { UpdateSessionClock(); await RefreshStatus(); };
         timer.Start();
@@ -52,7 +53,7 @@ public partial class MainWindow : Window
 
     async Task<LocalResponse> Send(LocalRequest request)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" ? 12 : 5));
         string name = development ? "GManager.Client.Dev." + WindowsIdentity.GetCurrent().User!.Value : "GManager.Client";
         await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(2000, timeout.Token);
@@ -63,6 +64,26 @@ public partial class MainWindow : Window
         string line = await reader.ReadLineAsync(timeout.Token) ?? throw new InvalidOperationException("Empty service response");
         return JsonSerializer.Deserialize<LocalResponse>(line)
             ?? throw new InvalidOperationException("Empty service response");
+    }
+
+    async Task<LocalResponse> SendOrder(LocalRequest request)
+    {
+        if (acting || !serviceAvailable || sessionExpired || currentState.Mode != ClientMode.Active || request.SessionId != sessionId)
+            return new(false, "Naručivanje trenutno nije dostupno.", currentState, OrderOutcomeUnknown: request.Type == "order");
+        acting = true;
+        actionVersion++;
+        UpdateControls();
+        try
+        {
+            var response = await Send(request);
+            Render(response.State);
+            return response;
+        }
+        finally
+        {
+            acting = false;
+            UpdateControls();
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
@@ -213,6 +234,7 @@ public partial class MainWindow : Window
         serviceUnavailable = true;
         Dashboard.UpdateConnection(currentState, false);
         Dashboard.CloseLogout();
+        Dashboard.HideOrders();
         RenderView();
     }
 

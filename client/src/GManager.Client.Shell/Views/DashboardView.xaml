@@ -79,6 +79,8 @@
                     </ScrollViewer>
                     <StackPanel Grid.Row="2">
                         <Border Height="1" Background="{StaticResource SubtleBorder}" Margin="0,16,0,20"/>
+                        <Button x:Name="OpenOrders" Content="Naruči proizvode" Click="OpenOrders_Click"
+                                IsEnabled="{Binding CanInteract}" Style="{StaticResource DashboardPrimaryButton}" Margin="0,0,0,10"/>
                         <Button x:Name="SidebarLogout" Click="RequestLogout_Click" IsEnabled="{Binding CanInteract}" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Left">
                             <StackPanel Orientation="Horizontal"><Path Data="{StaticResource LogoutGeometry}" Style="{StaticResource FieldIcon}" Stroke="{StaticResource Danger}" Margin="0,0,12,0"/><TextBlock Text="{Binding FinishLabel}" Foreground="{StaticResource Danger}"/></StackPanel>
                         </Button>
@@ -261,6 +263,46 @@
             </Border>
         </Grid>
 
+        <Grid x:Name="OrderOverlay" Background="#D90A0C10" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+            <Border Style="{StaticResource DashboardCard}" BorderBrush="{StaticResource PanelBorder}" Width="560"
+                    MaxWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
+                <StackPanel>
+                    <TextBlock Text="Naruči proizvode" FontSize="24" FontWeight="Bold"/>
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <ComboBox x:Name="OrderProductPicker" DisplayMemberPath="Label" AutomationProperties.Name="Dostupni proizvodi"
+                                  SelectionChanged="OrderProductPicker_SelectionChanged" Margin="0,0,8,0"/>
+                        <Button x:Name="AddOrderProduct" Grid.Column="1" Content="Dodaj u korpu" Click="AddOrderProduct_Click"/>
+                    </Grid>
+                    <TextBlock Text="Korpa" FontWeight="SemiBold" Margin="0,16,0,6"/>
+                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="OrderCart">
+                            <ItemsControl.ItemTemplate><DataTemplate>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <Button Grid.Column="1" Content="−" Tag="{Binding ProductId}" Click="DecreaseOrderItem_Click"
+                                            AutomationProperties.Name="{Binding DecreaseLabel}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Quantity}" VerticalAlignment="Center" Margin="8,0"/>
+                                    <Button Grid.Column="3" Content="+" Tag="{Binding ProductId}" Click="IncreaseOrderItem_Click"
+                                            AutomationProperties.Name="{Binding IncreaseLabel}"/>
+                                </Grid>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock x:Name="OrderTotal" HorizontalAlignment="Right" FontSize="18" FontWeight="Bold" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="OrderStatusText" TextWrapping="Wrap" Foreground="{StaticResource MutedText}"
+                               AutomationProperties.LiveSetting="Polite" Margin="0,8,0,12"/>
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button x:Name="CloseOrders" Content="Zatvori" Click="CloseOrders_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="ReloadOrderProducts" Content="Osveži ponudu" Click="ReloadOrderProducts_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="SubmitOrder" Content="Potvrdi narudžbinu" Style="{StaticResource DashboardPrimaryButton}" Click="SubmitOrder_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
         <Grid x:Name="LogoutOverlay" Background="#D90A0C10" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" Focusable="True">
             <Border Style="{StaticResource DashboardCard}" BorderBrush="{StaticResource PanelBorder}" Width="420" MaxWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=UserControl}}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32">
                 <StackPanel>

@@ -1,8 +1,8 @@
 import { businessInstantToLocal, businessLocalToInstant, formatBusinessDateTime, formatBusinessTime } from '../reservations/dateTime'
 import type { CalendarReservation } from '../types/reservation.types'
 
-export type CalendarView = 'day' | 'week' | 'month' | 'list'
-export const calendarViews: Record<CalendarView, string> = {day: 'Dan', week: 'Nedelja', month: 'Mesec', list: 'Lista'}
+export type CalendarView = 'day' | 'week' | 'month'
+export const calendarViews: Record<CalendarView, string> = {day: 'Dan', week: 'Nedelja', month: 'Mesec'}
 export const weekdays = ['Pon', 'Uto', 'Sre', 'Čet', 'Pet', 'Sub', 'Ned']
 export const parseDate = (value: string) => new Date(`${value}T12:00:00Z`)
 export const isoDate = (value: Date) => value.toISOString().slice(0, 10)

@@ -30,6 +30,18 @@ class NotificationIntegrationTest {
   UUID id=UUID.fromString(mapper.readTree(customerPage.getResponse().getContentAsByteArray()).at("/notifications/0/id").asText());
   mvc.perform(get("/api/v1/notifications/{id}/open",id).header("Authorization",bearer(customerToken))).andExpect(status().isOk()).andExpect(jsonPath("$.action.url",org.hamcrest.Matchers.containsString("/my-reservations")));
   mvc.perform(get("/api/v1/notifications/{id}/open",id).header("Authorization",bearer(employeeToken))).andExpect(status().isNotFound());
+  User admin=user(Role.ADMIN), unrelated=user(Role.EMPLOYEE);
+  OutboxMessage created=message(DomainEventType.RESERVATION_CREATED,"RESERVATION",reservation.getId(),
+    Map.of("status","CONFIRMED","customer",customer.getName(),"resource","Gaming računar",
+      "start",reservation.getStartTime().toString(),"end",reservation.getEndTime().toString()));
+  service.consume(created);service.consume(created);
+  var audience=notifications.findAll().stream().filter(n->n.getSourceEventId().equals(created.id())).toList();
+  assertThat(audience.stream().map(Notification::getRecipientId)).contains(employee.getId(),admin.getId())
+    .doesNotContain(unrelated.getId(),customer.getId()).doesNotHaveDuplicates();
+  var employeeNotification=audience.stream().filter(n->n.getRecipientId().equals(employee.getId())).findFirst().orElseThrow();
+  assertThat(employeeNotification.getBody()).contains(customer.getName(),"Gaming računar","potvrđena");
+  mvc.perform(get("/api/v1/notifications/{id}/open",employeeNotification.getId()).header("Authorization",bearer(employeeToken)))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.action.url").value("/reservations?scope=ALL&reservationId="+reservation.getId()));
   reservations.deleteById(reservation.getId());reservations.flush();
   mvc.perform(get("/api/v1/notifications/{id}/open",id).header("Authorization",bearer(customerToken))).andExpect(status().isNotFound());
   mvc.perform(put("/api/v1/notifications/preferences").header("Authorization",bearer(customerToken)).contentType(MediaType.APPLICATION_JSON)
@@ -39,10 +51,19 @@ class NotificationIntegrationTest {
   mvc.perform(get("/api/v1/notifications/stream").header("Authorization",bearer(customerToken))).andExpect(request().asyncStarted());
  }
 
- @Test void emailFailureRetriesThenMovesToDeadWithoutRemovingInAppNotification() {
-  User customer=user(Role.CUSTOMER);Order order=new Order();order.setCustomerId(customer.getId());order.setStatus(OrderStatus.CREATED);order.setTotalPrice(BigDecimal.TEN);order=orders.saveAndFlush(order);
+ @Test void newOrderNotifiesStaffOnceAndCustomerEmailCanRetry() throws Exception {
+  User customer=user(Role.CUSTOMER), employee=user(Role.EMPLOYEE), admin=user(Role.ADMIN);
+  Order order=new Order();order.setCustomerId(customer.getId());order.setStatus(OrderStatus.CREATED);order.setTotalPrice(BigDecimal.TEN);order=orders.saveAndFlush(order);
   NotificationPreference pref=new NotificationPreference();pref.setRecipientId(customer.getId());pref.setType(NotificationType.ORDER_CREATED);pref.setInAppEnabled(true);pref.setEmailEnabled(true);preferences.saveAndFlush(pref);
-  service.consume(message(DomainEventType.ORDER_CREATED,"ORDER",order.getId(),Map.of("status","CREATED")));
+  String details="Čaj × 2 · Ukupno: 10.00 RSD";
+  OutboxMessage event=message(DomainEventType.ORDER_CREATED,"ORDER",order.getId(),Map.of("status","CREATED","details",details));
+  service.consume(event);service.consume(event);
+  var audience=notifications.findAll().stream().filter(n->n.getSourceEventId().equals(event.id())).toList();
+  assertThat(audience.stream().map(Notification::getRecipientId)).contains(customer.getId(),employee.getId(),admin.getId()).doesNotHaveDuplicates();
+  var employeeNotification=audience.stream().filter(n->n.getRecipientId().equals(employee.getId())).findFirst().orElseThrow();
+  assertThat(employeeNotification.getBody()).isEqualTo(details);
+  mvc.perform(get("/api/v1/notifications/{id}/open",employeeNotification.getId()).header("Authorization",bearer(login(employee))))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.action.url").value("/orders?focus="+order.getId()));
   assertThat(notifications.findAll().stream().filter(n->n.getRecipientId().equals(customer.getId()))).isNotEmpty();
   worker.deliver();NotificationDeliveryAttempt attempt=deliveries.findFirstByNotificationRecipientId(customer.getId()).orElseThrow();
   assertThat(attempt.getStatus()).isEqualTo(DeliveryStatus.PENDING);attempt.setAvailableAt(Instant.EPOCH);deliveries.saveAndFlush(attempt);worker.deliver();

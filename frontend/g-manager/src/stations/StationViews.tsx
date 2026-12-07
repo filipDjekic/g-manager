@@ -8,17 +8,16 @@ import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { AuthUser } from '../types/auth.types'
 import { StationIcon } from './stationPresentation'
 import { connectionStatus, stationStatus, stationWarnings, isNewerClientVersion, type StationView } from './stationPresentation.model'
-export function StationOperationLinks({ station, user, disabled, compact = false }: { station: StationView; user: AuthUser | null; disabled: boolean; compact?: boolean }) {
+export function StationOperationLinks({ station, user, disabled }: { station: StationView; user: AuthUser | null; disabled: boolean }) {
   if (!hasCapability(user, 'GAMING_SESSION_READ') || !station.live) return null
   const actions = ([['START', 'Dodeli računar'], ['TERMINATE', 'Završi sesiju'], ['EXTEND', 'Dodaj vreme'],
     ['FORCE_LOCK', 'Pošalji force-lock'], ['CONFIRM_LOCKED', 'Potvrdi zaključavanje']] as const)
     .filter(([action]) => permitsStationAction(user, station.live!, action))
-  const visible = compact ? actions.slice(0, 1) : actions
-  return <div className="gm-stations-operation-links">{visible.map(([action, label]) => disabled
+  return <div className="gm-stations-operation-links">{actions.map(([action, label]) => disabled
     ? <Button key={action} type="button" variant="secondary" disabled>{label}</Button>
     : <Link key={action} to={operationsUrl(station)} className={`gm-stations-operation-link${action === 'TERMINATE' || action === 'FORCE_LOCK' ? ' gm-stations-operation-link--danger' : ''}`}
       title="Otvara izabranu stanicu u Gaming operativi, sa postojećim potvrdama i zaštitama">{label}<span aria-hidden="true">↗</span></Link>)}
-    {!compact && <Link to={operationsUrl(station)} className="gm-stations-operation-link gm-stations-operation-link--secondary">Otvori Gaming operativu<span aria-hidden="true">↗</span></Link>}
+    <Link to={operationsUrl(station)} className="gm-stations-operation-link gm-stations-operation-link--secondary">Otvori Gaming operativu<span aria-hidden="true">↗</span></Link>
   </div>
 }
 function SessionPreview({ station, user, now }: { station: StationView; user: AuthUser | null; now: number }) {
@@ -29,8 +28,8 @@ function SessionPreview({ station, user, now }: { station: StationView; user: Au
     <strong className={live.status === 'EXPIRED' ? 'gm-stations-timer gm-stations-timer--warning' : 'gm-stations-timer'}>{stationTimer(stationSeconds(live, now))}</strong></div>
     <small>{live.status === 'EXPIRED' ? 'Sesija je istekla' : 'Aktivna sesija'}{live.startedAt && ` · od ${formatBusinessDateTime(live.startedAt, false, 'sr-Latn-RS')}`}</small></div>
 }
-export function StationsTable({ stations, user, now, selectedId, disabled, handlers }: {
-  stations: StationView[]; user: AuthUser | null; now: number; selectedId: string; disabled: boolean; handlers: StationViewHandlers
+export function StationsTable({ stations, user, now, selectedId, handlers }: {
+  stations: StationView[]; user: AuthUser | null; now: number; selectedId: string; handlers: StationViewHandlers
 }) {
   return <TableShell label="Pregled gaming stanica" className="gm-stations-table-wrap"><table className="ui-data-table gm-stations-table">
     <thead><tr><th scope="col">Stanica</th><th scope="col">Lokal i zona</th><th scope="col">Operativni status</th><th scope="col">Konekcija</th>
@@ -50,9 +49,9 @@ export function StationsTable({ stations, user, now, selectedId, disabled, handl
         <td data-label="Profil aplikacija">{station.applicationProfileName || 'Nije dodeljen'}</td>
         <td data-label="Aktivna sesija"><SessionPreview station={station} user={user} now={now} /></td>
         <td data-label="Poslednji kontakt">{station.lastHeartbeatAt ? <time dateTime={station.lastHeartbeatAt}>{formatBusinessDateTime(station.lastHeartbeatAt, false, 'sr-Latn-RS')}</time> : 'Nema kontakta'}</td>
-        <td data-label="Akcije"><div className="gm-stations-table-actions"><Button type="button" size="small" variant="secondary" onClick={event => handlers.details(station, 'OVERVIEW', event.currentTarget)}>Detalji</Button>
+        <td data-label="Akcije"><div className="gm-stations-table-actions">
           <ResourceMenu label={`Akcije za ${station.resourceName}`} actions={stationMenuActions(station, user, handlers)}>⋯</ResourceMenu>
-          <StationOperationLinks station={station} user={user} disabled={disabled} compact /></div></td>
+        </div></td>
       </tr>
     })}</tbody>
   </table></TableShell>

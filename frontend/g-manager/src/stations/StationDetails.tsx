@@ -8,7 +8,8 @@ import { useId, type RefObject } from 'react'
 import { hasCapability } from '../auth/capabilities'
 import { gamingSessionApi } from '../api/gamingSessionApi'
 import { stationApi } from '../api/stationApi'
-import { Badge, Button, Modal, EmptyState, ErrorState, Skeleton } from '../components/ui'
+import { Badge, Button, Drawer, EmptyState, ErrorState, Skeleton } from '../components/ui'
+import { Tabs } from '../components/ui/Tabs'
 import { enforcementLabels } from '../gaming/presentation'
 import { stationSeconds, stationTimer } from '../gaming/operationsPresentation'
 import { formatBusinessDateTime } from '../reservations/dateTime'
@@ -16,10 +17,11 @@ import type { AuthUser } from '../types/auth.types'
 import type { ApplicationDefinition, ApplicationProfile } from '../types/station.types'
 import { StationOperationLinks } from './StationViews'
 import { type StationViewHandlers } from './StationViews.model'
-import { StationIllustration } from './stationPresentation'
+import { StationIcon, StationIllustration } from './stationPresentation'
 import { applicationTypeLabels, connectionStatus, operationalLabels, stationError, stationStatus, stationWarnings, type StationTab, type StationView } from './stationPresentation.model'
 
-const tabs: Array<[StationTab, string]> = [['OVERVIEW', 'Pregled'], ['CONFIGURATION', 'Konfiguracija'], ['APPLICATIONS', 'Aplikacije'], ['HISTORY', 'Istorija']]
+const stationTabs: Array<[StationTab, string]> = [['OVERVIEW', 'Pregled'], ['CONFIGURATION', 'Konfiguracija'],
+  ['APPLICATIONS', 'Aplikacije'], ['PREPARATION', 'Priprema računara'], ['HISTORY', 'Istorija']]
 const actionLabels: Record<string, string> = { SESSION_STARTED: 'Pokretanje sesije', SESSION_EXTENDED: 'Produženje sesije', SESSION_TERMINATED: 'Završavanje sesije', FORCE_LOCK: 'Prinudno zaključavanje', OPERATOR_RECOVERY: 'Fizička potvrda zaključavanja' }
 const historyStatusLabels: Record<string, string> = { PENDING: 'Čeka potvrdu', ACKNOWLEDGED: 'Potvrđena', ...enforcementLabels }
 const clientErrorLabels: Record<string, string> = { BACKEND_UNAVAILABLE: 'Server nije dostupan.', BACKEND_TIMEOUT: 'Server nije odgovorio na vreme.',
@@ -31,6 +33,7 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
   handlers: StationViewHandlers; onClose: () => void; onRefresh: () => void
 }) {
   const [tab, setTab] = useResettableState<StationTab>(() => initialTab, `${station.resourceId}:${initialTab}`), id = useId()
+  const tabs = stationTabs.filter(([value]) => value !== 'PREPARATION' || hasCapability(user, 'STATION_MAINTENANCE'))
   const management = useQuery({ queryKey: ['stations', station.resourceId, 'client-status'], queryFn: () => stationApi.clientStatus(station.resourceId),
     enabled: Boolean(station.stationProfileId) && hasCapability(user, 'STATION_READ'), refetchInterval: 15_000 })
   const client = management.isError ? undefined : management.data
@@ -40,28 +43,39 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
   const profile = profiles.find(value => value.id === station.applicationProfileId), live = station.live
   const status = stationStatus(station), connection = connectionStatus(station), warnings = stationWarnings(station)
   const date = (value?: string) => value ? formatBusinessDateTime(value, false, 'sr-Latn-RS') : 'Nije zabeleženo'
-  return <Modal open size="wide" title={station.resourceName} className="gm-stations-detail-modal" onClose={onClose} returnFocusRef={returnFocusRef}>
+  const canIdentity = hasCapability(user, 'MACHINE_IDENTITY_MANAGE')
+  const canEmployees = hasCapability(user, 'RESOURCE_MANAGE')
+  const canOperate = hasCapability(user, 'GAMING_SESSION_READ') && Boolean(live)
+  const footer = (canOperate || canIdentity || canEmployees) && <div className="gm-stations-details-actions">
+    <StationOperationLinks station={station} user={user} disabled={stale} />
+    {(canIdentity || canEmployees) && <div>
+      {canIdentity && <Button type="button" variant="secondary" disabled={handlers.administrationDisabled} onClick={() => handlers.identity(station)}>Identitet klijenta</Button>}
+      {canEmployees && <Button type="button" variant="secondary" disabled={handlers.administrationDisabled} onClick={() => handlers.employees(station)}>Zaposleni</Button>}
+    </div>}
+  </div>
+  return <Drawer open size="wide" title={station.resourceName} className="gm-stations-detail-drawer" onClose={onClose} returnFocusRef={returnFocusRef} footer={footer}>
     <div className="gm-stations-details">
-      <div className="gm-stations-details-scroll">
-        <div className="gm-stations-details-hero"><Badge tone={status.tone}>{status.label}</Badge><span>{station.resourceCode}</span>
-          <p>{station.locationName || 'Lokal nije dostupan'} · {station.areaName || 'Zona nije dostupna'}</p></div>
+        <div className="gm-stations-details-hero">
+          <span className="gm-stations-detail-icon"><StationIcon /></span>
+          <div><strong>{station.resourceCode}</strong><p>{station.locationName || 'Lokal nije dostupan'} · {station.areaName || 'Zona nije dostupna'}</p></div>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
         {stale && <div className="gm-stations-warning" role="status">Podaci mogu biti zastareli. Osvežite pre operativnih ili konfiguracionih promena.
           <Button type="button" variant="secondary" onClick={onRefresh}>Osveži podatke</Button></div>}
-        <div className="ui-tab-list gm-stations-detail-tabs" role="tablist" aria-label="Detalji gaming stanice">{tabs.map(([value, label], index) =>
-          <button key={value} type="button" role="tab" id={`${id}-${value}`} aria-selected={tab === value} aria-controls={`${id}-panel`} tabIndex={tab === value ? 0 : -1}
-            onClick={() => setTab(value)} onKeyDown={event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-              event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-              setTab(tabs[next][0]); document.getElementById(`${id}-${tabs[next][0]}`)?.focus()
-            } }}>{label}</button>)}</div>
-        <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}`} tabIndex={0}>
+        <Tabs idPrefix={id} label="Detalji gaming stanice" value={tab} onChange={value => setTab(value as StationTab)}
+          items={tabs.map(([value, label]) => ({ id: value, label }))} />
+        <section id={`${id}-panel-${tab}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`} tabIndex={0}>
           {tab === 'OVERVIEW' && <>
-            {(!station.stationProfileId || !station.applicationProfileId || !station.lastHeartbeatAt)&&<StationSetupSteps station={station} user={user} handlers={handlers}/>}
             <StationIllustration />
+            <h3 className="gm-stations-detail-section-title">Identitet i stanje</h3>
             <dl className="gm-stations-detail-fields">
               <div><dt>Naziv</dt><dd>{station.resourceName}</dd></div><div><dt>Kod</dt><dd>{station.resourceCode}</dd></div>
               <div><dt>Lokal</dt><dd>{station.locationName || 'Nije dostupan'}</dd></div><div><dt>Zona</dt><dd>{station.areaName || 'Nije dostupna'}</dd></div>
               <div><dt>Operativno stanje</dt><dd>{operationalLabels[station.operationalStatus]}</dd></div>
               <div><dt>Efektivno stanje</dt><dd>{station.effectiveStatus === 'WAITING_FOR_LOGIN' ? 'Čeka prijavu' : station.effectiveStatus === 'IN_SESSION' ? 'U sesiji' : operationalLabels[station.effectiveStatus as keyof typeof operationalLabels] ?? 'Bez veze'}</dd></div>
+            </dl>
+            <h3 className="gm-stations-detail-section-title">Gaming Client i zaključavanje</h3>
+            <dl className="gm-stations-detail-fields">
               <div><dt>Gaming Client konekcija</dt><dd><Badge tone={connection.tone}>{connection.label}</Badge></dd></div>
               <div><dt>Poslednji heartbeat</dt><dd>{date(station.lastHeartbeatAt)}{live?.staleHeartbeat && <small>Heartbeat je zastareo</small>}</dd></div>
               <div><dt>Verzija klijenta</dt><dd>{station.clientVersion || 'Nije prijavljena'}</dd></div>
@@ -84,7 +98,6 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
           </>}
           {tab === 'CONFIGURATION' && <>
             {hasCapability(user, 'STATION_MAINTENANCE') && station.clientEnabled && <StationClientUpdates stationId={station.resourceId} installedVersion={station.clientVersion} />}
-            <StationSetupSteps station={station} user={user} handlers={handlers}/>
             <dl className="gm-stations-detail-fields"><div><dt>Operativno stanje</dt><dd>{operationalLabels[station.operationalStatus]}</dd></div>
               <div><dt>Profil aplikacija</dt><dd>{station.applicationProfileName || 'Nije dodeljen'}</dd></div>
               <div><dt>Client režim</dt><dd>{station.clientMode === 'DEVELOPMENT' ? 'DEVELOPMENT · simulirana Windows zaštita' : 'PRODUCTION'}</dd></div>
@@ -108,6 +121,7 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
                 </article>
               })}
             </div>)}
+          {tab === 'PREPARATION' && <StationSetupSteps station={station} user={user} handlers={handlers}/>}
           {tab === 'HISTORY' && (!canHistory ? <EmptyState title="Istorija nije dostupna" description="Istorija je dostupna samo za stanice u vašem Gaming Operations opsegu." />
             : history.isLoading ? <Skeleton lines={5} label="Učitavanje istorije stanice" /> : history.isError ? <ErrorState message={stationError(history.error, 'Istoriju nije moguće učitati.')} action={<Button variant="secondary" type="button" onClick={() => history.refetch()}>Pokušaj ponovo</Button>} />
               : !history.data?.content.length ? <EmptyState title="Nema zabeleženih događaja" description="Komande i promene potvrde zaključavanja prikazivaće se ovde." />
@@ -119,12 +133,6 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
                 </div>)}
           {tab === 'HISTORY' && canHistory && history.data && <Pagination page={history.page} onPageChange={history.setPage} totalPages={history.data.totalPages} totalElements={history.data.totalElements} pageSize={20} loading={history.isFetching} />}
         </section>
-      </div>
-      <footer className="gm-stations-details-actions"><StationOperationLinks station={station} user={user} disabled={stale} />
-        {(hasCapability(user, 'MACHINE_IDENTITY_MANAGE') || hasCapability(user, 'RESOURCE_MANAGE')) && <div>
-          {hasCapability(user, 'MACHINE_IDENTITY_MANAGE') && <Button type="button" variant="secondary" disabled={handlers.administrationDisabled} onClick={() => handlers.identity(station)}>Identitet klijenta</Button>}
-          {hasCapability(user, 'RESOURCE_MANAGE') && <Button type="button" variant="secondary" disabled={handlers.administrationDisabled} onClick={() => handlers.employees(station)}>Zaposleni</Button>}</div>}
-      </footer>
     </div>
-  </Modal>
+  </Drawer>
 }

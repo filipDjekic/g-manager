@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Badge, Pagination, EmptyState, Input, Select, TableShell, Card } from '../components/ui'
+import { Badge, Button, Pagination, EmptyState, Input, Select, TableShell, Card } from '../components/ui'
 import { ResourceIcon } from './ResourceIcon'
 import { ResourceMenu, type ResourceMenuAction } from './ResourceMenu'
 import { resourceStatusLabels, resourceStatusTones, resourceTypeLabels, type MapResource } from './floorPlanGeometry'
@@ -26,7 +26,15 @@ export function ResourceTable({resources,areaId,actions}:{resources:MapResource[
       <label>Sortiranje<Select aria-label={"Sortiranje"} value={sort} onChange={event=>{setSort(event.target.value);changePage(1)}}><option value="name">Naziv A-Z</option><option value="name-desc">Naziv Z-A</option><option value="type">Tip</option><option value="area">Zona</option><option value="status">Status</option></Select></label>
     </div>
     {!total?<EmptyState title="Nema resursa za ovaj izbor" description="Promenite pretragu ili filtere. Mapa prikazuje sve resurse iz izabranog prostora."/>:<TableShell label="Tabela resursa"><table className="ui-data-table"><thead><tr><th scope="col">Naziv resursa</th><th scope="col">Tip</th><th scope="col">Zona</th><th scope="col">Status intervala</th><th scope="col"><span className="resource-visually-hidden">Akcije</span></th></tr></thead><tbody>
-      {filtered.slice((page-1)*size,page*size).map(resource=><tr key={resource.id}><td><div className="resource-table-name"><ResourceIcon type={resource.type}/><div><strong>{resource.name}</strong><small>{resource.code}</small></div></div></td><td>{resourceTypeLabels[resource.type]}</td><td>{resource.areaName}</td><td><Badge tone={resourceStatusTones[resource.status]}>{resourceStatusLabels[resource.status]}</Badge></td><td><ResourceMenu label={`Akcije · ${resource.name}`} actions={actions(resource)}>⋯</ResourceMenu></td></tr>)}
+      {filtered.slice((page-1)*size,page*size).map(resource=>{
+        const rowActions = actions(resource)
+        const openDetails = rowActions.find(action => action.label === 'Detalji')
+        const name = <><ResourceIcon type={resource.type}/><span><strong>{resource.name}</strong><small>{resource.code}</small></span></>
+        return <tr key={resource.id}><td>{openDetails
+          ? <Button variant="ghost" className="resource-table-name" aria-haspopup="dialog" disabled={openDetails.disabled} onClick={openDetails.onClick}>{name}</Button>
+          : <div className="resource-table-name">{name}</div>}</td>
+          <td>{resourceTypeLabels[resource.type]}</td><td>{resource.areaName}</td><td><Badge tone={resourceStatusTones[resource.status]}>{resourceStatusLabels[resource.status]}</Badge></td><td><ResourceMenu label={`Akcije · ${resource.name}`} actions={rowActions}>⋯</ResourceMenu></td></tr>
+      })}
     </tbody></table></TableShell>}
     <Pagination numbered label="Stranice resursa" page={page-1} pageSize={size} totalPages={pages} totalElements={total}
       onPageChange={page=>changePage(page+1)} onPageSizeChange={size=>setParams(current=>{const next=new URLSearchParams(current);next.set('resourceSize',String(size));next.delete('resourcePage');return next},{replace:true})}/>

@@ -36,6 +36,8 @@ export interface ManagedOrder extends Omit<Order, 'items'> {
   items: ManagedOrderItem[]
   customerName: string | null
   handledByName: string | null
+  stationId?: string | null
+  stationName?: string | null
 }
 
 export interface OrderStatistics {

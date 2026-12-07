@@ -33,7 +33,7 @@ export interface StationActionHandlers {
 }
 
 function StationActions({ station, disabled, handlers, variant = 'panel' }: {
-  station: GamingStationCard; disabled: boolean; handlers: StationActionHandlers; variant?: 'card' | 'table' | 'panel'
+  station: GamingStationCard; disabled: boolean; handlers: StationActionHandlers; variant?: 'card' | 'panel'
 }) {
   const actor = useAuthStore((state) => state.user)
   const assignmentCommand = useFinancialCommand()
@@ -57,7 +57,7 @@ function StationActions({ station, disabled, handlers, variant = 'panel' }: {
     {variant !== 'card' && <>
       {permit('FORCE_LOCK') && <Button type="button" variant="danger" disabled={disabled} onClick={() => handlers.onRecovery(station, false)}>Ponovo pošalji force-lock</Button>}
       {permit('CONFIRM_LOCKED') && <Button type="button" variant="secondary" disabled={disabled} onClick={() => handlers.onRecovery(station, true)}>Potvrdi fizički lock</Button>}
-      {variant === 'table' ? <details className="ops-more-actions"><summary>Još akcija</summary><div>{additional}</div></details> : additional}
+      {additional}
     </>}
   </div>
 }
@@ -152,14 +152,14 @@ export function StationDetailsPanel({ station, now, disabled, handlers, unavaila
   </aside>
 }
 
-export function GamingSessionsTable({ stations, selectedId, now, disabled, onSelect, handlers }: {
-  stations: GamingStationCard[]; selectedId: string; now: number; disabled: boolean
-  onSelect: (station: GamingStationCard) => void; handlers: StationActionHandlers
+export function GamingSessionsTable({ stations, selectedId, now, onSelect }: {
+  stations: GamingStationCard[]; selectedId: string; now: number
+  onSelect: (station: GamingStationCard) => void
 }) {
   return <TableShell label="Računari i sesije"><table className="ui-data-table ops-session-table">
     <caption className="ops-sr-only">Trenutno operativno stanje računara</caption>
     <thead><tr><th scope="col">Računar</th><th scope="col">Klijent</th><th scope="col">Lokacija</th><th scope="col">Početak</th>
-      <th scope="col">Planirani kraj</th><th scope="col">Preostalo</th><th scope="col">Status</th><th scope="col">Akcije</th></tr></thead>
+      <th scope="col">Planirani kraj</th><th scope="col">Preostalo</th><th scope="col">Status</th></tr></thead>
     <tbody>{stations.map((station) => {
       const seconds = stationSeconds(station, now)
       return <tr key={station.resourceId} className={selectedId === station.resourceId ? 'ops-session-row--selected' : undefined}>
@@ -172,7 +172,6 @@ export function GamingSessionsTable({ stations, selectedId, now, disabled, onSel
         <td><Badge tone={stationTones[station.status]}>{stationLabels[station.status]}</Badge>
           {!!station.commandSequence && !station.commandAcknowledgedAt && <small>Komanda čeka potvrdu</small>}
           {station.staleHeartbeat && <small className="ops-text-danger">Heartbeat zastareo</small>}</td>
-        <td><StationActions station={station} disabled={disabled} handlers={handlers} variant="table" /></td>
       </tr>
     })}</tbody>
   </table></TableShell>

@@ -104,6 +104,7 @@ function AppRoutes() {
               </Route>
               <Route element={<CapabilityGuard anyOf={['STATION_READ']} />}>
                 <Route path="stations" element={<StationsPage />} />
+                <Route path="gaming-stations" element={<StationsPage />} />
               </Route>
               <Route element={<CapabilityGuard anyOf={['GAMING_SESSION_READ']} />}>
                 <Route path="gaming-sessions" element={<GamingSessionsPage />} />

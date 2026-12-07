@@ -5,7 +5,7 @@ import { FloorPlanGeometryView } from './FloorPlanGeometryView'
 import { mapBounds, resourceStatusLabels, type MapBounds } from './floorPlanGeometry'
 import type { ResourceMapProps } from './ResourceFloorMap'
 
-export function ReadonlyResourceMap({ geometry, areas, resources, areaId, onDetails }: ResourceMapProps) {
+export function ReadonlyResourceMap({ geometry, areas, resources, areaId, onDetails, onEdit }: ResourceMapProps) {
   const svg = useRef<SVGSVGElement>(null), gridId = useId().replace(/:/g,''), moved = useRef(false)
   const gesture = useRef<{ id:number; x:number; y:number; view:MapBounds; resourceId?:string } | null>(null)
   const bounds = useMemo(()=>mapBounds(geometry,areas,resources,{},areaId),[geometry,areas,resources,areaId])
@@ -37,7 +37,8 @@ export function ReadonlyResourceMap({ geometry, areas, resources, areaId, onDeta
   }
   return <Card className="resource-map-panel" aria-label="Interaktivna mapa prostora">
     <div className="resource-section-heading"><div><h2>Dostupnost za termin</h2><p>Izaberite mesto za detalje. Status važi za izabrani početak i narednih 60 minuta.</p></div>
-      <div className="resource-map-zoom"><Button iconOnly variant="secondary" aria-label="Umanji mapu" onClick={()=>zoom(1.25)}>−</Button><Button variant="secondary" onClick={()=>setView(bounds)}>Cela mapa</Button><Button iconOnly variant="secondary" aria-label="Uvećaj mapu" onClick={()=>zoom(.8)}>+</Button></div>
+      <div className="resource-map-zoom"><Button iconOnly variant="secondary" aria-label="Umanji mapu" onClick={()=>zoom(1.25)}>−</Button><Button variant="secondary" onClick={()=>setView(bounds)}>Cela mapa</Button><Button iconOnly variant="secondary" aria-label="Uvećaj mapu" onClick={()=>zoom(.8)}>+</Button>
+        {onEdit && <Button type="button" onClick={onEdit}>Uredi raspored</Button>}</div>
     </div>
     <div className="resource-map-canvas"><svg ref={svg} role="group" tabIndex={0} viewBox={[view.x,view.y,view.width,view.height].join(' ')}
       aria-label="Mapa prostora. Strelice pomeraju mapu, plus i minus menjaju uvećanje, Home prikazuje celu mapu. Enter otvara izabrani resurs."
@@ -50,6 +51,6 @@ export function ReadonlyResourceMap({ geometry, areas, resources, areaId, onDeta
       <rect x={view.x} y={view.y} width={view.width} height={view.height} fill={'url(#'+gridId+')'}/>
       <FloorPlanGeometryView geometry={geometry} areas={areas} resources={resources} areaId={areaId} moved={moved} onDetails={onDetails} onPointerDown={(event,selection)=>begin(event,selection?.kind==='resource'?selection.id:undefined)}/>
     </svg></div>
-    <div className="resource-map-legend">{Object.entries(resourceStatusLabels).map(([status,label])=><span key={status} className={'resource-state-'+status.toLowerCase()}><i aria-hidden="true"/>{label}</span>)}<span className="resource-pan-hint">Prevucite praznu površinu za pomeranje. Prikaz Lista daje iste podatke bez korišćenja mape.</span></div>
+    <div className="resource-map-legend">{Object.entries(resourceStatusLabels).map(([status,label])=><span key={status} className={'resource-state-'+status.toLowerCase()}><i aria-hidden="true"/>{label}</span>)}<span className="resource-pan-hint">Prevucite praznu površinu za pomeranje mape.</span></div>
   </Card>
 }

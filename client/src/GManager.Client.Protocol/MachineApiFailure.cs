@@ -39,6 +39,8 @@ internal static class MachineApiErrors
             "/api/v1/machine/enforcement/lock-ack" => (clean, "enforcement.lock-ack"),
             "/api/v1/machine/session-login" => (clean, "session.login"),
             "/api/v1/machine/session-logout" => (clean, "session.logout"),
+            "/api/v1/machine/order-products" => (clean, "order.products"),
+            "/api/v1/machine/orders" => (clean, "order.create"),
             "/api/v1/machine/client-update/claim" => (clean, "update.claim"),
             _ when clean.StartsWith("/api/v1/machine/commands/", StringComparison.Ordinal) => ("/api/v1/machine/commands/{sequence}/ack", "commands.ack"),
             _ => ("/api/v1/machine", "protocol")
@@ -126,6 +128,7 @@ internal static class MachineApiErrors
         "Enrollment token is invalid or expired" => ("ENROLLMENT_TOKEN_REJECTED", message),
         "Request validation failed" => ("API_VALIDATION_FAILED", "Backend request validation failed; check the Client/API field contract."),
         "Request is not valid" => ("API_REQUEST_INVALID", "Backend could not read the request; check JSON field types and enum values."),
+        "Cena narudžbine je promenjena. Osvežite ponudu." => ("ORDER_PRICE_CHANGED", message),
         _ => null
     };
 }

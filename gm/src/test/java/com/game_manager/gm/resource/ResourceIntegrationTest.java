@@ -143,7 +143,7 @@ class ResourceIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"employeeId":"%s","serviceId":"%s","resourceId":"%s","startTime":"%s"}
                         """.formatted(firstEmployee.getId(),service.getId(),setup.resource().getId(),start)))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("CONFIRMED"));
         MvcResult available=mockMvc.perform(get("/api/v1/availability").header("Authorization",bearer(token))
                 .param("serviceId",service.getId().toString()).param("employeeId",secondEmployee.getId().toString())
                 .param("resourceId",setup.resource().getId().toString()).param("from",start.atZone(ZONE).toLocalDate().toString())

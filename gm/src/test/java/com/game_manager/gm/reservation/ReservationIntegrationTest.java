@@ -120,7 +120,7 @@ class ReservationIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andReturn();
         String reservationId = json(first, "id");
 
@@ -216,9 +216,9 @@ class ReservationIntegrationTest {
         User employee = createUser(Role.EMPLOYEE);
         User admin = createUser(Role.ADMIN);
         CatalogItem service = createCatalog(ItemType.SERVICE, true);
-        Reservation pending = createReservation(
-                customer, employee, service, Instant.now().plus(2, ChronoUnit.DAYS),
-                ReservationStatus.PENDING);
+        Instant start = futureOpenTime(2, 12, 0);
+        configureOpen(start);
+        Reservation pending = createReservation(customer, employee, service, start, ReservationStatus.PENDING);
         String employeeToken = login(employee);
 
         MvcResult confirmed = mockMvc.perform(
@@ -292,8 +292,9 @@ class ReservationIntegrationTest {
         User otherEmployee = createUser(Role.EMPLOYEE);
         User admin = createUser(Role.ADMIN);
         CatalogItem service = createCatalog(ItemType.SERVICE, true);
-        Reservation reservation = createReservation(customer, employee, service,
-                Instant.now().plus(2, ChronoUnit.DAYS), ReservationStatus.PENDING);
+        Instant start = futureOpenTime(2, 12, 0);
+        configureOpen(start);
+        Reservation reservation = createReservation(customer, employee, service, start, ReservationStatus.PENDING);
 
         mockMvc.perform(get("/api/v1/reservations/{id}", reservation.getId())
                         .header("Authorization", bearer(login(customer))))

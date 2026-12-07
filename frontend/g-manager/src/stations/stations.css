@@ -1,9 +1,9 @@
 /* Page-local surfaces inherit theme and density from the shared design tokens. */
 .gm-stations { container-type: inline-size; }
 .gm-stations :is(h1, h2, h3, h4, p, dl) { margin: 0; }
-.gm-stations :is(button, a, label, select, input), .gm-stations-dialog :is(button, input, select, textarea), .gm-stations-detail-modal :is(button, a) { min-width: 0; }
-.gm-stations :is(a, button):focus-visible, .gm-stations-dialog :is(a, button):focus-visible, .gm-stations-detail-modal :is(a, button):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
-.gm-stations :is(h1, h2, h3, strong, code, dd, small), .gm-stations-dialog :is(h2, code, dd), .gm-stations-detail-modal :is(h2, h3, h4, strong, code, dd) { overflow-wrap: anywhere; }
+.gm-stations :is(button, a, label, select, input), .gm-stations-dialog :is(button, input, select, textarea), .gm-stations-detail-drawer :is(button, a) { min-width: 0; }
+.gm-stations :is(a, button):focus-visible, .gm-stations-dialog :is(a, button):focus-visible, .gm-stations-detail-drawer :is(a, button):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.gm-stations :is(h1, h2, h3, strong, code, dd, small), .gm-stations-dialog :is(h2, code, dd), .gm-stations-detail-drawer :is(h2, h3, h4, strong, code, dd) { overflow-wrap: anywhere; }
 .gm-stations-heading-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .gm-stations-heading-actions :is(a, button) { white-space: normal; }
 .gm-stations-stat-scope { color: var(--color-text-muted); font-size: var(--font-size-xs); line-height: 1.65; margin-top: calc(-1 * var(--space-3)) !important; }
@@ -21,7 +21,7 @@
 .gm-stations-results-heading h2 > span { padding: var(--space-half) var(--space-2); font-size: var(--font-size-xs); color: var(--color-primary); border-radius: var(--radius-sm); background: var(--color-primary-bg); }
 .gm-stations-live-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .gm-stations-live-status small { color: var(--color-text-muted); font-size: var(--font-size-xs); }
-.gm-stations-table-actions .resource-menu > button { min-width: 2.3rem; }
+.gm-stations-table-actions > button { min-width: 2.3rem; }
 .gm-stations-illustration { min-width: 0; display: grid; place-items: center; border-radius: var(--radius-md); background: var(--color-bg); border: 1px solid var(--color-border); padding: var(--space-2); }
 .gm-stations-illustration > svg { display: block; width: 100%; height: auto; max-height: 7.5rem; }
 .gm-stations-session { padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); display: grid; gap: var(--space-1); }
@@ -47,7 +47,8 @@
 .gm-stations-table-title { display: flex; text-align: start; }
 .gm-stations-table-title svg { flex-shrink: 0; color: var(--color-primary); }
 .gm-stations-table-warning { color: var(--color-warning) !important; }
-.gm-stations-table-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.gm-stations-table :is(th, td):last-child { width: 1%; text-align: end; white-space: nowrap; }
+.gm-stations-table-actions { display: flex; justify-content: flex-end; }
 .gm-stations-table .gm-stations-session { min-width: 9rem; padding: 0; border: 0; background: transparent; }
 .gm-stations-table .gm-stations-timer { font-size: var(--font-size-sm); }
 .gm-stations-section-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4); }
@@ -96,41 +97,17 @@
 .gm-stations-enrollment p { margin: 0; font-size: var(--font-size-xs); line-height: 1.5; color: var(--color-text-muted); }
 .gm-stations-enrollment button { justify-self: start; }
 .gm-stations-identity-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.gm-stations-detail-modal > .ui-dialog-body { display: flex; overflow: hidden; padding: 0; }
-.gm-stations-details { display: flex; flex-direction: column; min-width: 0; min-height: 0; width: 100%; }
-.gm-stations-details-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-4); display: grid; gap: var(--space-4); align-content: start; }
-.gm-stations-details-hero { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: var(--font-size-sm); color: var(--color-text-muted); }
-.gm-stations-details-hero > p { flex-basis: 100%; margin: 0; }
-.ui-tab-list.gm-stations-detail-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: stretch;
-  gap: var(--space-1);
-  min-width: 0;
-  overflow: visible;
-  background: var(--color-surface-raised);
-}
-.ui-tab-list.gm-stations-detail-tabs [role='tab'] {
-  min-width: 0;
-  padding: var(--space-2) var(--space-1);
-  font-size: var(--font-size-xs);
-  line-height: 1.4;
-  text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.ui-tab-list.gm-stations-detail-tabs [role='tab'][aria-selected='true'] {
-  color: var(--color-primary);
-  border-color: var(--color-selected-border);
-  background: var(--color-selected-bg);
-  box-shadow: inset 0 -2px 0 var(--color-primary);
-}
-.ui-tab-list.gm-stations-detail-tabs [role='tab']:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
+.gm-stations-details { display: grid; gap: var(--space-4); min-width: 0; }
+.gm-stations-details-hero { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; font-size: var(--font-size-sm); }
+.gm-stations-details-hero > div { flex: 1 1 10rem; min-width: 0; }
+.gm-stations-details-hero p { margin: var(--space-1) 0 0; color: var(--color-text-muted); }
+.gm-stations-detail-icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: var(--radius-md); color: var(--color-primary); background: var(--color-primary-bg); }
+.gm-stations-details .ui-tab-list { white-space: nowrap; overscroll-behavior-x: contain; }
+.gm-stations-details .ui-tab-list [role='tab'] { padding-inline: var(--space-3); }
+.gm-stations-detail-section-title { margin: 0; font-size: var(--font-size-md); }
 .gm-stations-details [role='tabpanel'] { display: grid; gap: var(--space-4); min-width: 0; }
-.gm-stations-details .gm-stations-illustration > svg { max-height: 10rem; }
+.gm-stations-details .gm-stations-illustration { justify-self: start; width: min(11rem, 100%); }
+.gm-stations-details .gm-stations-illustration > svg { max-height: 5rem; }
 .gm-stations-detail-fields, .gm-stations-detail-applications dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: 0; }
 .gm-stations-details dt { color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .gm-stations-details dd { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
@@ -154,7 +131,8 @@
 .gm-stations-history article > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
 .gm-stations-history :is(time, small) { color: var(--color-text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .gm-stations-history p { margin: 0; line-height: 1.5; }
-.gm-stations-details-actions { flex-shrink: 0; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border); background: var(--color-surface); display: grid; gap: var(--space-2); max-height: 35dvh; overflow-y: auto; }
+.gm-stations-detail-drawer > .ui-dialog-footer { max-height: 35dvh; overflow-y: auto; }
+.gm-stations-details-actions { display: grid; gap: var(--space-2); width: 100%; }
 .gm-stations-details-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 @container (max-width: 900px) {
 .gm-stations-filter-main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -172,7 +150,7 @@
 }
 @media (max-width: 620px) {
   .gm-stations-form, .gm-stations-entry-fields { grid-template-columns: minmax(0, 1fr); }
-.gm-stations-details-scroll, .gm-stations-details-actions { padding: var(--space-3); }
+
 .gm-stations-details-actions :is(a, button) { min-height: 2.75rem; }
 .gm-stations-identity-actions > button { flex: 1 1 10rem; }
 .gm-stations-detail-fields, .gm-stations-detail-applications dl, .gm-stations-detail-session dl { grid-template-columns: minmax(0, 1fr); }

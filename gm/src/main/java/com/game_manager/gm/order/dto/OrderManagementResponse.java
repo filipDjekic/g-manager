@@ -8,5 +8,6 @@ import java.util.UUID;
 
 public record OrderManagementResponse(UUID id, UUID customerId, UUID handledBy,
         OrderStatus status, BigDecimal totalPrice, List<OrderManagementItemResponse> items,
-        Instant createdAt, Instant updatedAt, Long version, String customerName, String handledByName) {
+        Instant createdAt, Instant updatedAt, Long version, String customerName, String handledByName,
+        UUID stationId, String stationName) {
 }

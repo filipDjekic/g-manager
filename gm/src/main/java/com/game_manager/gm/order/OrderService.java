@@ -18,11 +18,15 @@ import com.game_manager.gm.audit.AuditVisibility;
 import com.game_manager.gm.audit.AuditWriter;
 import com.game_manager.gm.events.DomainEventType;
 import com.game_manager.gm.events.OutboxWriter;
+import com.game_manager.gm.resource.ResourceManagementService;
+import com.game_manager.gm.user.UserRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +51,8 @@ public class OrderService {
     private final OrderAuthorizationPolicy authorizationPolicy;
     private final AuditWriter auditWriter;
     private final OutboxWriter outboxWriter;
+    private final UserRepository users;
+    private final ResourceManagementService resources;
 
     @Transactional
     @PreAuthorize("hasAuthority('ORDER_CREATE')")
@@ -55,12 +61,27 @@ public class OrderService {
         if (actor.role() != Role.CUSTOMER) {
             throw new ApplicationException(HttpStatus.FORBIDDEN, "Only customers can create orders");
         }
+        return createOrder(request, actor.id(), null, null, null);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAuthority('MACHINE_PROTOCOL')")
+    public OrderResponse createForStation(CreateOrderRequest request, UUID customerId, UUID stationId, UUID sessionId,
+            BigDecimal expectedTotal) {
+        return createOrder(request, customerId, stationId, sessionId, expectedTotal);
+    }
+
+    private OrderResponse createOrder(CreateOrderRequest request, UUID customerId, UUID stationId, UUID sessionId,
+            BigDecimal expectedTotal) {
         rejectDuplicateProducts(request);
 
         Order order = new Order();
-        order.setCustomerId(actor.id());
+        order.setCustomerId(customerId);
+        order.setStationId(stationId);
+        order.setGamingSessionId(sessionId);
         order.setStatus(OrderStatus.CREATED);
         BigDecimal total = BigDecimal.ZERO;
+        var itemDescriptions = new ArrayList<String>();
         for (OrderItemRequest requestedItem : request.items()) {
             CatalogItem product = catalogService.getActiveById(requestedItem.productId());
             if (product.getType() != ItemType.PRODUCT) {
@@ -75,11 +96,21 @@ public class OrderService {
             item.setLineTotal(lineTotal);
             order.addItem(item);
             total = total.add(lineTotal);
+            itemDescriptions.add("%s × %d".formatted(product.getName(), requestedItem.quantity()));
+        }
+        if (expectedTotal != null && total.compareTo(expectedTotal) != 0) {
+            throw new ApplicationException(HttpStatus.CONFLICT, "Cena narudžbine je promenjena. Osvežite ponudu.");
         }
         order.setTotalPrice(total);
         Order saved = orderRepository.saveAndFlush(order);
+        String customer = users.displayNames(Set.of(customerId)).stream().findFirst()
+                .map(UserRepository.DisplayName::getName).orElse(customerId.toString());
+        String origin = stationId == null ? customer : customer + " · Stanica: "
+                + resources.resourceNames(Set.of(stationId)).getOrDefault(stationId, stationId.toString());
+        String details = "#%s · %s · %s · Ukupno: %s RSD".formatted(saved.getId().toString().substring(0, 8),
+                origin, String.join(", ", itemDescriptions), total.toPlainString());
         outboxWriter.write(DomainEventType.ORDER_CREATED, "ORDER", saved.getId(),
-                java.util.Map.of("status", saved.getStatus().name()));
+                Map.of("status", saved.getStatus().name(), "details", details));
         return OrderResponse.from(saved);
     }
 

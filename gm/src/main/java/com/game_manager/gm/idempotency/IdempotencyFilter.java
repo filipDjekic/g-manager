@@ -2,6 +2,7 @@ package com.game_manager.gm.idempotency;
 
 import com.game_manager.gm.common.error.ApiErrorFactory;
 import com.game_manager.gm.common.security.AuthenticatedUser;
+import com.game_manager.gm.common.security.MachineStationIdentity;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,18 +30,21 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 public class IdempotencyFilter extends OncePerRequestFilter {
     public static final String REPLAY_HEADER = "Idempotency-Replayed";
+    private static final String MACHINE_ORDERS = "/api/v1/machine/orders";
     private static final Set<String> TIME_GRANT_FIELDS = Set.of("minutes", "priceVersion");
     private final IdempotencyService idempotencyService;
     private final CanonicalRequestHasher requestHasher;
     private final ApiErrorFactory apiErrorFactory;
     private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
+    private final MachineStationIdentity machines;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !"POST".equals(request.getMethod())
                 || !("/api/v1/reservations".equals(request.getRequestURI())
                 || "/api/v1/orders".equals(request.getRequestURI())
+                || MACHINE_ORDERS.equals(request.getRequestURI())
                 || request.getRequestURI().startsWith("/api/v1/gaming-billing/")
                 || request.getRequestURI().matches("/api/v1/gaming-operations/stations/[^/]+/prepare")
                 || "/api/v1/waitlist/management".equals(request.getRequestURI())
@@ -62,7 +66,12 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         }
         Object principal = SecurityContextHolder.getContext().getAuthentication() == null ? null
                 : SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        if (!(principal instanceof AuthenticatedUser user)) {
+        UUID principalId;
+        if (MACHINE_ORDERS.equals(request.getRequestURI()) && machines.isAuthenticatedMachine()) {
+            principalId = machines.requireStationId();
+        } else if (!MACHINE_ORDERS.equals(request.getRequestURI()) && principal instanceof AuthenticatedUser user) {
+            principalId = user.id();
+        } else {
             writeError(request, response, HttpStatus.UNAUTHORIZED, "Authentication is required");
             return;
         }
@@ -84,7 +93,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         }
         String endpoint = request.getMethod() + " " + request.getRequestURI();
         IdempotencyService.ReservationResult result =
-                idempotencyService.reserve(user.id(), key, endpoint, requestHasher.hash(payload));
+                idempotencyService.reserve(principalId, key, endpoint, requestHasher.hash(payload));
         switch (result.outcome()) {
             case DIFFERENT_HASH -> writeError(request, response, HttpStatus.CONFLICT,
                     "Idempotency-Key was already used with a different request");
@@ -96,7 +105,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             case COMPLETED -> replay(response, result);
             case NEW, EXPIRED_RECOVERED -> executeNew(
                     new CachedBodyHttpServletRequest(request, body), response, chain,
-                    user.id(), key, endpoint, result.processingToken());
+                    principalId, key, endpoint, result.processingToken());
         }
     }
 
@@ -116,6 +125,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         if (request.getRequestURI().startsWith("/api/v1/gaming-billing/") || request.getRequestURI().startsWith("/api/v1/gaming-sessions")
                 || "/api/v1/reservations".equals(request.getRequestURI())
+                || MACHINE_ORDERS.equals(request.getRequestURI())
                 || "/api/v1/reservations/recurrence".equals(request.getRequestURI())) {
             transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         }

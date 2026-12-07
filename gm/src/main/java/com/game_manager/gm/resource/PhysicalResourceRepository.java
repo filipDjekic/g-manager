@@ -22,4 +22,7 @@ public interface PhysicalResourceRepository extends JpaRepository<PhysicalResour
   + "order by r.name, r.id")
  List<com.game_manager.gm.resource.dto.ResourceSearchReference> search(@Param("query") String query,@Param("publicOnly") boolean publicOnly,@Param("id") UUID id,org.springframework.data.domain.Pageable page);
  @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select r from PhysicalResource r where r.id=:id") Optional<PhysicalResource> findLocked(@Param("id") UUID id);
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("select r from PhysicalResource r where r.areaId in :areaIds order by r.id")
+ List<PhysicalResource> lockLayoutResources(@Param("areaIds") Collection<UUID> areaIds);
 }

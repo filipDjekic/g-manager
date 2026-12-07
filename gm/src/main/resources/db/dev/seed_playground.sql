@@ -2,6 +2,8 @@
 -- This script deliberately requires @gmanager_allow_dev_seed = 1 in the same session.
 -- It is not a Flyway migration and must never be executed against production.
 
+SET NAMES utf8mb4;
+
 DELIMITER $$
 
 DROP PROCEDURE IF EXISTS seed_gmanager_playground$$

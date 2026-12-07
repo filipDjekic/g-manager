@@ -5,7 +5,9 @@ import com.game_manager.gm.common.config.PageRequestFactory;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.common.security.AuthenticatedUser;
 import com.game_manager.gm.common.security.CurrentUserProvider;
+import com.game_manager.gm.common.security.Permission;
 import com.game_manager.gm.common.security.Role;
+import com.game_manager.gm.common.security.RolePermissions;
 import com.game_manager.gm.common.security.SessionRevocationPort;
 import com.game_manager.gm.media.FileStorageService;
 import com.game_manager.gm.user.dto.ChangePasswordRequest;
@@ -60,6 +62,13 @@ public class UserService {
     @Transactional(readOnly = true)
     public java.util.Optional<String> activeEmail(UUID id) {
         return userRepository.findById(id).filter(User::isActive).map(User::getEmail);
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.List<UUID> activeStaffWith(Permission permission, Set<Role> eligibleRoles) {
+        var roles = java.util.EnumSet.copyOf(eligibleRoles);
+        roles.removeIf(role -> !RolePermissions.has(role, permission));
+        return roles.isEmpty() ? java.util.List.of() : userRepository.activeIdsForRoles(roles);
     }
 
     @Transactional(readOnly = true)

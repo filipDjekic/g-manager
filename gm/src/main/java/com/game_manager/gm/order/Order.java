@@ -34,6 +34,14 @@ public class Order extends BaseEntity {
     @Column(name = "handled_by", length = 36)
     private UUID handledBy;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "station_id", length = 36)
+    private UUID stationId;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "gaming_session_id", length = 36)
+    private UUID gamingSessionId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private OrderStatus status;

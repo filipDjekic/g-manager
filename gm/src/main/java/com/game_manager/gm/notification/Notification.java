@@ -13,7 +13,7 @@ public class Notification extends BaseEntity {
  @JdbcTypeCode(SqlTypes.CHAR) @Column(name="recipient_id",nullable=false,length=36) private UUID recipientId;
  @Enumerated(EnumType.STRING) @Column(nullable=false,length=80) private NotificationType type;
  @Enumerated(EnumType.STRING) @Column(nullable=false,length=20) private NotificationPriority priority;
- @Column(nullable=false,length=180) private String title; @Column(nullable=false,length=1000) private String body;
+ @Column(nullable=false,length=180) private String title; @Column(nullable=false,columnDefinition="LONGTEXT") private String body;
  @Enumerated(EnumType.STRING) @Column(name="resource_type",length=30) private SearchResourceType resourceType;
  @JdbcTypeCode(SqlTypes.CHAR) @Column(name="resource_id",length=36) private UUID resourceId;
  @Column(name="deep_link",nullable=false,length=500) private String deepLink;

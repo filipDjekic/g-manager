@@ -2,6 +2,7 @@ import { StartSessionDialog } from '../gaming/StartSessionDialog'
 import { useServerNow } from '../gaming/useServerNow'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
+import { CalendarReservationHistory, CalendarReservationOverview, CalendarReservationUpdated, type CalendarResourceDetails } from '../calendar/CalendarReservationDetails'
 import { reservationArrival } from './reservationArrival'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -28,13 +29,13 @@ type ReservationDetailsProps = {
   onChanged?: () => void | Promise<void>
   initialAction?: ReservationDetailAction
   appearance?: 'operations' | 'calendar' | 'customer'
-  areaNames?: Record<string,string>
+  resourceDetails?: Record<string, CalendarResourceDetails>
   returnFocusRef?: RefObject<HTMLElement | null>
 }
 export function ReservationDetailsDrawer(props: ReservationDetailsProps) {
   return <ReservationDetailsContent key={props.reservationId??'closed'} {...props}/>
 }
-function ReservationDetailsContent({ reservationId, onClose, onChanged, initialAction, appearance, areaNames, returnFocusRef }: ReservationDetailsProps) {
+function ReservationDetailsContent({ reservationId, onClose, onChanged, initialAction, appearance, resourceDetails, returnFocusRef }: ReservationDetailsProps) {
   const isCalendar = appearance === 'calendar'
   const isCustomer = appearance === 'customer', isModal = isCustomer
   const errorMessage = isCustomer ? customerReservationError : apiErrorMessage
@@ -49,10 +50,10 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
   const assignment = useRef<HTMLElement>(null)
   const editSection = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!isModal || !editId) return
+    if ((!isModal && !isCalendar) || !editId) return
     editSection.current?.scrollIntoView({block:'nearest'})
     editSection.current?.querySelector<HTMLInputElement>('input')?.focus({preventScroll:true})
-  },[isModal,editId])
+  },[isModal,isCalendar,editId])
   const detail = useQuery({
     queryKey: queryKeys.reservationDetail(reservationId ?? ''),
     queryFn: () => reservationApi.detail(reservationId!),
@@ -106,27 +107,43 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
     },
     onError: async () => { await Promise.all([detail.refetch(),resourceOptions.refetch()]) },
   })
-  const title = value ? `${value.serviceName} · ${formatBusinessDateTime(value.startTime)}` : 'Detalji rezervacije'
+  const title = value && !isCalendar ? `${value.serviceName} · ${formatBusinessDateTime(value.startTime)}` : 'Detalji rezervacije'
   const busy = transition.isPending || assign.isPending || editBusy
   useDirtyGuard(busy, { pending: busy })
+  const canAssign = value?.resourceRequired && !value.resourceId && value.canAssignResource
+  const canOpenEdit = value && value.canEdit && !isCustomer && !value.readOnly && editId !== value.id
+  const editButton = canOpenEdit && <Button variant="secondary" onClick={() => setEditId(value.id)}>Izmeni vreme ili stanicu</Button>
+  const assignButton = canAssign && <Button type="button" loading={assign.isPending}
+    disabled={resourceOptions.isFetching || !resourceOptions.data?.resources.some((resource) => resource.id === resourceId && resource.available)}
+    onClick={() => assign.mutate()}>Dodeli resurs</Button>
+  const realizeButton = canRealize && <Button type="button" onClick={() => setRealizeOpen(true)}>Realizuj rezervaciju</Button>
+  const statusButtons = !isCustomer && value && value.allowedActions.length > 0 && value.allowedActions.map((next) =>
+    <Button type="button" key={next} disabled={busy}
+      variant={next === 'REJECTED' || next === 'CANCELLED' ? 'danger' : 'primary'}
+      onClick={() => next === 'CONFIRMED' ? transition.mutate({ next }) : setAction(next)}>{actionLabels[next]}</Button>)
+  const calendarFooter = isCalendar && value && (editButton || assignButton || realizeButton || statusButtons)
+    ? <div className="gm-calendar-detail-footer">
+      <CalendarReservationUpdated updatedAt={value.updatedAt} />
+      <div className="ui-actions gm-calendar-detail-actions">{editButton}{assignButton}{realizeButton}{statusButtons}</div>
+    </div> : undefined
   const content = <>
       {detail.isLoading && <Skeleton lines={7} label="Učitavanje detalja rezervacije" />}
       {detail.error && <ErrorState message={errorMessage(detail.error, 'Detalje rezervacije nije moguće učitati.')}
         action={<Button variant="secondary" onClick={() => detail.refetch()}>Pokušaj ponovo</Button>} />}
       {transition.error && <ErrorState message={errorMessage(transition.error, 'Status rezervacije nije moguće promeniti.')}/>}
-      {value && <div className={`reservation-detail${isCalendar ? ` gm-calendar-status-${value.status.toLowerCase()}` : ''}`}>
+      {value && <div className="reservation-detail">
         {isCustomer && <ReservationServiceMedia serviceId={value.serviceId} eager />}
-        <Badge tone={reservationTones[value.status]}>{labels[value.status]}</Badge>
+        {isCalendar ? <CalendarReservationOverview value={value} resource={value.resourceId ? resourceDetails?.[value.resourceId] : undefined} />
+          : <Badge tone={reservationTones[value.status]}>{labels[value.status]}</Badge>}
         {arrival === 'waiting' && <Badge tone="info">Čeka prijavu na Windows Client</Badge>}
         {arrival === 'late' && <Badge tone="warning">Klijent kasni</Badge>}
         {value.readOnly&&<p className="reservation-readonly-notice" role="status">Nemate ovlašćenje za upravljanje rezervacijama ove stanice.</p>}
-        <dl>
+        {!isCalendar && <dl>
           {!isCustomer && <div><dt>Klijent</dt><dd>{value.customerName}</dd></div>}
           {!isCustomer && value.customerContact && <div><dt>Kontakt</dt><dd>{value.customerContact}</dd></div>}
           <div><dt>Usluga</dt><dd>{value.serviceName}</dd></div>
           {!!value.employeeName && <div><dt>Zaposleni</dt><dd>{value.employeeName}</dd></div>}
           <div><dt>{isModal ? 'Lokal' : 'Lokacija'}</dt><dd>{value.locationName || 'Lokacija nije dodeljena'}</dd></div>
-          {isCalendar && value.resourceId && areaNames?.[value.resourceId] && <div><dt>Zona</dt><dd>{areaNames[value.resourceId]}</dd></div>}
           {isCustomer && customerArea && <div><dt>Zona</dt><dd>{customerArea}</dd></div>}
           <div>
             <dt>Računar / resurs</dt>
@@ -136,7 +153,6 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
                 : `${value.resourceCode} · ${value.resourceName}`
               : value.resourceRequired ? 'Obavezni resurs nije dodeljen' : 'Usluga ne zahteva resurs'}</dd>
           </div>
-          {isCalendar && <div><dt>Datum</dt><dd>{new Intl.DateTimeFormat('sr-Latn-RS',{timeZone:'Europe/Belgrade',dateStyle:'long'}).format(new Date(value.startTime))}</dd></div>}
           {isCustomer && <div><dt>Datum</dt><dd>{customerDate(value.startTime)}</dd></div>}
           <div><dt>Početak</dt><dd>{isModal ? formatBusinessTime(value.startTime) : formatBusinessDateTime(value.startTime)}</dd></div>
           <div><dt>Kraj</dt><dd>{isModal ? formatBusinessIntervalEnd(value.startTime,value.endTime,'sr-Latn-RS') : formatBusinessDateTime(value.endTime)}</dd></div>
@@ -144,7 +160,7 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
           {!value.readOnly&&<div><dt>Napomena</dt><dd>{value.note || 'Nema napomene'}</dd></div>}
           {<><div><dt>Kreirano</dt><dd>{formatBusinessDateTime(value.createdAt)}</dd></div>
           <div><dt>Izmenjeno</dt><dd>{formatBusinessDateTime(value.updatedAt)}</dd></div></>}
-        </dl>
+        </dl>}
         {value.resourceRequired && !value.resourceId && <section ref={assignment} tabIndex={-1} className="reservation-resource-assignment">
           <Alert tone="danger" role="alert">Rezervacija nema zahtevan fizički resurs. Potrebna je ručna dodela; potvrđivanje nije dozvoljeno.</Alert>
           {value.canAssignResource && <>
@@ -159,29 +175,23 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
             </Select></label>
             {!resourceOptions.isLoading && !resourceOptions.error && !resourceOptions.data?.resources.some((resource) => resource.available)
               && <p>Nema slobodnog kompatibilnog resursa za ovaj termin. Rezervaciju možete otkazati.</p>}
-            <Button type="button" loading={assign.isPending}
-              disabled={resourceOptions.isFetching || !resourceOptions.data?.resources.some((resource) => resource.id === resourceId && resource.available)}
-              onClick={() => assign.mutate()}>Dodeli resurs</Button>
+            {!isCalendar && assignButton}
             {assign.error && <Alert tone="danger" role="alert">{errorMessage(assign.error, 'Resurs nije moguće dodeliti.')}</Alert>}
           </>}
         </section>}
         {value.canEdit&&!isCustomer&&!value.readOnly&&<>
           {editId===value.id?<div ref={editSection}><ReservationEditForm key={`${value.id}:${value.version}`} value={value} locale={appearance ? 'sr-Latn-RS' : 'sr-RS'} onBusyChange={setEditBusy} onClose={()=>setEditId(null)} onChanged={async()=>{
             await Promise.all([client.invalidateQueries({queryKey:['reservations']}),detail.refetch(),Promise.resolve(onChanged?.())])
-          }}/></div>:!isModal && <Button variant="secondary" onClick={()=>setEditId(value.id)}>Izmeni vreme ili stanicu</Button>}
+          }}/></div>:!isModal && !isCalendar && editButton}
         </>}
-        {value.history.length > 0 && <details className="ui-secondary-section"><summary>Istorija rezervacije</summary><ol className="reservation-history">
+        {isCalendar ? <CalendarReservationHistory value={value} /> : value.history.length > 0 && <details className="ui-secondary-section"><summary>Istorija rezervacije</summary><ol className="reservation-history">
           {value.history.map((item) => <li key={`${item.fromStatus}-${item.toStatus}-${item.occurredAt}`}>
             {labels[item.fromStatus]} → {labels[item.toStatus]} · {formatBusinessDateTime(item.occurredAt)}
             {item.reason && <span> · Razlog: {item.reason}</span>}</li>)}
         </ol></details>}
-        {canRealize && <Button type="button" onClick={() => setRealizeOpen(true)}>Realizuj rezervaciju</Button>}
-        {!isCustomer && value.allowedActions.length > 0 && <div className="ui-actions card-actions">
-          {value.allowedActions.map((next) => <Button type="button" key={next}
-            disabled={transition.isPending || assign.isPending || editBusy}
-            variant={next === 'REJECTED' || next === 'CANCELLED' ? 'danger' : 'primary'}
-            onClick={() => next === 'CONFIRMED' ? transition.mutate({ next }) : setAction(next)}>{actionLabels[next]}</Button>)}
-        </div>}
+        {isCalendar && !calendarFooter && <CalendarReservationUpdated updatedAt={value.updatedAt} />}
+        {!isCalendar && realizeButton}
+        {!isCalendar && statusButtons && <div className="ui-actions card-actions">{statusButtons}</div>}
       </div>}
     </>
   return <>
@@ -191,7 +201,8 @@ function ReservationDetailsContent({ reservationId, onClose, onChanged, initialA
         {!value.readOnly && value.allowedActions.includes('CANCELLED') && <Button type="button" variant="danger" disabled={busy || detail.isFetching} onClick={()=>setAction('CANCELLED')}>Otkaži</Button>}
         <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Zatvori</Button>
       </div>}>{content}</Modal> : <Drawer size="wide" open={Boolean(reservationId)} title={title} onClose={onClose} returnFocusRef={returnFocusRef}
-      className={appearance === 'operations' ? 'reservation-detail-drawer' : ''} closeDisabled={busy}>{content}</Drawer>}
+      className={isCalendar ? 'gm-calendar-detail' : appearance === 'operations' ? 'reservation-detail-drawer' : ''}
+      closeDisabled={busy} footer={calendarFooter}>{content}</Drawer>}
     {realizeOpen && reservationId && <StartSessionDialog reservation={{ id: reservationId }}
       onClose={() => setRealizeOpen(false)} onStarted={() => { void detail.refetch(); void onChanged?.() }} />}
     <ActionDialog open={Boolean(action)} disabled={!action || !value?.allowedActions.includes(action)} title={`${action ? actionLabels[action] : ''} rezervaciju`}

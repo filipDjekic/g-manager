@@ -13,7 +13,7 @@ export interface ResourceView { id:string;areaId:string;serviceId:string;code:st
 export interface ResourceAvailability extends Omit<ResourceView,'description'|'active'|'bookable'|'capacity'|'displayOrder'|'version'> { status:'AVAILABLE'|'OCCUPIED'|'INACTIVE'|'MAINTENANCE'|'RETIRED';start:string;end:string }
 export type LocationInput=Omit<LocationView,'id'|'version'> & {version?:number}
 export type AreaInput=Omit<AreaView,'id'|'locationId'|'version'> & {version?:number}
-export type ResourceInput=Omit<ResourceView,'id'|'areaId'|'version'> & {version?:number}
+export type ResourceInput=Omit<ResourceView,'id'|'areaId'|'version'|'x'|'y'> & {version?:number;x?:number;y?:number}
 
 export interface FloorPlanRoom { id:string;label:string;areaId:string|null;x:number;y:number;width:number;height:number }
 export interface FloorPlanWall { id:string;x1:number;y1:number;x2:number;y2:number;thickness:number }

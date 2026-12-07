@@ -32,7 +32,7 @@ import type { GamingStationCard } from '../types/gamingSession.types'
 const defaults = { search: '', locationId: '', status: '', attention: '', expiring: '', ready: '', sessions: '', offline: '', sort: 'attention', stationId: '', stationPage: '1', sessionPage: '1', stationSize: '10', sessionSize: '10', view: 'cards' }
 const allowed = Object.keys(defaults) as (keyof typeof defaults)[]
 
-export function GamingOperationsWorkspace({ workday = false }: { workday?: boolean }) {
+export function GamingOperationsWorkspace({ workday = false, tableOnly = false }: { workday?: boolean; tableOnly?: boolean }) {
   const [paymentOpen, setPaymentOpen] = useState(false)
   const actor = useAuthStore((state) => state.user)
   const canRead = hasCapability(actor, 'GAMING_SESSION_READ')
@@ -89,6 +89,10 @@ export function GamingOperationsWorkspace({ workday = false }: { workday?: boole
     if (Object.keys(changes).length) setUrl(changes, true)
   }, [board.data, board.error, stationPage, sessionPage, url.state.stationPage, url.state.sessionPage, setUrl])
 
+  useEffect(() => {
+    if (tableOnly && url.state.view) setUrl({ view: '' }, true)
+  }, [tableOnly, url.state.view, setUrl])
+
   function setFilters(changes: Partial<typeof defaults>, replace = false) {
     setUrl({ ...changes, stationPage: '1', sessionPage: '1' }, replace)
   }
@@ -136,8 +140,8 @@ export function GamingOperationsWorkspace({ workday = false }: { workday?: boole
       <SegmentedControl label="Prikaz računara" value={url.state.attention === 'true' ? 'attention' : primary}
         options={[{ value: 'all', label: 'Svi' }, { value: 'ready', label: 'Spremni' }, { value: 'sessions', label: 'Aktivni' }, { value: 'attention', label: 'Za proveru' }]}
         onChange={value => { if (value === 'attention') alertFilter('attention'); else primaryFilter(value) }} />
-      <div className="ui-actions"><SegmentedControl label="Način prikaza" value={url.state.view === 'table' ? 'table' : 'cards'}
-        options={[{ value: 'cards', label: 'Kartice' }, { value: 'table', label: 'Lista' }]} onChange={view => setUrl({ view })} />
+      <div className="ui-actions">{!tableOnly && <SegmentedControl label="Način prikaza" value={url.state.view === 'table' ? 'table' : 'cards'}
+        options={[{ value: 'cards', label: 'Kartice' }, { value: 'table', label: 'Lista' }]} onChange={view => setUrl({ view })} />}
         <Button variant="secondary" aria-expanded={moreFilters} onClick={() => setMoreFilters(value => !value)}>Više filtera</Button>
         <Button variant="ghost" onClick={() => url.apply({})}>Poništi filtere</Button></div>
       {moreFilters && <div className="ops-filter-fields"><label>Status<Select value={url.state.status} onChange={event => setFilters({ status: event.target.value, ready: '', sessions: '' })}>
@@ -158,8 +162,8 @@ export function GamingOperationsWorkspace({ workday = false }: { workday?: boole
           !stations.length ? <EmptyState title="Nema dostupnih stanica" description={actor?.role==='EMPLOYEE'?'Nemate dostupne dodeljene PC stanice. Zatražite od administratora dodelu konkretnih resursa.':'Dodajte Gaming PC i proverite njegovu konfiguraciju.'}
             action={hasCapability(actor, 'STATION_READ') && <Link to="/stations">Podešavanje stanica</Link>} /> :
           !filtered.length ? <EmptyState title="Nema stanica za izabrane filtere" action={<Button onClick={() => url.apply({})}>Prikaži sve stanice</Button>} /> :
-          url.state.view === 'table' ? <GamingSessionsTable stations={pageStations} selectedId={selectedResourceId} now={now}
-            disabled={disabled} handlers={handlers} onSelect={selectStation} /> : <div className="ops-station-grid">{pageStations.map((station) => <StationTile key={station.resourceId} station={station}
+          (tableOnly || url.state.view === 'table') ? <GamingSessionsTable stations={pageStations} selectedId={selectedResourceId} now={now}
+            onSelect={selectStation} /> : <div className="ops-station-grid">{pageStations.map((station) => <StationTile key={station.resourceId} station={station}
             seconds={stationSeconds(station, now)} selected={station.resourceId === selectedResourceId} disabled={disabled} handlers={handlers} onSelect={selectStation} />)}</div>}
         {board.data && <GamingBoardPagination page={stationPage} pageSize={stationPageSize} total={filtered.length} label="Stranice računara"
           loading={board.isFetching} onSizeChange={size => setUrl({ stationSize: String(size), stationPage: '1' })}
@@ -173,7 +177,7 @@ export function GamingOperationsWorkspace({ workday = false }: { workday?: boole
       <div className="gaming-ops-page">{!wide && selectedStation && <StationDetailsPanel station={selectedStation} now={now} disabled={disabled} handlers={handlers} />}</div>
     </Drawer>
     <details className="ui-advanced-filters"><summary>Samo aktivne sesije ({sessions.length})</summary>
-      <GamingSessionsTable stations={pageSessions} selectedId={selectedResourceId} now={now} disabled={disabled} handlers={handlers} onSelect={selectStation} />
+      <GamingSessionsTable stations={pageSessions} selectedId={selectedResourceId} now={now} onSelect={selectStation} />
       <GamingBoardPagination page={sessionPage} pageSize={sessionPageSize} total={sessions.length} label="Stranice aktivnih sesija"
         onSizeChange={size => setUrl({ sessionSize: String(size), sessionPage: '1' })} onChange={page => setUrl({ sessionPage: String(page + 1) })} />
     </details>

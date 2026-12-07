@@ -11,6 +11,15 @@ import com.game_manager.gm.machine.dto.MachineDtos.*;import jakarta.validation.V
  @PostMapping("/commands/{sequence}/ack")public CommandAckResponse ack(@PathVariable long sequence){return service.acknowledge(sequence);}
  @PostMapping("/session-login")public SessionLoginResponse sessionLogin(@Valid@RequestBody SessionLoginRequest r){return service.sessionLogin(r);}
  @PostMapping("/session-logout")@ResponseStatus(HttpStatus.NO_CONTENT)public void sessionLogout(@Valid@RequestBody SessionLogoutRequest r){service.sessionLogout(r);}
+ @GetMapping("/order-products")
+ public List<OrderProduct> orderProducts(@RequestParam UUID sessionId) {
+  return service.orderProducts(sessionId);
+ }
+ @PostMapping("/orders")
+ @ResponseStatus(HttpStatus.CREATED)
+ public StationOrderReceipt order(@Valid @RequestBody StationOrderRequest request) {
+  return service.order(request);
+ }
  @GetMapping("/configuration")public com.game_manager.gm.machine.dto.StationPolicyDtos.SignedStationPolicy configuration(){return configuration.current();}
  @GetMapping("/lease")public SignedSessionLease lease(){return leases.lease();}
  @PostMapping("/enforcement/lock-ack")public LockAckResponse lockAck(@Valid@RequestBody LockAckRequest request){return leases.lockAck(request);}

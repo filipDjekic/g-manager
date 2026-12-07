@@ -25,12 +25,11 @@ export function FloorPlanInspector({selection,geometry,areas,resources,positions
       {wall&&number('Debljina',wall.thickness,thickness=>updateWall({thickness}),1)}
       {door&&<label>Vrsta<Select aria-label={"Vrsta"} disabled={disabled} value={door.kind} onChange={event=>updateDoor({kind:event.target.value as 'DOOR'|'PASSAGE'})}><option value="DOOR">Vrata</option><option value="PASSAGE">Prolaz</option></Select></label>}
       {resource?.details&&(()=>{const value={...resource.details,...positions[resource.id]};return <>
-        {number('X u zoni',value.x,x=>onPosition(resource.id,{x}),0,true)}{number('Y u zoni',value.y,y=>onPosition(resource.id,{y}),0,true)}
         {number('Širina u zoni',value.width,width=>onPosition(resource.id,{width}),1,true)}{number('Visina u zoni',value.height,height=>onPosition(resource.id,{height}),1,true)}
         {number('Rotacija °',value.rotation,rotation=>onPosition(resource.id,{rotation}),-360,true)}
       </>})()}
     </div>
-    {resource&&<p className="resource-map-hint">{resourceTypeLabels[resource.type]} · {resource.areaName}. Koordinate i dimenzije su u postojećem koordinatnom sistemu zone. Pomeranje ne menja zonu, uslugu ni rezervacije.</p>}
+    {resource&&<p className="resource-map-hint">{resourceTypeLabels[resource.type]} · {resource.areaName}. Prevucite resurs da promenite njegovu poziciju u zoni.</p>}
     {room&&<p className="resource-map-hint">Prostorija određuje vizuelni položaj zone. Nova poslovna zona kreira se kroz „Upravljaj prostorom“.</p>}
   </section>
 }

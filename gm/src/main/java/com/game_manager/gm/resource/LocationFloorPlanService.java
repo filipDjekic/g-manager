@@ -40,7 +40,7 @@ public class LocationFloorPlanService {
         if (request.version() == null || request.version() != actualVersion)
             throw conflict("Floor plan was changed; reload the map before saving again");
 
-        Set<UUID> areaIds = new HashSet<>();
+        Map<UUID, Area> layoutAreas = new HashMap<>();
         Map<UUID, Long> requestedAreas = new HashMap<>();
         for (AreaVersion area : request.areaVersions()) {
             if (requestedAreas.put(area.id(), area.version()) != null) throw invalid("Duplicate area version");
@@ -51,28 +51,41 @@ public class LocationFloorPlanService {
             entityManager.refresh(area, LockModeType.PESSIMISTIC_READ);
             if (!Objects.equals(area.getVersion(), requestedAreas.get(area.getId())))
                 throw conflict("Area was changed; reload the map before saving again");
-            areaIds.add(area.getId());
+            layoutAreas.put(area.getId(), area);
         }
+        Set<UUID> areaIds = layoutAreas.keySet();
         if (!areaIds.equals(requestedAreas.keySet())) throw conflict("Location areas were changed; reload the map before saving again");
         validateGeometry(request.geometry(), areaIds);
 
         // Position-only saves also advance the floor plan's revision.
         if (plan != null) entityManager.lock(plan, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
 
+        // Lock all resources, including unchanged neighbors, before validating the final layout.
+        Map<UUID, PhysicalResource> layoutResources = new HashMap<>();
+        Map<UUID, List<PhysicalResource>> byArea = new HashMap<>();
+        if (!areaIds.isEmpty()) {
+            for (PhysicalResource resource : resources.lockLayoutResources(areaIds)) {
+                layoutResources.put(resource.getId(), resource);
+                byArea.computeIfAbsent(resource.getAreaId(), ignored -> new ArrayList<>()).add(resource);
+            }
+        }
         Set<UUID> positionIds = new HashSet<>();
         List<PhysicalResource> changedResources = new ArrayList<>();
-        // Stable lock order also protects concurrent resource configuration and map saves.
-        for (ResourcePosition position : request.resourcePositions().stream()
-                .sorted(Comparator.comparing(ResourcePosition::id)).toList()) {
+        for (ResourcePosition position : request.resourcePositions()) {
             if (!positionIds.add(position.id())) throw invalid("Duplicate resource position");
-            PhysicalResource resource = resources.findLocked(position.id()).orElseThrow(() -> missing("Resource not found"));
-            if (!areaIds.contains(resource.getAreaId())) throw invalid("Resource does not belong to this location");
+            PhysicalResource resource = layoutResources.get(position.id());
+            if (resource == null) throw invalid("Resource does not belong to this location");
             if (!Objects.equals(resource.getVersion(), position.version()))
                 throw conflict("Resource was changed; reload the map before saving again");
             resource.setX(position.x()); resource.setY(position.y());
             resource.setWidth(position.width()); resource.setHeight(position.height());
             resource.setRotation(position.rotation());
             changedResources.add(resource);
+        }
+        for (var entry : byArea.entrySet()) {
+            for (PhysicalResource resource : entry.getValue()) {
+                ResourceLayout.validate(layoutAreas.get(entry.getKey()), resource, entry.getValue());
+            }
         }
         if (plan == null) { plan = new LocationFloorPlan(); plan.setLocationId(locationId); }
         plan.setGeometryJson(mapper.writeValueAsString(request.geometry()));

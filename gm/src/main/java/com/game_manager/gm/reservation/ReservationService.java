@@ -119,9 +119,7 @@ public class ReservationService {
                 request.locationId(), request.startTime(), endTime,allowed,request.areaId());
         if (actor.role()!=Role.CUSTOMER && !ownNonPhysical) resourceAccess.requireManageForUpdate(actor,
                 java.util.Collections.singletonList(resource==null ? null : resource.getId()),Permission.RESERVATION_CREATE);
-        if(resource==null && request.locationId()!=null) resourceService.requireActiveLocation(request.locationId());
-        workingHoursService.validateWithinWorkingHours(resource == null ? request.locationId() : resourceService.locationId(resource),
-                request.startTime(), endTime);
+        if (resource == null) validateWorkingHours(request.locationId(), request.startTime(), endTime);
 
         Reservation reservation = new Reservation();
         reservation.setCustomerId(customerId);
@@ -136,21 +134,24 @@ public class ReservationService {
         reservation.setRecurrenceSeriesId(recurrenceSeriesId);
         reservation.setStartTime(request.startTime());
         reservation.setEndTime(endTime);
-        boolean confirmed = actor.role() != Role.CUSTOMER
-                && RolePermissions.has(actor.role(), Permission.RESERVATION_CHANGE_STATUS);
-        reservation.setStatus(confirmed ? ReservationStatus.CONFIRMED : ReservationStatus.PENDING);
+        // Resource selection and employee assignment hold their scheduling locks until commit.
+        reservation.setStatus(ReservationStatus.CONFIRMED);
         reservation.setNote(normalizeNote(request.note()));
         Reservation saved = reservationRepository.saveAndFlush(reservation);
         auditWriter.write("RESERVATION_CREATED", "RESERVATION", saved.getId(), null,
                 Map.of("status", saved.getStatus().name()), null, AuditVisibility.MANAGEMENT);
-        if (confirmed) auditWriter.write("RESERVATION_STATUS_CHANGED", "RESERVATION", saved.getId(),
+        auditWriter.write("RESERVATION_STATUS_CHANGED", "RESERVATION", saved.getId(),
                 Map.of("status", ReservationStatus.PENDING.name()), Map.of("status", saved.getStatus().name()),
                 null, AuditVisibility.MANAGEMENT);
-        outboxWriter.write(DomainEventType.RESERVATION_CREATED, "RESERVATION", saved.getId(),
-                java.util.Map.of("status", saved.getStatus().name()));
-        if (confirmed) outboxWriter.write(DomainEventType.RESERVATION_STATUS_CHANGED, "RESERVATION", saved.getId(),
-                Map.of("previousStatus", ReservationStatus.PENDING.name(), "status", saved.getStatus().name()));
-        return response(saved);
+        ReservationResponse result = response(saved);
+        outboxWriter.write(DomainEventType.RESERVATION_CREATED, "RESERVATION", saved.getId(), Map.of(
+                "status", saved.getStatus().name(),
+                "customer", java.util.Objects.toString(result.customerName(), customerId.toString()),
+                "resource", resource == null ? service.getName() : resource.getName(),
+                "start", saved.getStartTime().toString(), "end", saved.getEndTime().toString()));
+        outboxWriter.write(DomainEventType.RESERVATION_STATUS_CHANGED, "RESERVATION", saved.getId(),
+                Map.of("previousStatus", ReservationStatus.PENDING.name(), "status", saved.getStatus().name(), "automatic", true));
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -391,13 +392,17 @@ public class ReservationService {
         ReservationStatus previousStatus = reservation.getStatus();
 
         if (request.status() == ReservationStatus.CONFIRMED) {
+            catalogService.getActiveById(reservation.getServiceId());
+            UUID locationId = reservation.getLocationId();
             if (!gaming) availabilityPolicy.requireAvailableForUpdate(reservation.getEmployeeId(),
                     reservation.getStartTime(),reservation.getEndTime(),reservation.getId());
             if (reservation.getResourceId() != null) {
-                resourceService.lockBookable(reservation.getResourceId(), reservation.getServiceId());
+                PhysicalResource resource = resourceService.lockBookable(reservation.getResourceId(), reservation.getServiceId());
+                locationId = resourceService.locationId(resource);
                 availabilityPolicy.requireResourceAvailableForUpdate(reservation.getResourceId(),
                         reservation.getStartTime(), reservation.getEndTime(), reservation.getId());
             }
+            validateWorkingHours(locationId, reservation.getStartTime(), reservation.getEndTime());
         }
 
         if (gaming && request.status() == ReservationStatus.CANCELLED)
@@ -424,14 +429,17 @@ public class ReservationService {
         resourceAccess.requireManageForUpdate(actor,java.util.Arrays.asList(reservation.getResourceId(),request.resourceId()),Permission.RESERVATION_CHANGE_STATUS);
         requireVersion(reservation,request.version());
         transitionPolicy.requireResourceAssignment(actor,reservation);
+        catalogService.getActiveById(reservation.getServiceId());
         PhysicalResource resource = resourceService.lockBookable(request.resourceId(),reservation.getServiceId());
+        if (!resource.getType().isGaming()) lockReservationEmployee(reservation);
         entityManager.refresh(reservation, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         requireVersion(reservation,request.version());
         transitionPolicy.requireResourceAssignment(actor,reservation);
         if (!resource.getType().isGaming())
-            lockEmployeeAvailability(reservation, reservation.getStartTime(), reservation.getEndTime());
+            availabilityPolicy.requireAvailableForUpdate(reservation.getEmployeeId(),
+                    reservation.getStartTime(), reservation.getEndTime(), reservation.getId());
         UUID locationId = resourceService.locationId(resource);
-        workingHoursService.validateWithinWorkingHours(locationId,reservation.getStartTime(),reservation.getEndTime());
+        validateWorkingHours(locationId, reservation.getStartTime(), reservation.getEndTime());
         availabilityPolicy.requireResourceAvailableForUpdate(resource.getId(),reservation.getStartTime(),
                 reservation.getEndTime(),reservation.getId());
         reservation.setResourceId(resource.getId());
@@ -454,8 +462,9 @@ public class ReservationService {
         if(!canEdit(actor,value,true)) throw new ApplicationException(HttpStatus.CONFLICT,"Only upcoming active reservations can be edited");
         Instant start=request.startTime()==null ? value.getStartTime() : request.startTime();
         if(!start.isAfter(clock.instant())) throw new ApplicationException(HttpStatus.BAD_REQUEST,"Reservation must be in the future");
+        CatalogItem service = catalogService.getActiveById(value.getServiceId());
         Instant end=request.durationMinutes()==null ? start.plus(java.time.Duration.between(value.getStartTime(),value.getEndTime()))
-                : start.plus(resourceService.reservationDuration(catalogService.getActiveById(value.getServiceId()),request.durationMinutes()),ChronoUnit.MINUTES);
+                : start.plus(resourceService.reservationDuration(service,request.durationMinutes()),ChronoUnit.MINUTES);
         if(target==null && resourceService.requiresResource(value.getServiceId()))
             throw new ApplicationException(HttpStatus.UNPROCESSABLE_ENTITY,"Assign a compatible physical resource before editing");
         PhysicalResource selected=null;
@@ -466,21 +475,24 @@ public class ReservationService {
             PhysicalResource locked=resourceId.equals(target)?resourceService.lockBookable(resourceId,value.getServiceId()):resourceService.lockResource(resourceId);
             if(resourceId.equals(target)) selected=locked;
         }
+        UUID employeeId = value.getEmployeeId();
+        if (selected == null || !selected.getType().isGaming()) {
+            if (employeeId == null) employeeId = selectEmployee(null,start,end).getId();
+            else lockReservationEmployee(value);
+            availabilityPolicy.requireAvailableForUpdate(employeeId, start, end, value.getId());
+        }
         entityManager.refresh(value, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         requireVersion(value,request.version());
-        if (selected == null || !selected.getType().isGaming()) {
-            if (value.getEmployeeId() == null) value.setEmployeeId(selectEmployee(null,start,end).getId());
-            else lockEmployeeAvailability(value,start,end);
-        }
         // Resource mutexes also serialize this check with session start.
         if(reservationRepository.activeSessionCount(id.toString())>0)
             throw new ApplicationException(HttpStatus.CONFLICT,"Reservation has an active gaming session");
         UUID location=selected==null ? value.getLocationId() : resourceService.locationId(selected);
-        workingHoursService.validateWithinWorkingHours(location,start,end);
+        validateWorkingHours(location,start,end);
         if(target!=null) availabilityPolicy.requireResourceAvailableForUpdate(target,start,end,id);
         Map<String,Object> before=new java.util.LinkedHashMap<>();
         before.put("startTime",value.getStartTime());before.put("endTime",value.getEndTime());before.put("resourceId",value.getResourceId());
         value.setStartTime(start);value.setEndTime(end);value.setResourceId(target);value.setLocationId(location);
+        value.setEmployeeId(employeeId);
         if(request.note()!=null) value.setNote(normalizeNote(request.note()));
         Reservation saved=reservationRepository.saveAndFlush(value);
         Map<String,Object> after=new java.util.LinkedHashMap<>();
@@ -504,16 +516,17 @@ public class ReservationService {
     }
 
 
-    private void lockEmployeeAvailability(Reservation reservation, Instant start, Instant end) {
-        lockReservationEmployee(reservation);
-        availabilityPolicy.requireAvailableForUpdate(reservation.getEmployeeId(),start,end,reservation.getId());
+    private void validateWorkingHours(UUID locationId, Instant start, Instant end) {
+        if (locationId != null) resourceService.requireActiveLocation(locationId);
+        workingHoursService.validateWithinWorkingHours(locationId, start, end);
     }
 
     private void lockReservationEmployee(Reservation reservation) {
         if (reservation.getEmployeeId() == null)
             throw new ApplicationException(HttpStatus.CONFLICT, "An employee is required for this service");
         userRepository.findByIdForUpdate(reservation.getEmployeeId())
-                .orElseThrow(() -> new ApplicationException(HttpStatus.NOT_FOUND, "Employee not found"));
+                .filter(value -> value.isActive() && !value.isDeleted() && value.getRole() == Role.EMPLOYEE)
+                .orElseThrow(() -> new ApplicationException(HttpStatus.CONFLICT, "Employee is unavailable at this time"));
     }
 
     private List<ReservationStatus> allowedActions(AuthenticatedUser actor, Reservation value,
@@ -703,10 +716,10 @@ public class ReservationService {
     }
 
     @Transactional(readOnly = true)
-    public java.util.Optional<ReservationNotificationContext> notificationContext(UUID id) {
+    public java.util.Optional<ReservationNotificationContext> notificationContext(UUID id, boolean creation) {
         return reservationRepository.findById(id).map(value -> new ReservationNotificationContext(
-                value.getCustomerId(), value.getEmployeeId(), value.getStatus(),
-                resourceService.isGamingResource(value.getResourceId()) ? resourceAccess.assignedStaff(value.getResourceId())
+                value.getCustomerId(), (creation ? value.getResourceId() != null : resourceService.isGamingResource(value.getResourceId()))
+                        ? resourceAccess.assignedStaff(value.getResourceId())
                         : value.getEmployeeId()==null ? Set.of() : Set.of(value.getEmployeeId())));
     }
 

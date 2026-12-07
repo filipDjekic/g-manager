@@ -13,6 +13,9 @@ public interface IMachineProtocolClient {
  Task HeartbeatAsync(string bearer,Heartbeat heartbeat,CancellationToken ct);
  Task<CustomerSession> LoginAsync(string bearer,string email,string password,CancellationToken ct);
  Task LogoutAsync(string bearer,Guid sessionId,CancellationToken ct);
+ Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer, Guid sessionId, CancellationToken ct);
+ Task<ClientOrderReceipt> OrderAsync(string bearer, Guid sessionId, IReadOnlyList<ClientOrderItem> items,
+     decimal expectedTotal, Guid idempotencyKey, CancellationToken ct);
  Task RecoverSessionAsync(string bearer,Guid sessionId,CancellationToken ct)=>LogoutAsync(bearer,sessionId,ct);
  Task ClaimUpdateAsync(string bearer,Guid? requestId,CancellationToken ct);
 }
@@ -43,9 +46,15 @@ public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagn
  public Task<CustomerSession> LoginAsync(string bearer,string email,string password,CancellationToken ct)=>Post<CustomerSession>("api/v1/machine/session-login",new{email,password},bearer,ct);
  public async Task RecoverSessionAsync(string bearer,Guid sessionId,CancellationToken ct)=>_ = await Post<object>("api/v1/machine/session-logout",new{sessionId,reason="CLIENT_RECOVERY"},bearer,ct);
  public async Task LogoutAsync(string bearer,Guid sessionId,CancellationToken ct)=>_ = await Post<object>("api/v1/machine/session-logout",new{sessionId},bearer,ct);
+ public Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer, Guid sessionId, CancellationToken ct) =>
+     Get<IReadOnlyList<ClientOrderProduct>>($"api/v1/machine/order-products?sessionId={sessionId}", bearer, ct);
+ public Task<ClientOrderReceipt> OrderAsync(string bearer, Guid sessionId, IReadOnlyList<ClientOrderItem> items,
+     decimal expectedTotal, Guid idempotencyKey, CancellationToken ct) =>
+     Send<ClientOrderReceipt>(HttpMethod.Post, "api/v1/machine/orders", new { sessionId, expectedTotal, order = new { items } },
+         bearer, ct, idempotencyKey);
  async Task<T> Get<T>(string path,string token,CancellationToken ct)=>await Send<T>(HttpMethod.Get,path,null,token,ct);
  async Task<T> Post<T>(string path,object body,string? token,CancellationToken ct)=>await Send<T>(HttpMethod.Post,path,body,token,ct);
- async Task<T> Send<T>(HttpMethod method,string path,object? body,string? token,CancellationToken ct)
+ async Task<T> Send<T>(HttpMethod method,string path,object? body,string? token,CancellationToken ct,Guid? idempotencyKey=null)
  {
     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
     if(http.Timeout!=Timeout.InfiniteTimeSpan)timeout.CancelAfter(http.Timeout);
@@ -58,6 +67,7 @@ public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagn
         using var request=new HttpRequestMessage(method,path);
         if(body is not null)request.Content=JsonContent.Create(body);
         if(token is not null)request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+        if(idempotencyKey is Guid key)request.Headers.Add("Idempotency-Key",key.ToString("D"));
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,requestCt);
         status=(int)response.StatusCode;
         if(!response.IsSuccessStatusCode)

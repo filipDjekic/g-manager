@@ -107,6 +107,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         latestState = state;Changed(nameof(FinishLabel));
         if (state.SessionId != sessionId)
         {
+            ResetOrders();
             FlushPreferences();
             sessionId = state.SessionId;
             plannedEnd = state.EndsAt;
@@ -140,7 +141,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
     public void UpdateCountdown(TimeSpan remaining, bool known)
     {
         remaining = remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining;
-        if (known && remaining == TimeSpan.Zero) { CanInteract = false; CloseLogout(); }
+        if (known && remaining == TimeSpan.Zero) { CanInteract = false; CloseLogout(); HideOrders(); }
         RemainingText = known ? $"{(int)remaining.TotalHours:00}:{remaining.Minutes:00}:{remaining.Seconds:00}" : "-:-:-";
         int level = !known ? 0 : remaining <= TimeSpan.Zero ? 3 : remaining.TotalMinutes < 5 ? 2 : remaining.TotalMinutes <= 15 ? 1 : 0;
         if (timerLevel != level)
@@ -211,11 +212,12 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
                 _ => "Stanje gaming sesije je promenjeno."
             }, mode != ClientMode.Active);
         lastMode = mode;
-        if (mode != ClientMode.Active) CloseLogout();
+        if (mode != ClientMode.Active) { CloseLogout(); HideOrders(); }
     }
 
     public void EndSession()
     {
+        ResetOrders();
         FlushPreferences();
         profileGeneration++;
         profileKey = pendingAccountKey = null;
@@ -383,6 +385,12 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
 
     void Dashboard_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && OrderOverlay.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            CloseOrders_Click(this, e);
+            return;
+        }
         if (e.Key != Key.Escape || LogoutOverlay.Visibility != Visibility.Visible) return;
         CloseLogout(); e.Handled = true;
     }

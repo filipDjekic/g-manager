@@ -1,6 +1,10 @@
 package com.game_manager.gm.machine;
 import com.game_manager.gm.auth.RateLimitService;import com.game_manager.gm.common.error.ApplicationException;import com.game_manager.gm.common.security.Role;import com.game_manager.gm.gamingsession.*;import com.game_manager.gm.gamingsession.command.*;import com.game_manager.gm.machine.dto.MachineDtos.*;import com.game_manager.gm.security.JwtService;import com.game_manager.gm.station.*;import com.game_manager.gm.user.*;import java.security.*;import java.time.*;import java.util.*;import org.springframework.http.HttpStatus;import org.springframework.security.crypto.password.PasswordEncoder;import org.springframework.stereotype.Service;import org.springframework.transaction.annotation.Transactional;
 @Service public class MachineProtocolService {
+ @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.catalog.CatalogService catalog;
+ @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.order.OrderService orders;
+ @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.resource.ResourceManagementService resources;
+ @jakarta.persistence.PersistenceContext private jakarta.persistence.EntityManager entityManager;
  @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.gamingsession.billing.GamingTimeService time;@org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.common.scheduling.ClientUpdatePort clientUpdates;
  private final StationEnrollmentTokenRepository tokens;private final StationMachineIdentityRepository identities;private final StationAuthChallengeRepository challenges;private final StationHeartbeatRepository heartbeats;private final GamingStationProfileRepository stations;private final GamingSessionRepository sessions;private final StationCommandRepository commands;private final MachinePrincipalProvider principal;private final JwtService jwt;private final RateLimitService limits;private final Clock clock;private final UserRepository users;private final PasswordEncoder passwords;private final MachineLoginAttemptWriter loginAttempts;private final SecureRandom random=new SecureRandom();
  public MachineProtocolService(StationEnrollmentTokenRepository t,StationMachineIdentityRepository i,StationAuthChallengeRepository c,StationHeartbeatRepository h,GamingStationProfileRepository s,GamingSessionRepository gs,StationCommandRepository sc,MachinePrincipalProvider p,JwtService jwt,RateLimitService limits,Clock clock,UserRepository users,PasswordEncoder passwords,MachineLoginAttemptWriter loginAttempts){tokens=t;identities=i;challenges=c;heartbeats=h;stations=s;sessions=gs;commands=sc;principal=p;this.jwt=jwt;this.limits=limits;this.clock=clock;this.users=users;this.passwords=passwords;this.loginAttempts=loginAttempts;}
@@ -54,6 +58,43 @@ import com.game_manager.gm.auth.RateLimitService;import com.game_manager.gm.comm
   loginAttempts.writeConfirmed(machine,session.getId(),session.getCustomerId(),MachineCrypto.hash("logout:"+session.getId()),StationSessionLoginOutcome.LOGOUT);
  }
 
+
+ @Transactional(readOnly = true)
+ public List<OrderProduct> orderProducts(UUID sessionId) {
+  MachinePrincipal machine = machine("order-products");
+  GamingSession session = requireOrderSession(machine, sessions.findById(sessionId));
+  requireOrderCustomer(users.findById(session.getCustomerId()));
+  return catalog.orderableProducts().stream()
+          .map(product -> new OrderProduct(product.id(), product.name(), product.price())).toList();
+ }
+
+ @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+ public StationOrderReceipt order(StationOrderRequest request) {
+  MachinePrincipal machine = machine("order");
+  GamingSession reference = requireOrderSession(machine, sessions.findById(request.sessionId()));
+  // Use the same customer, station, session lock order as gaming-time mutations.
+  requireOrderCustomer(users.findByIdForUpdate(reference.getCustomerId()));
+  resources.lockResource(machine.stationId());
+  entityManager.refresh(reference, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+  GamingSession session = requireOrderSession(machine, Optional.of(reference));
+  var result = orders.createForStation(request.order(), session.getCustomerId(), machine.stationId(), session.getId(),
+          request.expectedTotal());
+  return new StationOrderReceipt(result.id(), result.totalPrice());
+ }
+
+ private void requireOrderCustomer(Optional<User> candidate) {
+  candidate.filter(user -> user.isActive() && !user.isDeleted() && user.getRole() == Role.CUSTOMER)
+          .orElseThrow(() -> new ApplicationException(HttpStatus.CONFLICT, "Nalog klijenta više nije aktivan."));
+ }
+
+ private GamingSession requireOrderSession(MachinePrincipal machine, Optional<GamingSession> candidate) {
+  Instant now = clock.instant();
+  return candidate.filter(value -> machine.stationId().equals(value.getResourceId())
+          && value.getStatus() == GamingSessionStatus.ACTIVE && value.getBillingMode() == GamingBillingMode.TIME_BALANCE
+          && value.getCustomerId() != null && value.getMoveTargetId() == null && value.getEndsAt().isAfter(now)
+          && value.getMeteredLeaseUntil() != null && value.getMeteredLeaseUntil().isAfter(now))
+          .orElseThrow(() -> new ApplicationException(HttpStatus.CONFLICT, "Za naručivanje je potrebna aktivna gaming sesija."));
+ }
 
  private MachinePrincipal machine(String operation){MachinePrincipal value=principal.require();limits.checkMachine(value.identityId(),operation);return value;}
  private StationMachineIdentity requireValid(UUID id){StationMachineIdentity value=identities.findByIdForUpdate(id).orElseThrow(this::invalidChallenge);if(!valid(value))throw new ApplicationException(HttpStatus.UNAUTHORIZED,"Machine identity is unavailable");return value;}

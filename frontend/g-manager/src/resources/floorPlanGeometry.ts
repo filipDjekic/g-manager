@@ -38,6 +38,46 @@ export function localPosition(x:number,y:number,area:AreaView,room:FloorPlanRoom
 export function positionOf(resource:ResourceView):ResourcePosition {
   return {id:resource.id,version:resource.version,x:resource.x,y:resource.y,width:resource.width,height:resource.height,rotation:resource.rotation}
 }
+
+export const resourceGridStep = 20
+type Footprint = Pick<ResourceView, 'x' | 'y' | 'width' | 'height' | 'rotation'>
+type Point = { x: number; y: number }
+const tolerance = 1e-7
+
+function footprint(position: Footprint) {
+  const angle = (position.rotation % 360) * Math.PI / 180
+  const u = { x: Math.cos(angle), y: Math.sin(angle) }, v = { x: -u.y, y: u.x }
+  return {
+    center: { x: position.x + position.width / 2, y: position.y + position.height / 2 },
+    halfWidth: position.width / 2, halfHeight: position.height / 2, u, v,
+  }
+}
+
+function radius(box: ReturnType<typeof footprint>, axis: Point) {
+  return Math.abs(axis.x * box.u.x + axis.y * box.u.y) * box.halfWidth
+    + Math.abs(axis.x * box.v.x + axis.y * box.v.y) * box.halfHeight
+}
+
+export function resourcePositionError(resource: ResourceView, position: Footprint, area: AreaView,
+  others: Iterable<ResourceView>, positions: Record<string, ResourcePosition>) {
+  const box = footprint(position)
+  const rx = radius(box, { x: 1, y: 0 }), ry = radius(box, { x: 0, y: 1 })
+  if (position.x < 0 || position.y < 0 || box.center.x - rx < -tolerance || box.center.y - ry < -tolerance
+    || box.center.x + rx > area.mapWidth + tolerance || box.center.y + ry > area.mapHeight + tolerance) {
+    return `„${resource.name}“ izlazi iz granica zone „${area.name}“.`
+  }
+  for (const other of others) {
+    if (other.id === resource.id || other.areaId !== area.id) continue
+    const candidate = footprint(positions[other.id] ?? other)
+    const dx = candidate.center.x - box.center.x, dy = candidate.center.y - box.center.y
+    // The rectangles overlap only if their projections overlap on all four axes.
+    if ([box.u, box.v, candidate.u, candidate.v].every(axis =>
+      Math.abs(dx * axis.x + dy * axis.y) < radius(box, axis) + radius(candidate, axis) - tolerance)) {
+      return `„${resource.name}“ se preklapa sa resursom „${other.name}“.`
+    }
+  }
+  return ''
+}
 export function mapBounds(geometry:FloorPlanGeometry,areas:AreaView[],resources:MapResource[],positions:Record<string,ResourcePosition>,areaId:string):MapBounds {
   const rooms=geometry.rooms.filter(room=>!areaId||room.areaId===areaId)
   const boxes=rooms.map(room=>({x:room.x,y:room.y,width:room.width,height:room.height}))

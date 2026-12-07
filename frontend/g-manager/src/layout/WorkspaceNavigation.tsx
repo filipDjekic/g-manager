@@ -22,13 +22,13 @@ export function WorkspaceNavigation() {
       if (date) { if (path === '/reservations') { query.set('from', date); query.set('to', context.get('to') || date) } else query.set('date', date) }
       return `${path}${query.size ? `?${query}` : ''}`
     }
-    items = [['Raspored', '/calendar'], ['Lista', '/reservations'], ['Čekanje', '/waitlist']].map(([name, path]) => ({ label: name, to: target(path), active: path === pathname }))
+    items = [['Raspored', '/calendar'], ['Rezervacije', '/reservations'], ['Čekanje', '/waitlist']].map(([name, path]) => ({ label: name, to: target(path), active: path === pathname }))
   } else if (['/employees', '/users'].includes(pathname) && hasCapability(user, 'USER_LIST')) {
     label = 'Tim i pristup'; items = [{ label: 'Zaposleni', to: '/employees', active: pathname === '/employees' }, { label: 'Svi nalozi', to: '/users', active: pathname === '/users' }]
   } else if (['/profile', '/sessions', '/notification-preferences'].includes(pathname)) {
     label = 'Moj nalog'; items = [{ label: 'Lični podaci', to: '/profile' }, { label: 'Bezbednost i uređaji', to: '/sessions' }, { label: 'Podešavanja obaveštenja', to: '/notification-preferences' }].map(value => ({ ...value, active: value.to.split('?')[0] === pathname }))
-  } else if (['/resources', '/stations'].includes(pathname) && user.role !== 'CUSTOMER') {
-    label = 'Oprema'; items = [...(hasCapability(user,'RESOURCE_READ')?[{ label: 'Prostor i dostupnost', to: '/resources', active: pathname === '/resources' }]:[]), ...(hasCapability(user, 'STATION_READ') ? [{ label: 'PC konfiguracija', to: '/stations', active: pathname === '/stations' }] : [])]
+  } else if (['/resources', '/stations', '/gaming-stations'].includes(pathname) && user.role !== 'CUSTOMER') {
+    label = 'Oprema'; items = [...(hasCapability(user,'RESOURCE_READ')?[{ label: 'Prostor i dostupnost', to: '/resources', active: pathname === '/resources' }]:[]), ...(hasCapability(user, 'STATION_READ') ? [{ label: 'PC konfiguracija', to: '/stations', active: pathname === '/stations' || pathname === '/gaming-stations' }] : [])]
   } else if (user.role === 'CUSTOMER' && ['/catalog', '/my-orders', '/resources'].includes(pathname)) {
     label = 'Ponuda'; items = [...(hasCapability(user,'CATALOG_READ')?[{ label: 'Usluge i proizvodi', to: '/catalog' }]:[]), ...(hasCapability(user, 'ORDER_READ_OWN') ? [{ label: 'Moje narudžbine', to: '/my-orders?section=history' }] : []), ...(hasCapability(user,'RESOURCE_READ')?[{ label: 'Izaberi mesto', to: '/resources' }]:[])].map(value => ({ ...value, active: value.to.split('?')[0] === pathname }))
   }

@@ -13,6 +13,9 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificationExecutor<User> {
     boolean existsByRole(com.game_manager.gm.common.security.Role role);
 
+    @Query("select u.id from User u where u.active = true and u.deletedAt is null and u.role in :roles")
+    java.util.List<UUID> activeIdsForRoles(@Param("roles") java.util.Set<com.game_manager.gm.common.security.Role> roles);
+
     interface DisplayName {
         UUID getId();
         String getName();

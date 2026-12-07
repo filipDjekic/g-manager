@@ -4,6 +4,7 @@ import com.game_manager.gm.catalog.*;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.resource.dto.*;
 import com.game_manager.gm.resource.dto.ResourceResponses.*;
+import jakarta.persistence.LockModeType;
 import java.time.ZoneId;
 import java.time.Instant;
 import java.util.*;
@@ -196,7 +197,12 @@ public class ResourceManagementService {
  @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESOURCE_READ')")
  public List<AreaView> areas(UUID locationId){location(locationId);return areas.findByLocationIdOrderByDisplayOrderAscNameAsc(locationId).stream().map(AreaView::from).toList();}
  @Transactional @PreAuthorize("hasAuthority('RESOURCE_MANAGE')")
- public AreaView createArea(UUID locationId,AreaRequest r){location(locationId);Area v=new Area();v.setLocationId(locationId);apply(v,r);return AreaView.from(areas.saveAndFlush(v));}
+ public AreaView createArea(UUID locationId,AreaRequest r){
+  // A new zone changes the set of versions required by the location's floor plan.
+  if(entityManager.find(Location.class,locationId,LockModeType.PESSIMISTIC_WRITE)==null)
+   throw new ApplicationException(HttpStatus.NOT_FOUND,"Location not found");
+  Area v=new Area();v.setLocationId(locationId);apply(v,r);return AreaView.from(areas.saveAndFlush(v));
+ }
  @Transactional @PreAuthorize("hasAuthority('RESOURCE_MANAGE')")
  public AreaView updateArea(UUID id,AreaRequest r){Area v=area(id);version(v.getVersion(),r.version());apply(v,r);return AreaView.from(areas.saveAndFlush(v));}
  @Transactional(readOnly=true) @PreAuthorize("hasAuthority('RESOURCE_READ')")
@@ -211,9 +217,30 @@ public class ResourceManagementService {
   return values.stream().map(v->new ResourceAvailabilityView(v.getId(),v.getAreaId(),v.getServiceId(),v.getCode(),v.getName(),v.getType(),v.getX(),v.getY(),v.getWidth(),v.getHeight(),v.getRotation(),availabilityStatus(v,states.get(v.getId()),occupied),start,end)).toList();
  }
  @Transactional @PreAuthorize("hasAuthority('RESOURCE_MANAGE')")
- public ResourceView createResource(UUID areaId,ResourceRequest r){area(areaId);catalog.requirePhysicalResource(r.serviceId());PhysicalResource v=new PhysicalResource();v.setAreaId(areaId);apply(v,r);return ResourceView.from(resources.saveAndFlush(v));}
+ public ResourceView createResource(UUID areaId,ResourceRequest r){
+  Area zone=lockLayoutArea(areaId);catalog.requirePhysicalResource(r.serviceId());
+  PhysicalResource v=new PhysicalResource();v.setAreaId(areaId);apply(v,r);
+  var neighbors=resources.lockLayoutResources(List.of(areaId));
+  if(r.x()==null&&r.y()==null)ResourceLayout.place(zone,v,neighbors);
+  else ResourceLayout.validate(zone,v,neighbors);
+  return ResourceView.from(resources.saveAndFlush(v));
+ }
  @Transactional @PreAuthorize("hasAuthority('RESOURCE_MANAGE')")
- public ResourceView updateResource(UUID id,ResourceRequest r){PhysicalResource v=resource(id);version(v.getVersion(),r.version());catalog.requirePhysicalResource(r.serviceId());apply(v,r);return ResourceView.from(resources.saveAndFlush(v));}
+ public ResourceView updateResource(UUID id,ResourceRequest r){
+  PhysicalResource v=resource(id);
+  Area zone=lockLayoutArea(v.getAreaId());
+  boolean geometryChanged=(r.x()!=null&&r.x()!=v.getX())||(r.y()!=null&&r.y()!=v.getY())
+          ||r.width()!=v.getWidth()||r.height()!=v.getHeight()||r.rotation()!=v.getRotation();
+  var neighbors=geometryChanged?resources.lockLayoutResources(List.of(zone.getId())):List.<PhysicalResource>of();
+  entityManager.refresh(v,LockModeType.PESSIMISTIC_WRITE);
+  version(v.getVersion(),r.version());catalog.requirePhysicalResource(r.serviceId());
+  apply(v,r);
+  if(geometryChanged)ResourceLayout.validate(zone,v,neighbors);
+  return ResourceView.from(resources.saveAndFlush(v));
+ }
+ private Area lockLayoutArea(UUID areaId){
+  Area zone=area(areaId);entityManager.refresh(zone,LockModeType.PESSIMISTIC_WRITE);return zone;
+ }
  @Transactional(readOnly=true,noRollbackFor=ApplicationException.class) public PhysicalResource requireBookable(UUID id,UUID serviceId){PhysicalResource v=resource(id);requireBookableState(v,serviceId);return v;}
  @Transactional public PhysicalResource lockBookable(UUID id,UUID serviceId){PhysicalResource v=resources.findLocked(id).orElseThrow(()->new ApplicationException(HttpStatus.NOT_FOUND,"Resource not found"));entityManager.refresh(v,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);requireBookableState(v,serviceId);return v;}
  @Transactional public PhysicalResource lockResource(UUID id){PhysicalResource v=resources.findLocked(id).orElseThrow(()->new ApplicationException(HttpStatus.NOT_FOUND,"Resource not found"));entityManager.refresh(v,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);return v;}
@@ -228,7 +255,12 @@ public class ResourceManagementService {
  private static void validateZone(String value){try{ZoneId.of(value);}catch(Exception e){throw new ApplicationException(HttpStatus.BAD_REQUEST,"Location timezone is invalid");}}
  private static void apply(Location v,LocationRequest r){v.setCode(r.code().trim());v.setName(r.name().trim());v.setAddress(r.address().trim());v.setDescription(trim(r.description()));v.setTimezone(r.timezone());v.setActive(r.active());}
  private static void apply(Area v,AreaRequest r){v.setCode(r.code().trim());v.setName(r.name().trim());v.setDescription(trim(r.description()));v.setActive(r.active());v.setDisplayOrder(r.displayOrder());v.setMapWidth(r.mapWidth());v.setMapHeight(r.mapHeight());}
- private static void apply(PhysicalResource v,ResourceRequest r){v.setServiceId(r.serviceId());v.setCode(r.code().trim());v.setName(r.name().trim());v.setType(r.type());v.setDescription(trim(r.description()));v.setActive(r.active());v.setBookable(r.bookable());v.setCapacity(r.capacity());v.setDisplayOrder(r.displayOrder());v.setX(r.x());v.setY(r.y());v.setWidth(r.width());v.setHeight(r.height());v.setRotation(r.rotation());}
+ private static void apply(PhysicalResource v,ResourceRequest r){
+  if((r.x()==null)!=(r.y()==null))throw new ApplicationException(HttpStatus.BAD_REQUEST,"X i Y moraju biti zadati zajedno.");
+  v.setServiceId(r.serviceId());v.setCode(r.code().trim());v.setName(r.name().trim());v.setType(r.type());v.setDescription(trim(r.description()));v.setActive(r.active());v.setBookable(r.bookable());v.setCapacity(r.capacity());v.setDisplayOrder(r.displayOrder());
+  if(r.x()!=null){v.setX(r.x());v.setY(r.y());}
+  v.setWidth(r.width());v.setHeight(r.height());v.setRotation(r.rotation());
+ }
  private boolean isBookableState(PhysicalResource v,UUID serviceId){
   boolean unavailableStation=v.getType()==ResourceType.GAMING_PC&&!"AVAILABLE".equals(stationProfiles.operationalState(v.getId()));
   Area a=area(v.getAreaId());
