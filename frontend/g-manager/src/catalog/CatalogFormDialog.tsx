@@ -2,7 +2,7 @@ import { useObjectUrl } from '../components/useObjectUrl'
 import { useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { catalogApi } from '../api/catalogApi'
 import { apiErrorMessage } from '../api/client'
-import { Button, FormField, Input, Modal, Textarea, Alert } from '../components/ui'
+import { Button, FormField, Input, Modal, Textarea, Alert, Checkbox } from '../components/ui'
 import { useToast } from '../components/ui/toastContext'
 import { useConfirmDialog } from '../components/ui/useConfirmDialog'
 import { focusFirstInvalid, useDirtyGuard } from '../forms/useDirtyGuard'
@@ -131,7 +131,7 @@ export function CatalogFormDialog({ item, initialType, imageOnly = false, maxIma
             <FormField label="Trajanje usluge (min) *" htmlFor={`${id}-duration`} error={errors.durationMinutes}>
               <Input id={`${id}-duration`} type="number" min="1" step="1" required disabled={frozen} value={form.durationMinutes ?? ''}
                 onChange={event => setForm({ ...form, durationMinutes: Number(event.target.value) || undefined })} /></FormField>
-            <label className="gm-catalog-resource-checkbox"><Input aria-label={"Usluga zahteva fizički resurs"} type="checkbox" disabled={frozen} checked={form.requiresResource ?? false}
+            <label className="gm-catalog-resource-checkbox"><Checkbox aria-label={"Usluga zahteva fizički resurs"} disabled={frozen} checked={form.requiresResource ?? false}
               onChange={event => setForm({ ...form, requiresResource: event.target.checked })} />Usluga zahteva fizički resurs</label>
           </>}
           <div className="gm-catalog-wide"><FormField label="Opis" htmlFor={`${id}-description`} error={errors.description}>

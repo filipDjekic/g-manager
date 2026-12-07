@@ -34,7 +34,6 @@
 .gm-orders-table td:nth-child(5) { min-width: 10rem; max-width: 14rem; }
 .gm-orders-table td:nth-child(7) { min-width: 7rem; }
 .gm-orders-table .gm-orders-select-cell { width: 2.5rem; text-align: center; padding-inline: var(--space-2); }
-.gm-orders-select-cell input { width: 1rem; margin: 0; accent-color: var(--color-primary); }
 .gm-orders-id-button { white-space: nowrap; }
 .gm-orders-customer { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .gm-orders-customer > span:last-child { min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
@@ -103,7 +102,6 @@
 }
 @container (max-width: 800px) {
   .gm-orders-table { display: block; min-width: 0; }
-.gm-orders-select-cell input { width: 1.1rem; }
 .gm-orders-table .gm-orders-amount { grid-column: 1; align-self: center; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .gm-orders-table .gm-orders-amount strong { font-size: var(--font-size-sm); }
 .gm-orders-mobile-details { display: inline-flex; align-items: center; justify-content: center; }

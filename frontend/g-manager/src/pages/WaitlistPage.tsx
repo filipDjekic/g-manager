@@ -1,5 +1,3 @@
-import { MasterDetailLayout } from '../components/ui/WorkspacePatterns'
-import { useContentWidth } from '../components/ui/useContentWidth'
 import { useResettableState } from '../components/useResettableState'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,7 +13,7 @@ import { CustomerPicker } from '../reservations/CustomerPicker'
 import { formatBusinessTime } from '../reservations/dateTime'
 import { useServerNow } from '../gaming/useServerNow'
 import { WaitlistEntryDialog } from '../waitlist/WaitlistEntryDialog'
-import { WaitlistDetailsPanel } from '../waitlist/WaitlistDetailsPanel'
+import { WaitlistDetailsDrawer } from '../waitlist/WaitlistDetailsDrawer'
 import { WaitlistAvatar, WaitlistIcon, WaitlistMenu, WaitlistStatusBadge } from '../waitlist/waitlistPresentation'
 import { resourceLabels, waitlistDate, waitlistError, waitlistLabels, waitlistFilterServices } from '../waitlist/waitlistPresentation.model'
 import type { WaitlistDetail, WaitlistFilters, WaitlistOperationalEntry, WaitlistSort, WaitlistStatus } from '../types/waitlist.types'
@@ -26,7 +24,7 @@ const allowed = Object.keys(defaults) as (keyof typeof defaults)[]
 const sortLabels: Record<WaitlistSort, string> = { FIFO: 'Najstarije prijave prvo', NEWEST: 'Najnovije prijave', START_ASC: 'Najbliži željeni termin', START_DESC: 'Najdalji željeni termin' }
 export function WaitlistPage() {
   const actor = useAuthStore(state => state.user), client = useQueryClient(), toast = useToast()
-  const url = useListUrlState(defaults, allowed), rootWidth = useContentWidth(), heading = useRef<HTMLHeadingElement>(null)
+  const url = useListUrlState(defaults, allowed), heading = useRef<HTMLHeadingElement>(null)
   const setUrl = url.set
   const newButton = useRef<HTMLButtonElement>(null), opener = useRef<HTMLElement | null>(null), formOpener = useRef<HTMLElement | null>(null)
   const [search, setSearch] = useResettableState(() => url.state.search, url.state.search)
@@ -59,7 +57,6 @@ useEffect(() => {
   const locations = [...new Map(resourceOptions.map(item => [item.locationId, item.locationName])).entries()]
   const visibleResources = resourceOptions.filter(item => (!url.state.serviceId || item.serviceId === url.state.serviceId)
     && (!url.state.locationId || item.locationId === url.state.locationId) && (!url.state.areaId || item.areaId === url.state.areaId))
-  const { ref: root, wide } = rootWidth
   useEffect(() => {
     if (queue.data && !queue.isFetching && page >= Math.max(1, queue.data.totalPages)) setUrl({ page: String(Math.max(0, queue.data.totalPages - 1)) }, true)
   }, [queue.data, queue.isFetching, page, setUrl])
@@ -67,7 +64,9 @@ useEffect(() => {
   const refresh = async () => { await client.invalidateQueries({ queryKey: ['waitlist'] }) }
   const closeDetail = () => {
     setUrl({ entryId: '' })
-    window.requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : heading.current)?.focus({ preventScroll: true }))
+    if (!opener.current?.isConnected) {
+      window.requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
+    }
   }
   const showDetails = (entry: WaitlistOperationalEntry, trigger: HTMLElement | null) => { opener.current = trigger; setUrl({ entryId: entry.id }) }
   const edit = async (entry: WaitlistOperationalEntry, trigger: HTMLElement | null) => {
@@ -100,8 +99,6 @@ useEffect(() => {
 
   const hasFilters = Boolean(url.state.search || url.state.status || url.state.customerId || url.state.date || url.state.serviceId || url.state.locationId || url.state.areaId || url.state.resourceId)
   const actionDisabled = queue.isFetching || queue.isError || opening
-  const detailsPanel = <WaitlistDetailsPanel detail={detail.data} loading={detail.isLoading} error={detail.error} fetching={detail.isFetching}
-    selectedId={selected} inline={wide} onClose={closeDetail} onRefresh={() => void detail.refetch()} onEdit={(entry, trigger) => void edit(entry, trigger)} onCancel={cancel} />
   const kpis = [
     { key: 'active', title: 'Ukupno aktivnih prijava', icon: 'list', tone: 'blue', hint: 'Čekanje i poslate ponude' },
     { key: 'waiting', title: 'Čeka termin', icon: 'clock', tone: 'purple', hint: 'U automatskom FIFO redu' },
@@ -109,7 +106,7 @@ useEffect(() => {
     { key: 'accepted', title: 'Prihvaćeno', icon: 'check', tone: 'green', hint: 'U tekućem mesecu' },
     { key: 'cancelled', title: 'Otkazano', icon: 'cancel', tone: 'pink', hint: 'U tekućem mesecu' },
   ] as const
-  return <PageLayout ref={root} className="gm-waitlist">
+  return <PageLayout className="gm-waitlist">
     <PageHeader title="Lista čekanja" description={<>Pregled i upravljanje prijavama, slobodnim terminima i ponudama.</>} icon={<WaitlistIcon />} titleRef={heading} actions={<><div className="gm-waitlist-heading-actions">
       <Button type="button" variant="secondary" loading={queue.isFetching || statistics.isFetching} onClick={() => void refresh()}><WaitlistIcon kind="refresh" />Osveži</Button>
       {canManage && <Button ref={newButton} type="button" className="gm-waitlist-primary" onClick={newEntry}><WaitlistIcon kind="plus" />Dodaj na listu čekanja</Button>}</div></>} />
@@ -143,7 +140,7 @@ useEffect(() => {
         </details><div className="gm-waitlist-filter-footer"><small>Sortiranje pregleda ne menja automatski FIFO redosled.</small><Button type="button" variant="secondary" onClick={() => { setSearch(''); url.apply({}) }}>Poništi filtere</Button></div>
       </section>
       {(filters.error || services.error || areas.error) && <ErrorState message="Deo filtera nije moguće učitati." action={<Button variant="secondary" onClick={() => { void filters.refetch(); void services.refetch(); if (url.state.locationId) void areas.refetch() }}>Pokušaj ponovo</Button>} />}
-      <MasterDetailLayout inline={wide} open={!!selected} title="Detalji prijave" detail={detailsPanel} onClose={closeDetail} panelClassName="gm-waitlist-panel" drawerClassName="gm-waitlist-drawer" returnFocusRef={opener}><section className="gm-waitlist-list">
+      <section className="gm-waitlist-list">
         <div className="gm-waitlist-list-heading"><h2>Prijave na listi čekanja <span>{total}</span></h2>{queue.isFetching && !queue.isLoading && <small role="status">Osvežavanje…</small>}</div>
         {queue.isLoading ? <Skeleton lines={8} label="Učitavanje prijava na listi čekanja" />
           : queue.error ? <ErrorState message={waitlistError(queue.error, 'Lista čekanja nije dostupna.')} action={<Button variant="secondary" onClick={() => void queue.refetch()}>Pokušaj ponovo</Button>} />
@@ -176,7 +173,10 @@ useEffect(() => {
         {queue.data && !queue.isError && <Pagination numbered page={page} pageSize={size} totalPages={pages}
           totalElements={total} loading={queue.isFetching} label="Stranice liste čekanja"
           onPageChange={page => setUrl({ page: String(page) })} onPageSizeChange={size => changeFilters({ size: String(size) })} />}
-      </section></MasterDetailLayout>
+      </section>
+      <WaitlistDetailsDrawer detail={detail.data} loading={detail.isLoading} error={detail.error} fetching={detail.isFetching}
+        selectedId={selected} returnFocusRef={opener} onClose={closeDetail} onRefresh={() => void detail.refetch()}
+        onEdit={(entry, trigger) => void edit(entry, trigger)} onCancel={cancel} />
     </>}
     {dialog && <WaitlistEntryDialog entry={dialog.entry} serverTime={statistics.data?.serverTime} returnFocusRef={formOpener} onClose={() => setDialog(null)} onSaved={saved} onConflict={refresh} />}
     {confirmationDialog}

@@ -1,4 +1,4 @@
-import { Badge, Button, Input, Select } from '../components/ui'
+import { Badge, Button, Checkbox, Select } from '../components/ui'
 
 export type FloorPlanTool = 'select' | 'room' | 'wall' | 'door' | 'resource'
 const tools: { id: FloorPlanTool; label: string; icon: string }[] = [
@@ -16,7 +16,7 @@ export function FloorPlanToolbar({ tool, onTool, busy, dragging, snap, onSnap, o
 }) {
   return <div className="resource-map-toolbar" role="toolbar" aria-label="Alati za uređivanje mape">
     <div className="resource-toolbar-group resource-toolbar-status"><Badge tone="info"><span className="resource-editing-badge"><i/>Uređivanje je aktivno</span></Badge></div>
-    <div className="resource-toolbar-group resource-toolbar-settings"><label className="resource-snap-control inline-toggle"><Input type="checkbox" checked={snap} disabled={busy || dragging} onChange={event => onSnap(event.target.checked)} /> Poravnaj prema mreži</label></div>
+    <div className="resource-toolbar-group resource-toolbar-settings"><label className="resource-snap-control inline-toggle"><Checkbox checked={snap} disabled={busy || dragging} onChange={event => onSnap(event.target.checked)} /> Poravnaj prema mreži</label></div>
     <div className="resource-toolbar-group resource-toolbar-tools"><span className="resource-toolbar-caption">Alati za raspored</span><div className="resource-tool-switcher">
       {tools.map(item => <Button key={item.id} variant="secondary" className="resource-tool-button" aria-pressed={tool===item.id} disabled={busy || dragging} onClick={() => onTool(item.id)}><ToolIcon path={item.icon}/>{item.label}</Button>)}
     </div>{['room','wall','door'].includes(tool) && <Button variant="secondary" disabled={busy || dragging} onClick={onAdd}>Dodaj u centar</Button>}

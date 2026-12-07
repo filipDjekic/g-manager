@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, EmptyState, ErrorState, Input, Modal, Select, Skeleton, Textarea } from '../components/ui'
+import { Alert, Button, Card, EmptyState, ErrorState, Input, Modal, Select, Skeleton, Textarea, Checkbox } from '../components/ui'
 import type { RecurrenceConflictPolicy, RecurrenceFrequency } from '../types/reservation.types'
 import { CustomerPicker } from './CustomerPicker'
 import { RecurrencePreviewPanel, RecurrenceResultPanel } from './RecurrencePreviewPanel'
@@ -139,7 +139,7 @@ export function StaffReservationForm(props: StaffBookingProps) {
             <fieldset className="reservation-repeat-fields">
               <legend>Ponavljanje termina</legend>
               <label className="checkbox-field">
-                <Input type="checkbox" disabled={blocked} checked={repeat} onChange={event => setRepeat(event.target.checked)} /> Ponavljajuća rezervacija
+                <Checkbox disabled={blocked} checked={repeat} onChange={event => setRepeat(event.target.checked)} /> Ponavljajuća rezervacija
               </label>
               {repeat && <>
                 <p className="reservation-booking-help">Izaberite zaposlenog. Automatska dodela resursa važi za izabranu zonu u svim terminima.</p>

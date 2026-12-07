@@ -43,7 +43,41 @@
 .ui-input:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .ui-input::placeholder { color: var(--color-text-muted); opacity: 1; }
 textarea.ui-input { min-height: var(--textarea-min-height); resize: vertical; }
-input.ui-input:is([type='checkbox'], [type='radio']) { flex-shrink: 0; width: var(--icon-size); height: var(--icon-size); min-height: 0; margin: 0; padding: 0; accent-color: var(--color-primary); }
+input.ui-input:is([type='checkbox'][role='switch'], [type='radio']) { flex-shrink: 0; width: var(--icon-size); height: var(--icon-size); min-height: 0; margin: 0; padding: 0; accent-color: var(--color-primary); }
+.ui-checkbox {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-on-primary);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.ui-checkbox:is(:checked, :indeterminate) { background: var(--color-primary); border-color: var(--color-primary); }
+.ui-checkbox:checked::before {
+  content: '';
+  width: .375rem;
+  height: .625rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.ui-checkbox:indeterminate::before { content: ''; width: .625rem; height: 2px; border: 0; background: currentColor; transform: none; }
+.ui-checkbox:not(:disabled):hover { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-bg); }
+.ui-checkbox:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; box-shadow: var(--focus-ring); }
+.ui-checkbox:disabled { opacity: .55; cursor: not-allowed; }
+@media (forced-colors: active) {
+  .ui-checkbox { appearance: auto; }
+  .ui-checkbox::before { display: none; }
+}
 input.ui-input[type='file'] { padding: var(--space-2); }
 .ui-field { display: grid; gap: var(--space-2); min-width: 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
 .ui-field-control { display: contents; }

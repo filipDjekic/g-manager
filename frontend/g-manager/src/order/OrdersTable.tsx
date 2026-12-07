@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { hasCapability } from '../auth/capabilities'
-import { Badge, TableShell, Input, Button } from '../components/ui'
+import { Badge, TableShell, Checkbox, Button } from '../components/ui'
 import { orderLabels, orderTones } from '../components/ui/statusPresentation'
 import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { AuthUser } from '../types/auth.types'
@@ -19,7 +19,7 @@ function OrderRow({ order, user, selected, active, busy, onSelect, onAction }: {
   return <tr className={`${active ? 'is-active' : ''} ${selected ? 'is-selected' : ''}`} onClick={event => {
     if (!(event.target as HTMLElement).closest('button, input, label, a') && opener.current) onAction('DETAILS', opener.current)
   }}>
-    <td className="gm-orders-select-cell" data-label="Izbor"><Input type="checkbox" checked={selected} disabled={busy || !selectable && !selected}
+    <td className="gm-orders-select-cell" data-label="Izbor"><Checkbox checked={selected} disabled={busy || !selectable && !selected}
       onChange={onSelect} aria-label={`Izaberi narudžbinu ${shortOrderId(order.id)}`} /></td>
     <td data-label="Narudžbina"><Button variant="ghost" ref={opener} type="button" className="gm-orders-id-button" title={order.id}
       aria-label={`Detalji narudžbine ${order.id}`} onClick={event => onAction('DETAILS', event.currentTarget)}>{shortOrderId(order.id)}</Button></td>
@@ -42,13 +42,11 @@ export function OrdersTable({ orders, user, selected, detailId, busy, onSelect, 
   onSelect: (order: ManagedOrder) => void; onSelectAll: (ids: string[]) => void
   onAction: (order: ManagedOrder, action: OrderAction, trigger: HTMLButtonElement) => void
 }) {
-  const checkbox = useRef<HTMLInputElement>(null)
   const eligible = orders.filter(order => canChangeOrder(order, 'IN_PROGRESS', user) || canChangeOrder(order, 'CANCELLED', user))
   const checked = eligible.length > 0 && eligible.every(order => selected.has(order.id))
   const partiallyChecked = !checked && eligible.some(order => selected.has(order.id))
-  useEffect(() => { if (checkbox.current) checkbox.current.indeterminate = partiallyChecked }, [partiallyChecked])
   return <TableShell label="Pregled narudžbina" className="gm-orders-table-wrap"><table className="ui-data-table gm-orders-table">
-    <thead><tr><th scope="col" className="gm-orders-select-cell"><Input ref={checkbox} type="checkbox" checked={checked}
+    <thead><tr><th scope="col" className="gm-orders-select-cell"><Checkbox indeterminate={partiallyChecked} checked={checked}
       disabled={busy || !eligible.length} aria-label="Izaberi sve dostupne narudžbine na ovoj stranici"
       onChange={() => onSelectAll(checked ? [] : eligible.map(order => order.id))} /></th>
       <th scope="col">Narudžbina</th><th scope="col">Datum i vreme</th><th scope="col">Klijent</th><th scope="col">Stavke</th>

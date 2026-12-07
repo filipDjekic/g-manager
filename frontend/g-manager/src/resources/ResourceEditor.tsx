@@ -6,7 +6,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { resourceApi } from '../api/resourceApi'
 import { catalogApi } from '../api/catalogApi'
 import { apiErrorMessage } from '../api/client'
-import { Button, Modal, Input, Select, Textarea, Alert } from '../components/ui'
+import { Button, Modal, Input, Select, Textarea, Alert, Checkbox } from '../components/ui'
 import type { LocationView, AreaView, ResourceView, ResourceType } from '../types/resource.types'
 import './resources.css'
 
@@ -54,9 +54,9 @@ export function ResourceEditor({kind,initial,locationId='',areaId='',onClose,onS
       <label>Tip<Select aria-label={"Tip"} value={type} disabled={busy} onChange={e=>setType(e.target.value as ResourceType)}>{Object.entries({ GAMING_PC:'Gaming računar', PLAYSTATION:'PlayStation', SIMULATOR:'Simulator', VIP_ROOM:'VIP soba', OTHER:'Drugo' }).map(([value,label])=><option key={value} value={value}>{label}</option>)}</Select></label>
       <label>Kapacitet<Input aria-label={"Kapacitet"} required type="number" min={1} value={capacity} disabled={busy} onChange={e=>setCapacity(Number(e.target.value))}/></label>
       <ResourceGeometryFields value={{width,height,rotation}} busy={busy} onChange={patch=>{if(patch.width!==undefined)setWidth(patch.width);if(patch.height!==undefined)setHeight(patch.height);if(patch.rotation!==undefined)setRotation(patch.rotation)}}/>
-      <label className="inline-toggle"><Input aria-label={"Dozvoljeno zakazivanje"} type="checkbox" checked={bookable} disabled={busy} onChange={e=>setBookable(e.target.checked)}/> Dozvoljeno zakazivanje</label></>}
+      <label className="inline-toggle"><Checkbox aria-label={"Dozvoljeno zakazivanje"} checked={bookable} disabled={busy} onChange={e=>setBookable(e.target.checked)}/> Dozvoljeno zakazivanje</label></>}
     {kind!=='LOCATION'&&<label>Redosled prikaza<Input aria-label={"Redosled prikaza"} type="number" required value={displayOrder} disabled={busy} onChange={e=>setDisplayOrder(Number(e.target.value))}/></label>}
-    <label>Opis<Textarea aria-label={"Opis"} maxLength={500} value={description} disabled={busy} onChange={e=>setDescription(e.target.value)}/></label><label className="inline-toggle"><Input aria-label={"Aktivan"} type="checkbox" checked={active} disabled={busy} onChange={e=>setActive(e.target.checked)}/> Aktivan</label>
+    <label>Opis<Textarea aria-label={"Opis"} maxLength={500} value={description} disabled={busy} onChange={e=>setDescription(e.target.value)}/></label><label className="inline-toggle"><Checkbox aria-label={"Aktivan"} checked={active} disabled={busy} onChange={e=>setActive(e.target.checked)}/> Aktivan</label>
     {kind==='RESOURCE'&&type==='GAMING_PC'&&!initial&&<p>Nakon dodavanja otvorite PC konfiguraciju: dodelite profil aplikacija, povežite Client i proverite spremnost. Dodele zaposlenih podešavaju se za konkretan resurs.</p>}
     <Button type="submit" loading={busy} disabled={kind==='RESOURCE'&&!serviceId}>Sačuvaj</Button>
   </form></Modal></>

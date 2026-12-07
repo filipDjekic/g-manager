@@ -25,7 +25,6 @@
 .gm-employees-table :is(td, th) { min-width: 0; overflow-wrap: anywhere; }
 .gm-employees-table .ui-badge { white-space: normal; }
 .gm-employee-selection-col { width: 2.5rem; }
-.gm-employee-selection-col input { width: 1.1rem; accent-color: var(--color-primary); }
 .gm-employee-name-button { display: flex; align-items: center; max-width: 100%; min-width: 0; text-align: start; }
 .gm-employee-name-button > span:last-child { display: grid; gap: var(--space-1); min-width: 0; }
 .gm-employee-name-button strong { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
@@ -87,7 +86,6 @@
 .gm-employee-filters label:nth-child(2) { grid-column: 1 / -1; }
 .gm-employees-table { display: block; width: 100%; }
 .gm-employees-table .gm-employee-selection-col { position: absolute; right: var(--space-2); top: var(--space-3); display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; }
-.gm-employee-selection-col input { width: 1.25rem; }
 .gm-employee-row-actions { justify-content: space-between; }
 .gm-employee-details-button.ui-button { display: inline-flex; flex: 1; }
 }

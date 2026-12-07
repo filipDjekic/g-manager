@@ -3,7 +3,7 @@ import { useFormClose } from '../forms/useFormClose'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { stationApi } from '../api/stationApi'
-import { Button, Input, Modal, Select, Textarea, Alert } from '../components/ui'
+import { Button, Input, Modal, Select, Textarea, Alert, Checkbox } from '../components/ui'
 import { useToast } from '../components/ui/toastContext'
 import type { ApplicationDefinition, ApplicationDefinitionInput, ApplicationProfile, ApplicationProfileInput, ApplicationType, StationOperationalStatus, StationOverview } from '../types/station.types'
 import { StationIcon } from './stationPresentation'
@@ -48,7 +48,7 @@ export function StationConfigurationDialog({ station, profiles, onClose }: { sta
       <label>Interval heartbeat-a (sekunde)<Input aria-label={"Interval heartbeat-a (sekunde)"} required type="number" min={1} value={heartbeat} disabled={busy} onChange={event => setHeartbeat(Number(event.target.value))} /></label>
       <label>Offline grace period (sekunde)<Input aria-label={"Offline grace period (sekunde)"} required type="number" min={1} value={grace} disabled={busy} aria-invalid={timingError} aria-describedby={timingError ? `${id}-timing` : undefined} onChange={event => setGrace(Number(event.target.value))} /></label>
       {timingError && <p id={`${id}-timing`} className="gm-stations-field-error gm-stations-full" role="alert">Tolerancija prekida veze mora biti najmanje jednaka intervalu heartbeat-a.</p>}
-      <label className="gm-stations-toggle gm-stations-full"><Input aria-label={"Gaming Client integracija uključena"} type="checkbox" checked={enabled} disabled={busy} onChange={event => setEnabled(event.target.checked)} />Gaming Client integracija uključena</label>
+      <label className="gm-stations-toggle gm-stations-full"><Checkbox aria-label={"Gaming Client integracija uključena"} checked={enabled} disabled={busy} onChange={event => setEnabled(event.target.checked)} />Gaming Client integracija uključena</label>
     </form>
   </Modal></>
 }
@@ -84,7 +84,7 @@ export function ApplicationDialog({ value, onClose }: { value: ApplicationDefini
       <p className="gm-stations-form-note gm-stations-full">Obavezan je najmanje jedan podatak za proveru identiteta: izdavač, sertifikat ili SHA-256. Izvršna datoteka mora imati apsolutnu Windows .exe putanju.</p>
       <label>Minimalna verzija datoteke<Input aria-label={"Minimalna verzija datoteke"} placeholder="1.2.3.4" pattern="[0-9]+(\.[0-9]+){1,3}" value={form.minimumFileVersion ?? ''} disabled={busy} onChange={event => update('minimumFileVersion', event.target.value)} /></label>
       <label>Argumenti<Input aria-label={"Argumenti"} maxLength={1000} value={form.defaultArguments ?? ''} disabled={busy} onChange={event => update('defaultArguments', event.target.value)} /></label>
-      <label className="gm-stations-toggle gm-stations-full"><Input aria-label={"Aplikacija aktivna"} type="checkbox" checked={form.active} disabled={busy} onChange={event => update('active', event.target.checked)} />Aplikacija aktivna</label>
+      <label className="gm-stations-toggle gm-stations-full"><Checkbox aria-label={"Aplikacija aktivna"} checked={form.active} disabled={busy} onChange={event => update('active', event.target.checked)} />Aplikacija aktivna</label>
     </form>
   </Modal></>
 }
@@ -118,15 +118,15 @@ export function ApplicationProfileDialog({ value, definitions, onClose }: { valu
       <label>Kod<Input aria-label={"Kod"} required maxLength={60} value={code} disabled={busy} onChange={event => setCode(event.target.value)} /></label>
       <label>Naziv<Input aria-label={"Naziv"} required maxLength={120} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
       <label className="gm-stations-full">Opis<Textarea aria-label={"Opis"} maxLength={500} value={description} disabled={busy} onChange={event => setDescription(event.target.value)} /></label>
-      <label className="gm-stations-toggle gm-stations-full"><Input aria-label={"Profil aktivan"} type="checkbox" checked={active} disabled={busy} onChange={event => setActive(event.target.checked)} />Profil aktivan</label>
+      <label className="gm-stations-toggle gm-stations-full"><Checkbox aria-label={"Profil aktivan"} checked={active} disabled={busy} onChange={event => setActive(event.target.checked)} />Profil aktivan</label>
       <fieldset className="gm-stations-profile-apps gm-stations-full"><legend>Aplikacije i pravila pokretanja</legend>
         <p className="gm-stations-form-note">Najmanje jedna aktivna igra. Pokretač i pripadajuća igra moraju imati istu grupu zavisnosti.</p>
         {definitions.filter(definition => definition.active || entries.some(entry => entry.applicationDefinitionId === definition.id)).map(definition => {
           const entry = entries.find(entry => entry.applicationDefinitionId === definition.id)
-          return <div key={definition.id} className="gm-stations-profile-entry"><label className="gm-stations-toggle"><Input type="checkbox" checked={Boolean(entry)} disabled={busy || !definition.active && !entry}
+          return <div key={definition.id} className="gm-stations-profile-entry"><label className="gm-stations-toggle"><Checkbox checked={Boolean(entry)} disabled={busy || !definition.active && !entry}
             onChange={event => toggle(definition, event.target.checked)} /><strong>{definition.name}</strong><span>{applicationTypeLabels[definition.type]}{!definition.active && ' · neaktivna'}</span></label>
-            {entry && <div className="gm-stations-entry-fields"><label className="gm-stations-toggle"><Input aria-label={"Obavezan proces"} type="checkbox" checked={entry.requiredProcess} disabled={busy} onChange={event => updateEntry(definition.id, { requiredProcess: event.target.checked })} />Obavezan proces</label>
-              <label className="gm-stations-toggle"><Input aria-label={"Automatsko pokretanje"} type="checkbox" checked={entry.autoStart} disabled={busy} onChange={event => updateEntry(definition.id, { autoStart: event.target.checked })} />Automatsko pokretanje</label>
+            {entry && <div className="gm-stations-entry-fields"><label className="gm-stations-toggle"><Checkbox aria-label={"Obavezan proces"} checked={entry.requiredProcess} disabled={busy} onChange={event => updateEntry(definition.id, { requiredProcess: event.target.checked })} />Obavezan proces</label>
+              <label className="gm-stations-toggle"><Checkbox aria-label={"Automatsko pokretanje"} checked={entry.autoStart} disabled={busy} onChange={event => updateEntry(definition.id, { autoStart: event.target.checked })} />Automatsko pokretanje</label>
               <label>Redosled pokretanja<Input aria-label={"Redosled pokretanja"} type="number" required min={0} value={entry.launchOrder} disabled={busy} onChange={event => updateEntry(definition.id, { launchOrder: Number(event.target.value) })} /></label>
               <label>Grupa zavisnosti<Input aria-label={"Grupa zavisnosti"} maxLength={60} pattern="[A-Za-z0-9_\-]+" placeholder="npr. steam-cs2" value={entry.dependencyGroup ?? ''} disabled={busy} onChange={event => updateEntry(definition.id, { dependencyGroup: event.target.value })} /></label>
               <label className="gm-stations-full">Argumenti za ovaj profil<Input aria-label={"Argumenti za ovaj profil"} maxLength={1000} value={entry.argumentsOverride ?? ''} disabled={busy} onChange={event => updateEntry(definition.id, { argumentsOverride: event.target.value })} /></label>

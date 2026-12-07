@@ -1,7 +1,7 @@
 import { useResettableState } from '../components/useResettableState'
-import { useEffect, useId, useRef } from 'react'
+import { useId, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, ErrorState, Skeleton } from '../components/ui'
+import { Badge, Button, Drawer, ErrorState, Skeleton } from '../components/ui'
 import { useServerNow } from '../gaming/useServerNow'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
@@ -14,21 +14,28 @@ const historyLabels: Record<WaitlistHistoryEvent['type'], string> = {
   ENTRY_CREATED: 'Kreirana prijava', ENTRY_UPDATED: 'Izmenjena prijava', OFFER_CREATED: 'Kreirana ponuda',
   OFFER_EXPIRED: 'Ponuda istekla', OFFER_INVALIDATED: 'Ponuda poništena', OFFER_ACCEPTED: 'Ponuda prihvaćena', ENTRY_CANCELLED: 'Prijava otkazana',
 }
-export function WaitlistDetailsPanel({ detail, loading, error, fetching, inline, selectedId, onClose, onRefresh, onEdit, onCancel }: {
-  detail?: WaitlistDetail; loading: boolean; error: unknown; fetching: boolean; inline: boolean; selectedId: string
+export function WaitlistDetailsDrawer({ detail, loading, error, fetching, selectedId, returnFocusRef, onClose, onRefresh, onEdit, onCancel }: {
+  detail?: WaitlistDetail; loading: boolean; error: unknown; fetching: boolean; selectedId: string
+  returnFocusRef: RefObject<HTMLElement | null>
   onClose: () => void; onRefresh: () => void; onEdit: (entry: WaitlistOperationalEntry, opener: HTMLButtonElement | null) => void
   onCancel: (entry: WaitlistOperationalEntry) => void
 }) {
   const canManage = hasCapability(useAuthStore(state => state.user), 'WAITLIST_MANAGE')
-  const [tab, setTab] = useResettableState<'information' | 'history'>(() => 'information', `${selectedId}:${inline}`), id = useId(), panel = useRef<HTMLElement>(null)
+  const [tab, setTab] = useResettableState<'information' | 'history'>(() => 'information', selectedId), id = useId()
   const entry = detail?.entry, now = useServerNow(entry?.serverTime)
-  useEffect(() => {
-    if (inline) panel.current?.focus({ preventScroll: true })
-  }, [selectedId, inline])
   const activeOffer = entry?.status === 'OFFERED' && entry.offerStatus === 'OFFERED' && Boolean(entry.offerExpiresAt && Date.parse(entry.offerExpiresAt) > now)
   const remaining = activeOffer && entry?.offerExpiresAt ? Math.max(0, Math.ceil((Date.parse(entry.offerExpiresAt) - now) / 1000)) : 0
-  return <section ref={panel} className="gm-waitlist-details" aria-label="Detalji prijave" tabIndex={inline ? -1 : undefined}>
-    {inline && <header className="gm-waitlist-panel-title"><h2>Detalji prijave</h2><Button iconOnly type="button" variant="secondary" className="gm-waitlist-close" aria-label="Zatvori detalje" onClick={onClose}><WaitlistIcon kind="close" /></Button></header>}
+  const footer = !error && !loading && entry && <div className="ui-actions gm-waitlist-detail-actions">
+    {canManage && entry.allowedActions.includes('EDIT') && <Button type="button" variant="secondary" disabled={fetching} onClick={event => onEdit(entry, event.currentTarget)}><WaitlistIcon kind="edit" />Izmeni prijavu</Button>}
+    {canManage && entry.allowedActions.includes('CANCEL') && <Button type="button" variant="danger" disabled={fetching} onClick={() => onCancel(entry)}><WaitlistIcon kind="cancel" />Otkaži prijavu</Button>}
+    {entry.allowedActions.includes('CALENDAR') && <Link className="ui-button ui-button--secondary ui-button--medium" to={waitlistCalendar(entry)}><WaitlistIcon kind="calendar" />Proveri kalendar</Link>}
+    {entry.allowedActions.includes('CUSTOMER') && <Link className="ui-button ui-button--secondary ui-button--medium" to={`/customers?customerId=${entry.customerId}`}><WaitlistIcon kind="customer" />Pogledaj klijenta</Link>}
+    {(entry.readOnly || !canManage) && <p className="gm-waitlist-form-help">Prijava je dostupna samo za pregled.</p>}
+    <Button type="button" variant="secondary" loading={fetching} onClick={onRefresh}><WaitlistIcon kind="refresh" />Osveži detalje</Button>
+  </div>
+  return <Drawer size="wide" open={Boolean(selectedId)} title="Detalji prijave" className="gm-waitlist-drawer"
+    returnFocusRef={returnFocusRef} onClose={onClose} footer={footer || undefined}>
+    <div className="gm-waitlist-details">
     {error ? <ErrorState message={waitlistError(error, 'Detalje prijave nije moguće učitati.')} action={<Button variant="secondary" type="button" onClick={onRefresh}>Pokušaj ponovo</Button>} />
       : loading || !entry ? <Skeleton lines={8} label="Učitavanje detalja prijave" /> : <>
         <header className="gm-waitlist-detail-customer"><WaitlistAvatar name={entry.customerName} /><div><h3>{entry.customerName}</h3>
@@ -78,14 +85,7 @@ export function WaitlistDetailsPanel({ detail, loading, error, fetching, inline,
           {!detail?.history.length && <p>Za ovu prijavu nema zabeleženih događaja.</p>}
           <p className="gm-waitlist-form-help">Prikazani su evidentirani događaji. Za ranije prijave sačuvana su poznata vremena kreiranja prijave i ponuda.</p>
         </div>
-        <footer className="gm-waitlist-detail-actions">
-          {canManage && entry.allowedActions.includes('EDIT') && <Button type="button" variant="secondary" disabled={fetching} onClick={event => onEdit(entry, event.currentTarget)}><WaitlistIcon kind="edit" />Izmeni prijavu</Button>}
-          {canManage && entry.allowedActions.includes('CANCEL') && <Button type="button" variant="danger" disabled={fetching} onClick={() => onCancel(entry)}><WaitlistIcon kind="cancel" />Otkaži prijavu</Button>}
-          {entry.allowedActions.includes('CALENDAR') && <Link className="ui-button ui-button--secondary ui-button--medium" to={waitlistCalendar(entry)}><WaitlistIcon kind="calendar" />Proveri kalendar</Link>}
-          {entry.allowedActions.includes('CUSTOMER') && <Link className="ui-button ui-button--secondary ui-button--medium" to={`/customers?customerId=${entry.customerId}`}><WaitlistIcon kind="customer" />Pogledaj klijenta</Link>}
-          {(entry.readOnly || !canManage) && <p className="gm-waitlist-form-help">Prijava je dostupna samo za pregled.</p>}
-          <Button type="button" variant="secondary" loading={fetching} onClick={onRefresh}><WaitlistIcon kind="refresh" />Osveži detalje</Button>
-        </footer>
       </>}
-  </section>
+    </div>
+  </Drawer>
 }

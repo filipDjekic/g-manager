@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { gamingBillingApi } from '../api/gamingBillingApi'
 import { hasCapability } from '../auth/capabilities'
 import { useAuthStore } from '../auth/authStore'
-import { Alert, Button, Input, Modal } from '../components/ui'
+import { Alert, Button, Input, Modal, Checkbox } from '../components/ui'
 import type { GamingStationCard } from '../types/gamingSession.types'
 import { useFinancialCommand } from './useFinancialCommand'
 
@@ -26,7 +26,7 @@ function StationFinanceDialog({ station, mode, onClose }: { station: GamingStati
     {command.feedback}{prep.error && <Alert tone="danger">Podaci nisu dostupni. Zatvorite i ponovo otvorite pregled.</Alert>}
     {mode === 'prepare' && <form className="ui-form-grid" onSubmit={e => { e.preventDefault(); if (prep.data?.session_id && verified) void command.run(key => gamingBillingApi.prepare(station.resourceId, { sessionId: prep.data!.session_id, isolatedProfileVerified: verified, reason }, key)) }}>
       <Alert tone="warning">Pre potvrde proverite izolaciju Windows profila i nedostupnost naloga prethodnog korisnika u browseru, launcherima i drugim aplikacijama.</Alert>
-      <label><Input type="checkbox" required disabled={command.locked} checked={verified} onChange={e => setVerified(e.target.checked)} /> Proverena je izolacija podataka prethodnog korisnika i priprema Windows profila.</label>
+      <label><Checkbox required disabled={command.locked} checked={verified} onChange={e => setVerified(e.target.checked)} /> Proverena je izolacija podataka prethodnog korisnika i priprema Windows profila.</label>
       <label>Opis izvrsene provere<Input required maxLength={500} disabled={command.locked} value={reason} onChange={e => setReason(e.target.value)} /></label>
       <Button type="submit" disabled={command.locked || !verified || !prep.data?.session_id}>Potvrdi proverenu pripremu</Button>
     </form>}

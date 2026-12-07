@@ -7,7 +7,7 @@ import { orderApi } from '../api/orderApi'
 import { reservationApi } from '../api/reservationApi'
 import { useAuthStore } from '../auth/authStore'
 import { hasCapability } from '../auth/capabilities'
-import { Badge, Button, EmptyState, ErrorState, Input, Select, Skeleton, PageLayout, Card, Alert } from '../components/ui'
+import { Badge, Button, EmptyState, ErrorState, Input, Select, Skeleton, PageLayout, Card, Alert, Checkbox } from '../components/ui'
 import { Tabs } from '../components/ui/Tabs'
 import { useToast } from '../components/ui/toastContext'
 import { GamingOperationsWorkspace } from '../gaming/GamingOperationsWorkspace'
@@ -346,7 +346,7 @@ function ManagementDashboardPage() {
       <details className="ui-card dashboard-widget-settings"><summary>Prilagodi dashboard</summary>
         <fieldset disabled={savingPreferences}>{orderedPreferences.map((item, index) =>
           <div className="dashboard-widget-setting" key={item.widgetKey}>
-            <label className="inline-toggle"><Input type="checkbox" checked={item.visible}
+            <label className="inline-toggle"><Checkbox checked={item.visible}
               onChange={(event) => setPreferences((items) => items.map((value) =>
                 value.widgetKey === item.widgetKey ? { ...value, visible: event.target.checked } : value))} />{widgetLabels[item.widgetKey]}</label>
             {item.widgetKey === 'workload' && <label className="dashboard-threshold">Prag %

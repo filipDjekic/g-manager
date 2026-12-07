@@ -34,7 +34,7 @@ h2 { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
 h3 { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
 small { color: var(--color-text-muted); font-size: var(--font-size-xs); }
 input::placeholder, textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
-input[type='checkbox'], input[type='radio'] { width: var(--icon-size); flex-shrink: 0; accent-color: var(--color-primary); }
+input[type='checkbox'][role='switch'], input[type='radio'] { width: var(--icon-size); flex-shrink: 0; accent-color: var(--color-primary); }
 textarea { resize: vertical; }
 ::selection { color: var(--color-text); background: var(--color-selected-bg); }
 .connectivity-banner {

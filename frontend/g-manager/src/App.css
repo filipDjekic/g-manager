@@ -240,7 +240,7 @@ a { color: var(--color-primary); }
 table { width: 100%; border-collapse: collapse; }
 .empty-state { padding: var(--empty-padding); border: 1px dashed var(--color-border); border-radius: var(--radius-lg); text-align: center; color: var(--color-text-muted); }
 .inline-toggle { display: flex; align-items: center; gap: var(--space-2); }
-.inline-toggle input { width: auto; }
+.inline-toggle input:not(.ui-checkbox) { width: auto; }
 .empty-state.compact { padding: var(--space-5); }
 .dashboard-charts {
   display: grid;

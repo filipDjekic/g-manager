@@ -1,5 +1,5 @@
 import { type IconKind, userDate, allowedUserActions, type UserAction, type ActionHandler } from './userPresentation.model'
-import { ActionMenu, Pagination, Input, TableShell, Button, StatCard, Badge, Skeleton } from '../components/ui'
+import { ActionMenu, Pagination, Checkbox, TableShell, Button, StatCard, Badge, Skeleton } from '../components/ui'
 
 
 import { roleLabels } from '../components/ui/statusPresentation'
@@ -45,7 +45,7 @@ export function UsersTable({ users, actor, selected, focus, busy, onToggle, onAc
     <th scope="col" className="gm-user-selection"><span className="sr-only">Izbor</span></th>
     {['Korisnik', 'Email', 'Uloga', 'Status', 'Kreiran', 'Akcije'].map(label => <th scope="col" key={label}>{label}</th>)}
   </tr></thead><tbody>{users.map(user => <tr key={user.id} className={focus === user.id ? 'is-selected' : undefined}>
-    <td className="gm-user-selection" data-label="Izbor"><Input type="checkbox" checked={selected.has(user.id)} disabled={busy || !allowedUserActions(actor, user).deactivate}
+    <td className="gm-user-selection" data-label="Izbor"><Checkbox checked={selected.has(user.id)} disabled={busy || !allowedUserActions(actor, user).deactivate}
       aria-label={`Izaberi korisnika ${user.name}`} onChange={() => onToggle(user.id)} /></td>
     <td data-label="Korisnik"><Button variant="ghost" type="button" className="gm-user-name-button" aria-pressed={focus === user.id} onClick={event => onAction(user, 'details', event.currentTarget)}>
       <UserAvatar user={user} /><span><strong>{user.name}</strong><small>Detalji naloga</small></span></Button></td>

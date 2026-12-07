@@ -78,7 +78,6 @@
 .gm-stations-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-4); }
 .gm-stations-form-note { margin: 0; color: var(--color-text-muted); font-size: var(--font-size-xs); line-height: 1.6; overflow-wrap: anywhere; }
 .gm-stations-form .gm-stations-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); min-height: 2.5rem; color: var(--color-text); }
-.gm-stations-toggle input { width: 1.05rem; accent-color: var(--color-primary); flex-shrink: 0; }
 .gm-stations-profile-apps { min-width: 0; padding: var(--space-3); margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 .gm-stations-profile-apps legend { padding: 0 var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
 .gm-stations-profile-entry { display: grid; gap: var(--space-2); margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-bg); font-size: var(--font-size-xs); }

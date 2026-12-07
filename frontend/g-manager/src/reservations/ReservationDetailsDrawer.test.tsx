@@ -34,12 +34,13 @@ describe('ReservationDetailsDrawer', () => {
 
     expect(await screen.findByText('Ana Anić')).toBeVisible()
     expect(screen.getByText('Petar Petrović')).toBeVisible()
-    expect(screen.getByText('Masaža', { selector: 'dd' })).toBeVisible()
+    expect(screen.getByRole('dialog', { name: 'Detalji rezervacije' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Masaža' })).toBeVisible()
     expect(screen.queryByText('reservation-1')).not.toBeInTheDocument()
     expect(screen.queryByText('Kontakt')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Potvrdi' })).not.toBeInTheDocument()
-    await user.click(screen.getByText('Istorija rezervacije', { selector: 'summary' }))
-    expect(screen.getByText(/Na čekanju → Potvrđena/)).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Istorija rezervacije' })).toBeVisible()
+    expect(screen.getByText('Prethodni status: Na čekanju')).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Otkaži' }))
     const dialog = screen.getByRole('dialog', { name: 'Otkaži rezervaciju' })

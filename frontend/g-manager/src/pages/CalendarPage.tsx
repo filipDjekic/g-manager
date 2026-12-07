@@ -149,6 +149,6 @@ export function CalendarPage() {
     </section></div>
     {createOpen&&canCreate&&<StaffReservationForm initial={{ startTime: createStart, employeeId: url.state.employeeId, resourceId: url.state.resourceId, locationId: url.state.locationId, areaId: url.state.areaId }} onClose={()=>setCreateOpen(false)} onCreated={(id,summaryText)=>{setCreateOpen(false);setMessage(summaryText??'Rezervacija je kreirana.');setUrl({reservationId:id});void refresh()}}/>}
     <ReservationDetailsDrawer reservationId={url.state.reservationId||null} onClose={()=>setUrl({reservationId:''})} onChanged={refresh}
-      appearance="calendar" resourceDetails={resourceDetails} returnFocusRef={returnFocus}/>
+      resourceDetails={resourceDetails} returnFocusRef={returnFocus}/>
   </PageLayout>
 }

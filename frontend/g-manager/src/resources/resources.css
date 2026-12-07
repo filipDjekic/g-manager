@@ -92,11 +92,10 @@
 .resource-editor-dialog .resource-editor-form { gap: var(--space-4); }
 .resource-editor-dialog .editor-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--space-4); }
 .resource-editor-dialog input:not([type='checkbox']), .resource-editor-dialog select, .resource-editor-dialog textarea { width: 100%; }
-.resource-editor-dialog input:focus-visible, .resource-editor-dialog select:focus-visible, .resource-editor-dialog textarea:focus-visible { outline: none; }
+.resource-editor-dialog input:not(.ui-checkbox):focus-visible, .resource-editor-dialog select:focus-visible, .resource-editor-dialog textarea:focus-visible { outline: none; }
 .resource-editor-dialog fieldset { min-width: 0; margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-4); }
 .resource-editor-dialog legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); padding-inline: var(--space-2); }
 .resource-editor-dialog label.inline-toggle { display: flex; flex-direction: row; align-items: center; color: var(--color-text); }
-.resource-editor-dialog input[type='checkbox'] { accent-color: var(--color-primary); width: 1rem; }
 .resource-details-content { display: grid; gap: var(--space-5); min-width: 0; }
 .resource-details-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 .resource-details-identity > div { flex: 1; min-width: 8rem; }

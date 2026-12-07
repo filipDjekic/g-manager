@@ -28,7 +28,6 @@
 .gm-users-table :is(th, td) { min-width: 0; overflow-wrap: anywhere; }
 .gm-users-table .ui-badge { white-space: normal; }
 .gm-user-selection { width: 2.5rem; }
-.gm-user-selection input { width: 1.1rem; accent-color: var(--color-primary); }
 .gm-user-name-button { display: flex; align-items: center; max-width: 100%; min-width: 0; text-align: start; }
 .gm-user-name-button > span:last-child { display: grid; gap: var(--space-1); min-width: 0; }
 .gm-user-name-button strong { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
@@ -94,7 +93,6 @@
 .gm-user-filters label:last-child { grid-column: 1 / -1; }
 .gm-users-table { display: block; width: 100%; }
 .gm-users-table .gm-user-selection { position: absolute; right: var(--space-2); top: var(--space-3); display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; }
-.gm-user-selection input { width: 1.25rem; }
 .gm-user-row-actions { justify-content: space-between; }
 .gm-user-detail-button.ui-button { flex: 1; }
 .gm-user-detail-button > span { display: inline; }

@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { ActionMenu, Badge, Button, Input, Card } from '../components/ui'
+import { ActionMenu, Badge, Button, Checkbox, Card } from '../components/ui'
 import type { CatalogItem } from '../types/catalog.types'
 import { CatalogImage } from './CatalogImage'
 import { CatalogIcon } from './CatalogPresentation'
@@ -44,7 +44,7 @@ export function CatalogCard({ item, permissions, selected, highlighted, busy, on
       {permissions.manage && <div className="gm-catalog-card-status"><Badge tone={item.deletedAt ? 'danger' : item.active ? 'success' : 'neutral'}>
         {item.deletedAt ? 'Obrisano' : item.active ? 'Aktivno' : 'Neaktivno'}</Badge></div>}
       {permissions.manage && !item.deletedAt && <label className="gm-catalog-card-selector">
-        <Input type="checkbox" checked={selected} disabled={busy} onChange={onSelect} aria-label={`Izaberi stavku ${item.name}`} />
+        <Checkbox checked={selected} disabled={busy} onChange={onSelect} aria-label={`Izaberi stavku ${item.name}`} />
       </label>}
     </div>
     <div className="gm-catalog-card-body">

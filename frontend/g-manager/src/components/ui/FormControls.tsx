@@ -1,9 +1,25 @@
-import { cloneElement, forwardRef, isValidElement, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes, type ReactNode } from 'react'
+import { cloneElement, forwardRef, isValidElement, useCallback, type ComponentPropsWithRef, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes, type ReactNode } from 'react'
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className = '', ...props }, ref) {
     return <input ref={ref} className={`ui-input ${className}`} {...props} />
   })
+
+export function Checkbox({ className = '', indeterminate = false, onChange, ref, ...props }: {
+  indeterminate?: boolean
+} & Omit<ComponentPropsWithRef<'input'>, 'type'>) {
+  const attach = useCallback((input: HTMLInputElement | null) => {
+    if (input) input.indeterminate = indeterminate
+    if (typeof ref === 'function') return ref(input)
+    if (ref) ref.current = input
+  }, [indeterminate, ref])
+
+  return <input {...props} ref={attach} type="checkbox" className={`ui-checkbox ${className}`}
+    onChange={event => {
+      event.currentTarget.indeterminate = indeterminate
+      onChange?.(event)
+    }} />
+}
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
   function Select({ className = '', ...props }, ref) {

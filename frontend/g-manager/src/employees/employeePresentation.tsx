@@ -1,7 +1,7 @@
 import { useObjectUrl } from '../components/useObjectUrl'
 import { useResettableState } from '../components/useResettableState'
 import { employeeDate, type EmployeeAction } from './employeePresentation.model'
-import { ActionMenu, Pagination, Input, TableShell, Button, StatCard, Badge, Skeleton } from '../components/ui'
+import { ActionMenu, Pagination, Checkbox, TableShell, Button, StatCard, Badge, Skeleton } from '../components/ui'
 import { useQuery } from '@tanstack/react-query'
 
 
@@ -76,7 +76,7 @@ export function EmployeesTable({ employees, actorId, focus, selected, canDeactiv
     {canDeactivate && <th scope="col" className="gm-employee-selection-col"><span className="sr-only">Izbor</span></th>}
     {['Zaposleni', 'Uloga', 'Kontakt', 'Status', 'Datum registracije', 'Akcije'].map(label => <th scope="col" key={label}>{label}</th>)}
   </tr></thead><tbody>{employees.map(employee => <tr key={employee.id} className={focus === employee.id ? 'is-selected' : undefined}>
-    {canDeactivate && <td className="gm-employee-selection-col" data-label="Izbor"><Input type="checkbox" checked={selected.has(employee.id)}
+    {canDeactivate && <td className="gm-employee-selection-col" data-label="Izbor"><Checkbox checked={selected.has(employee.id)}
       disabled={busy || !employee.active || employee.id === actorId} aria-label={`Izaberi zaposlenog ${employee.name}`} onChange={() => onToggle(employee.id)} /></td>}
     <td data-label="Zaposleni"><Button variant="ghost" type="button" className="gm-employee-name-button" aria-pressed={focus === employee.id}
       onClick={event => onAction(employee, 'profile', event.currentTarget)}><EmployeeAvatar employee={employee} />

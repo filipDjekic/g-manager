@@ -11,7 +11,7 @@ import { EmployeeWorkdaySummary } from '../dashboard/EmployeeWorkdaySummary'
 import { Link } from 'react-router-dom'
 import { gamingSessionApi } from '../api/gamingSessionApi'
 import { apiErrorMessage } from '../api/client'
-import { Badge, Button, EmptyState, ErrorState, Input, Modal, Select, Skeleton, PageHeader, PageLayout, Card, Drawer, MetricStrip, SegmentedControl, FreshnessStatus, useContentWidth } from '../components/ui'
+import { Badge, Button, EmptyState, ErrorState, Input, Modal, Select, Skeleton, PageHeader, PageLayout, Card, Drawer, MetricStrip, SegmentedControl, FreshnessStatus, useContentWidth, Checkbox } from '../components/ui'
 import { ActionDialog } from '../components/ui/ActionDialog'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { useAuthStore } from '../auth/authStore'
@@ -148,7 +148,7 @@ export function GamingOperationsWorkspace({ tableOnly = false }: { tableOnly?: b
         <option value="">Sva stanja</option>{Object.entries(stationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
         <label>Sortiranje<Select value={url.state.sort} onChange={event => setFilters({ sort: event.target.value })}>
           <option value="attention">Prvo za proveru</option><option value="name">Naziv računara</option><option value="expiry">Najbliži kraj sesije</option></Select></label>
-        {(['attention', 'expiring', 'offline'] as const).map((key, index) => <label className="inline-toggle" key={key}><Input type="checkbox"
+        {(['attention', 'expiring', 'offline'] as const).map((key, index) => <label className="inline-toggle" key={key}><Checkbox
           checked={url.state[key] === 'true'} onChange={event => setFilters({ [key]: event.target.checked ? 'true' : '' })} />{['Za proveru', 'Ističu ≤10 min', 'Bez veze'][index]}</label>)}
       </div>}
       {url.state.stationId && <div className="ops-focused-filter">Filter izabrane stanice je aktivan.

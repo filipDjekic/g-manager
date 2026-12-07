@@ -1,0 +1,61 @@
+.gm-calendar-detail * { box-sizing: border-box; }
+.gm-calendar-detail button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.gm-calendar-detail .reservation-detail { gap: var(--space-4); min-width: 0; }
+.gm-calendar-detail .reservation-detail > .ui-badge { justify-self: start; }
+.gm-calendar-detail :is(h3, p) { min-width: 0; }
+.gm-calendar-detail-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
+.gm-calendar-detail-identity h3 { margin: 0; font-size: var(--font-size-md); }
+.gm-calendar-detail .reservation-detail small { display: block; color: var(--color-text-muted); font-size: var(--font-size-xs); }
+.gm-calendar-detail :is(.gm-calendar-detail-symbol, .gm-calendar-detail-avatar, .gm-calendar-detail-marker) {
+  display: grid; place-items: center; flex-shrink: 0; color: var(--color-primary); background: var(--color-primary-bg);
+}
+.gm-calendar-detail-symbol { width: 2.75rem; height: 2.75rem; border-radius: var(--radius-md); }
+.gm-calendar-detail-avatar { width: 2.25rem; height: 2.25rem; border-radius: var(--radius-circle); font-weight: var(--font-weight-semibold); }
+.gm-calendar-detail :is(.gm-calendar-detail-symbol, .gm-calendar-detail-slot, .gm-calendar-detail-section, .gm-calendar-detail-updated) svg {
+  width: 1.125rem; height: 1.125rem; flex-shrink: 0;
+}
+.gm-calendar-detail-slot.ui-card {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3);
+  padding: var(--space-4); border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  background: var(--color-primary-bg);
+}
+.gm-calendar-detail .gm-calendar-detail-slot small { display: flex; align-items: center; gap: var(--space-2); }
+.gm-calendar-detail-slot svg, .gm-calendar-detail-section h3 svg { color: var(--color-primary); }
+.gm-calendar-detail-slot strong {
+  display: block; margin-top: var(--space-1); font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums;
+}
+.gm-calendar-detail-section {
+  display: grid; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+}
+.gm-calendar-detail-section h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--font-size-sm); }
+.gm-calendar-detail-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.gm-calendar-detail-row > svg { color: var(--color-text-muted); }
+.gm-calendar-detail-note {
+  margin: 0; padding: var(--space-3); border-radius: var(--radius-md);
+  background: var(--color-surface-raised); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.gm-calendar-detail-timeline { position: relative; display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0; }
+.gm-calendar-detail-timeline li { position: relative; display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); }
+.gm-calendar-detail-timeline li:not(:last-child)::before {
+  content: ''; position: absolute; inset-block: 1.75rem calc(-1 * var(--space-3)); inset-inline-start: .875rem;
+  width: 1px; background: var(--color-border);
+}
+.gm-calendar-detail-marker { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-circle); }
+.gm-calendar-detail-marker[data-tone="success"] { color: var(--color-success); background: var(--color-success-bg); }
+.gm-calendar-detail-marker[data-tone="danger"] { color: var(--color-danger); background: var(--color-danger-bg); }
+.gm-calendar-detail-marker[data-tone="warning"] { color: var(--color-warning); background: var(--color-warning-bg); }
+.gm-calendar-detail-updated { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); }
+.gm-calendar-detail-updated small { font-size: var(--font-size-xs); }
+.gm-calendar-detail-footer { display: grid; gap: var(--space-3); width: 100%; }
+.gm-calendar-detail .reservation-resource-assignment { display: grid; gap: var(--space-3); }
+.gm-calendar-detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: flex-end; }
+
+@media (max-width: 767px) {
+  .gm-calendar-detail-actions .ui-button { flex: 1 1 8rem; }
+}
+@media (max-width: 480px) {
+  .gm-calendar-detail-identity { grid-template-columns: auto minmax(0, 1fr); }
+  .gm-calendar-detail-identity .ui-badge { grid-column: 2; justify-self: start; }
+}

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode, type RefObject } from 'react'
 import { gamingTimeApi, type GamingAccess } from '../api/gamingTimeApi'
 import { isConflictResponse } from '../api/idempotency'
-import { Alert, Button, Modal } from '../components/ui'
+import { Alert, Button, Modal, Checkbox } from '../components/ui'
 import { formatBusinessDateTime, formatBusinessTime } from '../reservations/dateTime'
 import { remaining } from './presentation'
 import { useFinancialCommand } from './useFinancialCommand'
@@ -101,7 +101,7 @@ export function GamingAccessDialog({ access, title, onClose, onCompleted, initia
           : <Alert tone="warning">{explanations[value.reason ?? ''] ?? 'Računar ili termin trenutno nije spreman.'}</Alert>}
         {value.ready && !extension && <p>Vreme počinje da se troši po prijavi na Windows Client. Ako dodela istekne, kupljeni minuti ostaju na nalogu.</p>}
         {value.ready && needsCash && <label className="ui-check">
-          <input type="checkbox" checked={cashToken === value.token} disabled={command.locked || quote.isFetching}
+          <Checkbox checked={cashToken === value.token} disabled={command.locked || quote.isFetching}
             onChange={event => setCashToken(event.target.checked ? value.token : '')} /> Primio/la sam prikazani iznos u gotovini
         </label>}
       </>}

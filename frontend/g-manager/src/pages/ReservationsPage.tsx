@@ -10,9 +10,8 @@ import { StaffReservationForm } from '../reservations/StaffReservationForm'
 import { ReservationScopeSwitch } from '../reservations/ReservationScopeSwitch'
 import { apiErrorMessage } from '../api/client'
 import { reservationApi, type ReservationFilters } from '../api/reservationApi'
-import { SavedViewBar } from '../components/lists/SavedViewBar'
 import { SelectionBar } from '../components/lists/SelectionBar'
-import { Pagination, Badge, Button, EmptyState, ErrorState, Skeleton, TableShell, PageHeader, PageLayout, Input, Select, StatCard, Card } from '../components/ui'
+import { Pagination, Badge, Button, Checkbox, EmptyState, ErrorState, Skeleton, TableShell, PageHeader, PageLayout, Input, Select, StatCard, Card } from '../components/ui'
 import { reservationLabels, reservationTones } from '../components/ui/statusPresentation'
 import { ActionDialog } from '../components/ui/ActionDialog'
 import { useListUrlState } from '../lists/useListUrlState'
@@ -53,9 +52,11 @@ export function ReservationsPage() {
   const [cancelOpen, setCancelOpen] = useState(false)
   const [detailAction, setDetailAction] = useState<{ id: string; action?: ReservationDetailAction } | null>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
-  const selectAll = useRef<HTMLInputElement>(null)
   const employees = useQuery({ queryKey: ['users', 'reservation-employees'], queryFn: userApi.employees })
   const resources = useQuery({ queryKey: ['resources', 'reservation-filters', actor?.id], queryFn: resourceApi.reservationResources, refetchInterval: 15000 })
+  const resourceDetails = useMemo(() => Object.fromEntries(
+    (resources.data ?? []).map(({ id, type, areaName }) => [id, { type, areaName }] as const),
+  ), [resources.data])
   const locations = useQuery({ queryKey: ['resources', 'locations'], queryFn: resourceApi.locations })
   const managementScope = useQuery({ queryKey: ['resource-management-scope'], queryFn: resourceApi.managementScope,
     enabled: actor?.role === 'EMPLOYEE', refetchInterval: 15000 })
@@ -95,7 +96,11 @@ export function ReservationsPage() {
     }, onError: async () => { await refresh() },
   })
   const selectable = rows.filter(item => !item.readOnly && !!item.allowedActions?.length)
-  const selectedItems = rows.filter(item => selected.has(item.id))
+  const allSelected = selectable.length > 0 && selectable.every(item => selected.has(item.id))
+  const selectedItems = selectable.filter(item => selected.has(item.id))
+  if (result.data && !result.error && selectedItems.length !== selected.size) {
+    setSelected(new Set(selectedItems.map(item => item.id)))
+  }
   const mayBulk = (status: ReservationStatus) => !result.error && !result.isFetching && selectedItems.length > 0
     && selectedItems.length === selected.size && selectedItems.every(item => !item.readOnly && item.allowedActions?.includes(status))
   const changeFilters = (changes: Partial<typeof baseDefaults>) => {
@@ -103,9 +108,6 @@ export function ReservationsPage() {
     setSelected(new Set())
     setUrl({ ...changes, page: '0', ...(changes.locationId !== undefined ? { resourceId: '' } : {}) })
   }
-  useEffect(() => {
-    if (selectAll.current) selectAll.current.indeterminate = selected.size > 0 && !selectable.every(item => selected.has(item.id))
-  }, [selected, selectable])
   useEffect(() => {
     if (!result.data || result.error || result.isFetching || bulk.isPending) return
     if (page >= Math.max(1, result.data.totalPages)) {
@@ -194,25 +196,20 @@ export function ReservationsPage() {
       </fieldset>
       {filterError && <ErrorState message={apiErrorMessage(filterError, 'Opcije filtera nije moguće učitati.')}
         action={<Button variant="secondary" onClick={() => { void resources.refetch(); void locations.refetch(); void employees.refetch(); if (actor?.role === 'EMPLOYEE') void managementScope.refetch() }}>Pokušaj ponovo</Button>} />}
-      <fieldset className="reservations-saved-views" disabled={bulk.isPending}><legend className="reservations-sr-only">Sačuvani prikazi</legend>
-        <SavedViewBar resource="RESERVATIONS" query={{ ...url.queryObject, scope }} apply={query => {
-          if (bulk.isPending) return
-          setSelected(new Set()); setMoreFilters(Boolean(query.employeeId || query.customerId || query.sort || query.direction)); url.apply({ ...query, page: '0' })
-        }} />
-      </fieldset>
     </section>
     {bulkSummary && <p className="reservations-success" role="status">{bulkSummary}</p>}
     <Card padding="none" className="reservations-table-panel" aria-labelledby="reservations-table-title">
       <div className="reservations-table-heading"><h2 id="reservations-table-title">Pregled rezervacija</h2>
-        <label className="reservations-select-page reservations-checkbox"><Input aria-label={"Izaberi stranicu"} ref={selectAll} type="checkbox"
-          disabled={bulk.isPending || result.isFetching || !selectable.length} checked={selectable.length > 0 && selectable.every(item => selected.has(item.id))}
-          onChange={event => setSelected(event.target.checked ? new Set(selectable.map(item => item.id)) : new Set())} />Izaberi stranicu</label>
+        <Button variant="secondary" disabled={bulk.isPending || result.isFetching || !selectable.length}
+          onClick={() => setSelected(allSelected ? new Set() : new Set(selectable.map(item => item.id)))}>
+          {allSelected ? 'Poništi izbor' : 'Izaberi sve'}
+        </Button>
         <label>Redova po stranici<Select aria-label={"Redova po stranici"} value={size} disabled={bulk.isPending} onChange={event => changeFilters({ size: event.target.value })}>
           {[10, 20, 50, 100].map(count => <option key={count} value={count}>{count}</option>)}</Select></label></div>
       <SelectionBar count={selected.size}>
         <Button loading={bulk.isPending} disabled={!mayBulk('CONFIRMED')} onClick={() => bulk.mutate({ status: 'CONFIRMED' })}>Potvrdi izabrane</Button>
         <Button variant="danger" disabled={!mayBulk('CANCELLED')} loading={bulk.isPending} onClick={() => setCancelOpen(true)}>Otkaži izabrane</Button>
-        <Button variant="secondary" disabled={bulk.isPending} onClick={() => setSelected(new Set())}>Poništi izbor</Button>
+        {!allSelected && <Button variant="secondary" disabled={bulk.isPending} onClick={() => setSelected(new Set())}>Poništi izbor</Button>}
       </SelectionBar>
       {(result.error || bulk.error) && <ErrorState message={apiErrorMessage(result.error || bulk.error, 'Operaciju nad rezervacijama nije moguće izvršiti.')}
         action={<Button variant="secondary" onClick={() => result.refetch()}>Pokušaj ponovo</Button>} />}
@@ -225,17 +222,19 @@ export function ReservationsPage() {
           <tbody role="rowgroup">{rows.map(reservation => {
             const localDate = businessInstantToLocal(reservation.startTime).split('T')[0]
             const minutes = Math.round((Date.parse(reservation.endTime) - Date.parse(reservation.startTime)) / 60000)
-            return <tr role="row" key={reservation.id} className={`${selected.has(reservation.id) ? 'reservations-row-selected ' : ''}${reservation.readOnly ? 'reservations-row-readonly' : ''}`}>
-              <td role="cell" className="reservations-select-cell"><label className="reservations-checkbox"><Input type="checkbox" checked={selected.has(reservation.id)}
+            return <tr role="row" key={reservation.id} className={selected.has(reservation.id) ? 'reservations-row-selected' : undefined}>
+              <td role="cell" className="reservations-select-cell"><label className="reservations-checkbox"><Checkbox checked={selected.has(reservation.id)}
                 disabled={bulk.isPending || result.isFetching || !reservation.allowedActions?.length || !!reservation.readOnly}
                 onChange={() => toggle(reservation.id)} aria-label={`Izaberi rezervaciju: ${reservation.customerName}, ${formatBusinessDateTime(reservation.startTime)}`} /></label></td>
               <td role="cell" className="reservations-date-cell"><time dateTime={reservation.startTime}><strong>{calendarDate(localDate)}</strong>
                 <span>{formatBusinessTime(reservation.startTime)} - {formatBusinessTime(reservation.endTime)}</span></time>
                 {businessInstantToLocal(reservation.endTime).split('T')[0] !== localDate && <small>Kraj: {formatBusinessDateTime(reservation.endTime)}</small>}</td>
               <td role="cell" className="reservations-customer-cell"><strong>{reservation.customerName ?? 'Klijent'}</strong>
-                <small className="reservations-access-label">{reservation.readOnly ? 'Samo pregled' : 'Upravljanje'}</small></td>
-              <td role="cell" className="reservations-service-cell"><span>{reservation.serviceName}</span><small>{reservation.employeeName}</small></td>
-              <td role="cell" className="reservations-resource-cell">{reservation.resourceId ? <><strong>{reservation.resourceCode}</strong><small>{reservation.resourceName}</small></> :
+                {reservation.readOnly && <small>Samo pregled</small>}</td>
+              <td role="cell" className="reservations-service-cell"><strong>{reservation.serviceName}</strong>{reservation.employeeName && <small>{reservation.employeeName}</small>}</td>
+              <td role="cell" className="reservations-resource-cell">{reservation.resourceId ? <>
+                <strong>{reservation.resourceCode || reservation.resourceName || 'Dodeljeni resurs'}</strong>
+                {reservation.resourceCode && reservation.resourceName && <small>{reservation.resourceName}</small>}</> :
                 reservation.resourceRequired ? <span className="reservations-resource-warning"><span aria-hidden="true">!</span> Obavezni resurs nije dodeljen</span> : <span className="reservations-muted">Usluga bez fizičkog resursa</span>}</td>
               <td role="cell" className="reservations-location-cell">{reservation.locationName ?? 'Bez dodeljene lokacije'}</td>
               <td role="cell" className="reservations-duration-cell">{minutes} min</td>
@@ -256,7 +255,7 @@ export function ReservationsPage() {
       onClose={() => setSessionReservation(null)} onStarted={() => void refresh()} />}
     {(createOpen || url.state.create === 'true') && <StaffReservationForm onClose={() => { setCreateOpen(false); setUrl({ create: '' }) }}
       onCreated={(id, notice) => { setCreateOpen(false); setBulkSummary(notice ?? 'Rezervacija je kreirana.'); setDetailAction(null); setUrl({ create: '', reservationId: id }) }} />}
-    <ReservationDetailsDrawer reservationId={url.state.reservationId || null} appearance="operations" returnFocusRef={returnFocus}
+    <ReservationDetailsDrawer reservationId={url.state.reservationId || null} resourceDetails={resourceDetails} returnFocusRef={returnFocus}
       initialAction={detailAction?.id === url.state.reservationId ? detailAction.action : undefined}
       onClose={() => { setDetailAction(null); setUrl({ reservationId: '' }, true) }} />
     <ActionDialog open={cancelOpen} disabled={!mayBulk('CANCELLED')} title="Otkaži izabrane rezervacije"

@@ -8,7 +8,7 @@ import { availabilityApi } from '../api/availabilityApi'
 import { customerApi } from '../api/customerApi'
 import { IdempotencyKeyManager } from '../api/idempotency'
 import { useAuthStore } from '../auth/authStore'
-import { Button, ErrorState, FormField, Input, Modal, Select, Textarea, Alert } from '../components/ui'
+import { Button, ErrorState, FormField, Input, Modal, Select, Textarea, Alert, Checkbox } from '../components/ui'
 import { useConfirmDialog } from '../components/ui/useConfirmDialog'
 import { useDirtyGuard } from '../forms/useDirtyGuard'
 import { CustomerPicker } from '../reservations/CustomerPicker'
@@ -158,7 +158,7 @@ export function WaitlistEntryDialog({ entry, serverTime, returnFocusRef, onClose
           {end && businessInstantToLocal(end).slice(0,10) !== form.date && <small> Završetak: {businessInstantToLocal(end).slice(0,10)}</small>}</span></div>
         <div className="gm-waitlist-form-wide"><FormField label="Interna napomena" htmlFor={id + '-note'} hint={`${form.note.length}/500 · vidljivo ovlašćenom osoblju`}>
           <Textarea id={id + '-note'} rows={3} maxLength={500} value={form.note} disabled={blocked} onChange={event => change({ note: event.target.value })} /></FormField></div>
-        {!entry && <label className="gm-waitlist-consent gm-waitlist-form-wide"><Input type="checkbox" required checked={form.consent} disabled={blocked}
+        {!entry && <label className="gm-waitlist-consent gm-waitlist-form-wide"><Checkbox required checked={form.consent} disabled={blocked}
           onChange={event => change({ consent: event.target.checked })} /><span>Potvrđujem da je klijent tražio prijavu ili pristao na listu čekanja. *</span></label>}
         {entry && <p className="gm-waitlist-form-help gm-waitlist-form-wide">Promena usluge, zaposlenog, resursa, lokala, zone ili termina menja mesto u redu. Izmena napomene čuva redosled.</p>}
         {requiredDataError && <div className="gm-waitlist-form-wide"><ErrorState message="Podatke za izbor nije moguće učitati." action={<Button type="button" variant="secondary"
