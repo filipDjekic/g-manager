@@ -167,5 +167,40 @@
         <Border Grid.ColumnSpan="2" Height="2" VerticalAlignment="Bottom" Background="{StaticResource BrandGradient}" Opacity="0.5" IsHitTestVisible="False"/>
     </Grid>
     <views:DashboardView x:Name="Dashboard" Visibility="Collapsed"/>
+    <ScrollViewer x:Name="AdministrativeDashboard" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="44,36" MaxWidth="1140" HorizontalAlignment="Stretch">
+            <TextBlock Text="ADMINISTRATORSKI REŽIM" Style="{StaticResource Eyebrow}" Foreground="{StaticResource Warning}"/>
+            <TextBlock x:Name="AdministrativeHeading" FontSize="36" FontWeight="Bold" TextWrapping="Wrap" Margin="0,8,0,4"/>
+            <TextBlock x:Name="AdministrativeReason" Foreground="{StaticResource MutedText}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="AdministrativeCountdown" FontSize="23" Margin="0,12,0,16"/>
+            <Border Style="{StaticResource InformationPanel}" Padding="18" Margin="0,0,0,16">
+                <TextBlock x:Name="AdministrativeHealth" TextWrapping="Wrap"/>
+            </Border>
+            <WrapPanel x:Name="AdministrativeActions">
+                <Button Tag="MINIMIZE" Click="Administrative_Click" Margin="0,0,8,8">Minimiziraj Client</Button>
+                <Button x:Name="AdministrativeDesktopButton" Tag="DESKTOP" Click="Administrative_Click" Margin="0,0,8,8">Pristupi Windows desktopu</Button>
+                <Button Tag="PANEL" Click="Administrative_Click" Margin="0,0,8,8">Otvori administratorski panel</Button>
+                <Button Tag="END" Click="Administrative_Click" Margin="0,0,8,8">Završi administratorsku sesiju</Button>
+                <Button Tag="LOCK" Click="Administrative_Click" Margin="0,0,8,8">Zaključaj stanicu</Button>
+            </WrapPanel>
+            <Border x:Name="AdministrativePanel" Style="{StaticResource InformationPanel}" Padding="18" Margin="0,16,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="Održavanje i dijagnostika" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                    <WrapPanel x:Name="AdministrativeTools">
+                        <Button x:Name="AdministrativeMaintenanceStart" Tag="MAINTENANCE_START" Click="Administrative_Click" Margin="0,0,8,8">Aktiviraj održavanje</Button>
+                        <Button x:Name="AdministrativeMaintenanceEnd" Tag="MAINTENANCE_END" Click="Administrative_Click" Margin="0,0,8,8">Završi održavanje</Button>
+                        <Button Tag="RESTART" Click="Administrative_Click" Margin="0,0,8,8">Restartuj Client</Button>
+                        <Button x:Name="AdministrativeUpdateButton" Tag="UPDATE" Click="Administrative_Click" Margin="0,0,8,8">Ažuriraj Client</Button>
+                        <Button Tag="DIAGNOSTICS" Click="Administrative_Click" Margin="0,0,8,8">Pokreni dijagnostiku</Button>
+                        <Button Tag="SUPPORT_BUNDLE" Click="Administrative_Click" Margin="0,0,8,8">Izvezi paket za podršku</Button>
+                        <Button Tag="REPAIR" Click="Administrative_Click" Margin="0,0,8,8">Pokreni popravku Client-a</Button>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="AdministrativeNotice" Foreground="{StaticResource Warning}" TextWrapping="Wrap" Margin="0,12,0,8"/>
+            <TextBox x:Name="AdministrativeResult" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"
+                     AutomationProperties.Name="Rezultat operacije" MinHeight="70" MaxHeight="300" VerticalScrollBarVisibility="Auto"/>
+        </StackPanel>
+    </ScrollViewer>
     </Grid>
 </Window>

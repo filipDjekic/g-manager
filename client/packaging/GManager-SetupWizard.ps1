@@ -22,6 +22,7 @@ foreach($name in @('client-management.ps1','GManager-Setup.ps1')){
   <Button Name="Check" Content="Proveri server i izdavača" Margin="0,10,0,10" Height="34"/>
   <TextBlock Name="Identity" TextWrapping="Wrap"/>
   <TextBlock Margin="0,14,0,4" Text="Postojeći standardni Windows nalog igrača"/><TextBox Name="Player" Height="30"/>
+  <TextBlock Margin="0,14,0,4" Text="Namenski Windows nalog za održavanje (opciono)"/><TextBox Name="Maintenance" Height="30"/>
   <TextBlock Margin="0,14,0,4" Text="Jednokratni enrollment kod"/><PasswordBox Name="Enrollment" Height="30"/>
   <CheckBox Name="Confirm" Margin="0,16,0,10"><TextBlock TextWrapping="Wrap" Text="Potvrđujem adresu svog servera i prikazanog izdavača. Instaliram na namenskom gaming računaru, iz zasebnog administratorskog naloga."/></CheckBox>
   <Button Name="Install" Content="Proveri računar i instaliraj" Height="42" IsEnabled="False"/>
@@ -32,6 +33,7 @@ foreach($name in @('client-management.ps1','GManager-Setup.ps1')){
 '@
 $window=[Windows.Markup.XamlReader]::Load([Xml.XmlNodeReader]::new($layout))
 $server=$window.FindName('Server');$player=$window.FindName('Player');$enrollment=$window.FindName('Enrollment')
+$maintenance=$window.FindName('Maintenance')
 $check=$window.FindName('Check');$install=$window.FindName('Install');$confirm=$window.FindName('Confirm')
 $progress=$window.FindName('Progress');$identity=$window.FindName('Identity');$result=$window.FindName('Result')
 $window.FindName('Publisher').Text='Izdavač: '+$publisher.Subject
@@ -63,7 +65,7 @@ $timer.Add_Tick({
             if($script:worker.HadErrors){throw 'Instalacija nije uspela. Pregledajte zaštićeni recovery zapis i pokrenite repair iz recovery direktorijuma ako je potrebno.'}
             $result.Text='Instalacija je završena. Servis je povezan i lokalna zaštita je potvrđena. Fizičku proveru zaključavanja izvršite pre prijema kupaca.'
         }catch{$result.Text='Instalacija nije završena: '+$_.Exception.Message}
-        finally{$script:worker.Dispose();$script:worker=$null;if($script:enrollmentSecret){$script:enrollmentSecret.Dispose();$script:enrollmentSecret=$null};$check.IsEnabled=$true;$server.IsEnabled=$true;$player.IsEnabled=$true;$enrollment.IsEnabled=$true}
+        finally{$script:worker.Dispose();$script:worker=$null;if($script:enrollmentSecret){$script:enrollmentSecret.Dispose();$script:enrollmentSecret=$null};$check.IsEnabled=$true;$server.IsEnabled=$true;$player.IsEnabled=$true;$enrollment.IsEnabled=$true;$maintenance.IsEnabled=$true}
     }
 })
 $install.Add_Click({
@@ -72,7 +74,8 @@ $install.Add_Click({
         $script:enrollmentSecret=$enrollment.SecurePassword;$enrollment.Clear()
         $script:worker=[PowerShell]::Create()
         [void]$script:worker.AddCommand((Join-Path $PackageDirectory 'GManager-Setup.ps1')).AddParameter('PackageDirectory',$PackageDirectory).AddParameter('BackendUrl',$script:verifiedUrl).AddParameter('PlayerAccount',$player.Text.Trim()).AddParameter('PolicySigningPublicKey',$script:metadata.policySigningPublicKey).AddParameter('PolicySigningKeyId',$script:metadata.policySigningKeyId).AddParameter('SigningSubject',$publisher.Subject).AddParameter('SigningThumbprint',$publisher.Thumbprint).AddParameter('EnrollmentToken',$script:enrollmentSecret)
-        $install.IsEnabled=$false;$check.IsEnabled=$false;$server.IsEnabled=$false;$player.IsEnabled=$false;$enrollment.IsEnabled=$false
+        if($maintenance.Text.Trim()){[void]$script:worker.AddParameter('MaintenanceAccount',$maintenance.Text.Trim())}
+        $install.IsEnabled=$false;$check.IsEnabled=$false;$server.IsEnabled=$false;$player.IsEnabled=$false;$enrollment.IsEnabled=$false;$maintenance.IsEnabled=$false
         $progress.Text='Provera Windows mogućnosti i potpisa; instalacija i povezivanje…'+"`r`n"
         $script:informationCount=0;$script:invocation=$script:worker.BeginInvoke();$timer.Start()
     }catch{$result.Text=$_.Exception.Message}

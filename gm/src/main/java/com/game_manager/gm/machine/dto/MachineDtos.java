@@ -12,7 +12,8 @@ public final class MachineDtos {private MachineDtos(){}
  public record HeartbeatRequest(@NotBlank @Size(max=60)String clientVersion,@NotNull MachineClientStatus status,@PositiveOrZero long lastCommandSequence,StationEnforcementStatus enforcementStatus,UUID sessionId,UUID leaseId,@PositiveOrZero Long configurationVersion,
    @Pattern(regexp="INSTALLED|DEVELOPMENT") String installationStatus,
    @Pattern(regexp="CURRENT|DEFERRED|DOWNLOADING|FAILED|ROLLED_BACK|UNKNOWN") String updateStatus,
-   Boolean maintenanceActive,@Size(max=80) @Pattern(regexp="[A-Z0-9_]+") String errorCode,UUID updateRequestId){
+   Boolean maintenanceActive,@Size(max=80) @Pattern(regexp="[A-Z0-9_]+") String errorCode,UUID updateRequestId,UUID administrativeRuntimeId){
+   public HeartbeatRequest(String clientVersion,MachineClientStatus status,long lastCommandSequence,StationEnforcementStatus enforcementStatus,UUID sessionId,UUID leaseId,Long configurationVersion,String installationStatus,String updateStatus,Boolean maintenanceActive,String errorCode,UUID updateRequestId){this(clientVersion,status,lastCommandSequence,enforcementStatus,sessionId,leaseId,configurationVersion,installationStatus,updateStatus,maintenanceActive,errorCode,updateRequestId,null);}
    public HeartbeatRequest(String clientVersion,MachineClientStatus status,long lastCommandSequence,StationEnforcementStatus enforcementStatus,UUID sessionId,UUID leaseId,Long configurationVersion){this(clientVersion,status,lastCommandSequence,enforcementStatus,sessionId,leaseId,configurationVersion,null,null,null,null,null);}
  }
  public record MachineSnapshotResponse(Instant serverTime,UUID stationId,UUID identityId,long keyVersion,String stationStatus,UUID sessionId,Instant sessionEndsAt,long commandCursor){}

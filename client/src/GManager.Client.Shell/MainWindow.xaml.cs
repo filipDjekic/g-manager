@@ -57,7 +57,8 @@ public partial class MainWindow : Window
         await requestGate.WaitAsync();
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" or "order-history" ? 12 : 5));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" or "order-history"
+                or "administrative-login" or "administrative-operation" ? 12 : 5));
             using var identity = development ? WindowsIdentity.GetCurrent() : null;
             string name = development ? "GManager.Client.Dev." + identity!.User!.Value : "GManager.Client";
             await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
@@ -130,6 +131,7 @@ public partial class MainWindow : Window
             if (!acting && version == actionVersion)
             {
                 apps = response.Applications ?? [];
+                if (response.State.Mode == ClientMode.AdministrativeSession) administrativeResult = response.AdministrativeResult;
                 Render(response.State);
                 if(development && response.Error is not null) Error.Text="Development: "+response.Error;
             }
@@ -143,7 +145,7 @@ public partial class MainWindow : Window
         if (acting) return;
         acting = true;
         actionVersion++;
-        loggingIn = request.Type == "login";
+        loggingIn = request.Type is "login" or "administrative-login";
         MaskPassword();
         UpdateControls();
         Error.Text = "";
@@ -188,8 +190,11 @@ public partial class MainWindow : Window
 
     async void Login_Click(object sender, RoutedEventArgs e)
     {
-        if (!Login.IsEnabled || currentState.Mode != ClientMode.Login || !serviceAvailable) return;
-        await Act(new("login", Guid.NewGuid().ToString("N"), Email.Text.Trim(), Password.Password));
+        if (!Login.IsEnabled || !serviceAvailable) return;
+        if (currentState.Mode == ClientMode.AdministrativeLogin)
+            await Act(new("administrative-login", Guid.NewGuid().ToString("N"), Email.Text.Trim(), Password.Password, currentState.SessionId));
+        else if (currentState.Mode == ClientMode.Login)
+            await Act(new("login", Guid.NewGuid().ToString("N"), Email.Text.Trim(), Password.Password));
     }
 
     async void Dashboard_LogoutRequested()
@@ -216,7 +221,9 @@ public partial class MainWindow : Window
     void Render(ClientViewState value)
     {
         bool changed = currentState != value || !serviceAvailable;
+        bool endedAdministration = currentState.Mode == ClientMode.AdministrativeSession && value.Mode != ClientMode.AdministrativeSession;
         currentState = value;
+        if (endedAdministration && !development) WindowState = WindowState.Maximized;
         serviceAvailable = true;
         serviceUnavailable = false;
         maintenance = value.Mode == ClientMode.Maintenance;
@@ -233,13 +240,22 @@ public partial class MainWindow : Window
         else if (value.Mode != ClientMode.Offline && Dashboard.HasSession) Dashboard.EndSession();
         UpdateSessionClock();
         if (changed) RenderView();
+        RenderAdministration();
     }
 
     void UpdateSessionClock()
     {
         Dashboard.UpdateLocalClock(DateTimeOffset.Now);
         var remaining = SafeRemaining(currentState);
-        bool expired = currentState.Mode == ClientMode.Active && currentState.EndsAt is not null && remaining <= TimeSpan.Zero;
+        bool admin = currentState.Mode is ClientMode.AdministrativeLogin or ClientMode.AdministrativeSession;
+        bool expired = (currentState.Mode == ClientMode.Active || admin) && currentState.EndsAt is not null && remaining <= TimeSpan.Zero;
+        if (admin && currentState.Administrative?.LeaseDeadline is DateTimeOffset deadline)
+            expired |= DateTimeOffset.UtcNow + currentState.ServerOffset >= deadline;
+        if (currentState.Mode == ClientMode.AdministrativeSession)
+        {
+            AdministrativeCountdown.Text = $"Preostalo vreme  ·  {TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling(remaining.TotalSeconds))):hh\\:mm\\:ss}";
+            if (expired && !development) WindowState = WindowState.Maximized;
+        }
         if (expired && Dashboard.HasSession) Dashboard.EndSession();
         if (currentState.Mode == ClientMode.Active) Dashboard.UpdateCountdown(remaining, currentState.EndsAt is not null);
         if (expired == sessionExpired) return;
@@ -251,6 +267,7 @@ public partial class MainWindow : Window
     {
         serviceAvailable = false;
         serviceUnavailable = true;
+        if (currentState.Mode == ClientMode.AdministrativeSession && !development) WindowState = WindowState.Maximized;
         Dashboard.UpdateConnection(currentState, false);
         Dashboard.CloseLogout();
         RenderView();
@@ -265,15 +282,24 @@ public partial class MainWindow : Window
             ClearCredentials();
             Error.Text = "";
             PanelScroll.ScrollToTop();
+            if (mode != ClientMode.AdministrativeSession)
+            {
+                administrativeResult = null;
+                administrativePanelOpen = false;
+                AdministrativeResult.Clear();
+                AdministrativeNotice.Text = "";
+            }
             displayedMode = mode;
             displayedSessionId = currentState.SessionId;
         }
 
-        bool login = mode == ClientMode.Login;
+        bool login = mode is ClientMode.Login or ClientMode.AdministrativeLogin;
+        bool admin = mode == ClientMode.AdministrativeSession;
+        AdministrativeDashboard.Visibility = admin ? Visibility.Visible : Visibility.Collapsed;
         bool active = mode == ClientMode.Active;
         Dashboard.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         if (!active) Dashboard.CloseLogout();
-        LayoutRoot.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        LayoutRoot.Visibility = active || admin ? Visibility.Collapsed : Visibility.Visible;
         LoginForm.Visibility = login ? Visibility.Visible : Visibility.Collapsed;
         StationNotice.Visibility = login || active ? Visibility.Collapsed : Visibility.Visible;
         HelpText.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
@@ -293,9 +319,11 @@ public partial class MainWindow : Window
         Heading.Text = mode switch
         {
             ClientMode.Login => "Prijavi se",
+            ClientMode.AdministrativeLogin => "Administratorski pristup",
             ClientMode.Active => string.IsNullOrWhiteSpace(currentState.CustomerName) ? "Tvoja sesija" : $"Zdravo, {currentState.CustomerName}",
             ClientMode.Offline => "Veza je prekinuta",
             ClientMode.Maintenance => "Održavanje stanice",
+            ClientMode.Locked when currentState.SessionState == GamingClientState.LOCKING => "Čeka se zaključavanje stanice",
             _ => sessionExpired ? "Sesija je istekla" : "Stanica je zaključana"
         };
         PanelEyebrow.Text = mode switch
@@ -309,9 +337,11 @@ public partial class MainWindow : Window
         Subtitle.Text = mode switch
         {
             ClientMode.Login => "Računar je dodeljen. Odbrojavanje počinje tek nakon uspešne prijave.",
+            ClientMode.AdministrativeLogin => $"Pristup je odobren za stanicu {currentState.Administrative?.StationName}. Prijavite se dodeljenim G-Manager nalogom.",
             ClientMode.Active => "Uživaj u svom gaming prostoru.",
             ClientMode.Offline => "Sačekaj da se veza ponovo uspostavi.",
             ClientMode.Maintenance => "Stanica je privremeno van upotrebe.",
+            ClientMode.Locked when currentState.SessionState == GamingClientState.LOCKING => "Windows servis proverava odjavu namenskog naloga.",
             _ => "Za početak zatraži dodelu računara od osoblja."
         };
         StateIcon.Data = (Geometry)FindResource(mode switch
@@ -340,7 +370,8 @@ public partial class MainWindow : Window
     void UpdateControls()
     {
         bool available = serviceAvailable && !acting && !sessionExpired;
-        bool login = available && currentState.Mode == ClientMode.Login && currentState.SessionId is not null;
+        bool login = available && currentState.Mode is ClientMode.Login or ClientMode.AdministrativeLogin && currentState.SessionId is not null;
+        UpdateAdministrativeControls(available);
         Email.IsEnabled = Password.IsEnabled = RevealedPassword.IsEnabled = RevealPassword.IsEnabled = Login.IsEnabled = login;
         Dashboard.SetBusy(acting, serviceAvailable && !sessionExpired && sessionId is not null && currentState.Mode == ClientMode.Active);
         LoginLabel.Text = loggingIn ? "PRIJAVA U TOKU…" : "PRIJAVI SE";

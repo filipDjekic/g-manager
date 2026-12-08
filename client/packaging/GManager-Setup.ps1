@@ -6,6 +6,7 @@
     [string]$SigningSubject,
     [string]$SigningThumbprint,
     [string]$PlayerAccount,
+    [string]$MaintenanceAccount,
     [string]$LocalCaCertificate,
     [string]$ExpectedCaSha256,
     [Security.SecureString]$EnrollmentToken
@@ -42,6 +43,15 @@ try {
     $admins=Get-LocalGroupMember -SID 'S-1-5-32-544'
     if($player.SID.Value -in @($admins.SID.Value)){throw 'Nalog igrača ne sme biti lokalni administrator.'}
     if([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq $player.SID.Value){throw 'Instalaciju pokrenite iz zasebnog administratorskog naloga.'}
+    $maintenanceSid=$null
+    if($MaintenanceAccount){
+        $maintenance=Get-LocalUser -Name $MaintenanceAccount
+        $maintenanceSid=$maintenance.SID.Value
+        if($maintenanceSid -eq $player.SID.Value -or $maintenanceSid.EndsWith('-500') -or $maintenanceSid -notin @($admins.SID.Value) -or
+           $maintenanceSid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -or $maintenance.Enabled){
+            throw 'Za održavanje izaberite zaseban, onemogućen lokalni administratorski nalog. Instalaciju pokrenite iz drugog naloga.'
+        }
+    }
     Write-Host 'G-MANAGER · Server Configuration'
     if(!$PolicySigningPublicKey){$PolicySigningPublicKey=Read-Host 'Odobreni javni Ed25519 policy ključ (Base64)'}
     if(!$PolicySigningKeyId){$PolicySigningKeyId=Read-Host 'Policy signing key ID'}
@@ -94,7 +104,12 @@ try {
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')){
         $previous=Read-ClientConfig
         if($previous.Client.PlayerSid -ne $player.SID.Value -or $previous.Backend.BaseUrl -ne $backend.AbsoluteUri){throw 'Promena naloga ili servera zahteva zasebnu administratorsku migraciju identiteta.'}
+        if($previous.Client.MaintenanceSid){
+            if($maintenanceSid -and $maintenanceSid -ne $previous.Client.MaintenanceSid){throw 'Promena namenskog naloga zahteva završetak održavanja i migraciju iz lokalnog administratorskog naloga.'}
+            $maintenanceSid=$previous.Client.MaintenanceSid
+        }
     }
+    if($maintenanceSid){$config.Client.MaintenanceSid=$maintenanceSid}
     Save-RecoveryTools $PackageDirectory $SigningSubject $SigningThumbprint
     Register-RecoveryTasks
     Write-Host 'G-MANAGER · Installation'

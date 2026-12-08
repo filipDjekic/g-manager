@@ -68,3 +68,10 @@ Microsoft posebno opisuje zaštitu AppIDSvc servisa i ograničenje vraćanja na 
 | Dokumentacija | `docs/development/TESTING.md`, `docs/operations/WINDOWS_CLIENT.md`, `docs/operations/GAMING_CLIENT_PRODUCTION_ROLLOUT.md`, `docs/operations/WINDOWS_CLIENT_ACCEPTANCE.md` |
 
 `install-service.ps1` i `update-client.ps1` zadržavaju postojeće entry point-e i koriste izmenjeni zajednički deployment/health/recovery mehanizam. WPF korisnički tok, backend API, TLS validacija, enrollment i postojeći DPAPI identiteti nisu menjani.
+## Fizička provera administratorske sesije
+
+- Izvršite dodelu, prijavu i opoziv na izolovanoj stanici sa potpisanim produkcionim paketom. Tokom aktivnog pristupa pokušajte da dodelite stanicu igraču i proverite da backend odbija dodelu.
+- Iz dashboarda otvorite Windows prijavu, izaberite namenski nalog i potvrdite da Windows zasebno traži njegove akreditive i UAC. Proverite da AppLocker i dalje blokira nedozvoljene aplikacije iz naloga igrača.
+- Ponovite odjavu, istek i opoziv dok je namenski desktop otvoren. Proverite odjavu namenskog naloga, njegov onemogućen status i povratak zaštićenog Shell-a na sledećoj prijavi igrača. Web sme da oslobodi stanicu tek posle potvrde klijenta.
+- Ponovite prekid mreže, ubijanje Service procesa i restart Windows-a dok je desktop otvoren. Proverite rok potpisane dozvole, izvršavanje recovery zadatka i odbijanje nastavka stare administratorske sesije.
+- Pokrenite dijagnostiku, proverite lokaciju support paketa i isprobajte restart, popravku i uspešno i neuspešno ažuriranje. Proverite potpis paketa, rollback i evidenciju u web i lokalnom operativnom dnevniku.

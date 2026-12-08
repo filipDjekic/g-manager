@@ -83,6 +83,11 @@ public class GamingOperationsBoardService {
         GamingSession active = latest != null && latest.getStatus() == GamingSessionStatus.ACTIVE ? latest : null;
         boolean stale=station.clientEnabled()&&(station.lastHeartbeatAt()==null||!station.lastHeartbeatAt().plusSeconds(station.offlineGraceSeconds()).isAfter(now));
         GamingStationBoardStatus status = status(station, latest, enforcementState, stale,now,privacyReady,incoming);
+        boolean administrative = switch (station.effectiveStatus()) {
+            case ADMIN_ASSIGNED, ADMINISTRATIVE_SESSION, LOCK_PENDING -> true;
+            default -> false;
+        };
+        if (administrative) status = stale ? GamingStationBoardStatus.OFFLINE : GamingStationBoardStatus.valueOf(station.effectiveStatus().name());
         if(!stale && station.clientEnabled() && health!=null && Boolean.TRUE.equals(health.maintenanceActive()))status=GamingStationBoardStatus.MAINTENANCE;
         if(!stale && station.clientEnabled() && health!=null && health.clientErrorCode()!=null && status==GamingStationBoardStatus.AVAILABLE)status=GamingStationBoardStatus.CLIENT_ERROR;
         if(!stale && station.clientEnabled() && (enforcementState==null || !("LOCKED".equals(enforcementState.status()) || "DEVELOPMENT".equals(station.clientMode()) && "DEV_READY".equals(enforcementState.status()))) && status==GamingStationBoardStatus.AVAILABLE)status=GamingStationBoardStatus.CLIENT_ERROR;
@@ -103,7 +108,7 @@ public class GamingOperationsBoardService {
             allowed.add(GamingStationAction.EXTEND);
         if ((status == GamingStationBoardStatus.ACTIVE||(status==GamingStationBoardStatus.OFFLINE||status==GamingStationBoardStatus.LOCK_PENDING)&&active!=null) && RolePermissions.has(actor.role(), Permission.GAMING_SESSION_TERMINATE))
             allowed.add(GamingStationAction.TERMINATE);
-        if ((status==GamingStationBoardStatus.LOCK_PENDING||status==GamingStationBoardStatus.OFFLINE&&(enforcementState==null||!("LOCKED".equals(enforcementState.status()) || "DEVELOPMENT".equals(station.clientMode()) && "DEV_READY".equals(enforcementState.status()))))&&latest!=null&&latest.getStatus()!=GamingSessionStatus.ACTIVE&&RolePermissions.has(actor.role(),Permission.GAMING_SESSION_TERMINATE)){allowed.add(GamingStationAction.FORCE_LOCK);allowed.add(GamingStationAction.CONFIRM_LOCKED);}
+        if (!administrative && (status==GamingStationBoardStatus.LOCK_PENDING||status==GamingStationBoardStatus.OFFLINE&&(enforcementState==null||!("LOCKED".equals(enforcementState.status()) || "DEVELOPMENT".equals(station.clientMode()) && "DEV_READY".equals(enforcementState.status()))))&&latest!=null&&latest.getStatus()!=GamingSessionStatus.ACTIVE&&RolePermissions.has(actor.role(),Permission.GAMING_SESSION_TERMINATE)){allowed.add(GamingStationAction.FORCE_LOCK);allowed.add(GamingStationAction.CONFIRM_LOCKED);}
         if("DEVELOPMENT".equals(station.clientMode()))allowed.remove(GamingStationAction.CONFIRM_LOCKED);
         if(waiting!=null && RolePermissions.has(actor.role(),Permission.GAMING_SESSION_START))allowed.add(GamingStationAction.CANCEL_ASSIGNMENT);
         if(health!=null && health.clientErrorCode()!=null)allowed.remove(GamingStationAction.START);

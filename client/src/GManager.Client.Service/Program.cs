@@ -61,6 +61,11 @@ if (args.Contains("--development-public-key", StringComparer.OrdinalIgnoreCase))
     return;
 }
 var environment = ClientEnvironment.Load(args, out var settings);
+if (args is ["--restore-administrative-desktop"])
+{
+    new AdministrativeWindowsSession(environment).Close();
+    return;
+}
 using var developmentInstance = environment.Development ? new FileStream(Path.Combine(environment.StateDirectory,"service.instance"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None) : null;
 bool enroll = args.Contains("--enroll-stdin", StringComparer.OrdinalIgnoreCase);
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], ContentRootPath = AppContext.BaseDirectory });

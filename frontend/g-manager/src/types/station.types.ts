@@ -1,5 +1,5 @@
 export type StationOperationalStatus = 'AVAILABLE' | 'MAINTENANCE' | 'RETIRED'
-export type StationEffectiveStatus = 'WAITING_FOR_LOGIN'|StationOperationalStatus | 'PREPARATION_REQUIRED' | 'IN_SESSION' | 'OFFLINE'
+export type StationEffectiveStatus = 'ADMIN_ASSIGNED'|'ADMINISTRATIVE_SESSION'|'LOCK_PENDING'|'WAITING_FOR_LOGIN'|StationOperationalStatus | 'PREPARATION_REQUIRED' | 'IN_SESSION' | 'OFFLINE'
 export type ApplicationType = 'LAUNCHER' | 'GAME' | 'HELPER'
 
 export interface ApplicationDefinition {

@@ -6,6 +6,7 @@ public class StationHeartbeat {
  @Column(name="update_status",length=30)private String updateStatus;
  @Column(name="maintenance_active")private Boolean maintenanceActive;
  @Column(name="client_error_code",length=80)private String clientErrorCode;
+ @JdbcTypeCode(SqlTypes.CHAR) @Column(name="administrative_runtime_id",length=36) private UUID administrativeRuntimeId;
  @Id @JdbcTypeCode(SqlTypes.CHAR)@Column(name="station_id",length=36)private UUID stationId;
  @JdbcTypeCode(SqlTypes.CHAR)@Column(name="identity_id",nullable=false,length=36)private UUID identityId;
  @Column(name="client_version",nullable=false,length=60)private String clientVersion;@Column(name="client_status",nullable=false,length=30)private String clientStatus;

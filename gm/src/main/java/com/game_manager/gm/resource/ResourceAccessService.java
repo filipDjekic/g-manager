@@ -55,6 +55,36 @@ public class ResourceAccessService {
         return canManage(actor, resourceId, assignedResources(actor));
     }
 
+    public boolean canAdministerStation(AuthenticatedUser actor, UUID resourceId) {
+        return RolePermissions.has(actor.role(), Permission.STATION_ADMIN_ACCESS) && (actor.role() == Role.OWNER
+                || Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM user_resource_assignments "
+                        + "WHERE user_id=? AND resource_id=? AND active=TRUE)", Boolean.class,
+                        actor.id().toString(), resourceId.toString())));
+    }
+
+    @Transactional
+    public void setStationAdministratorScope(UUID stationId, UUID administratorId, boolean enabled) {
+        var actor = currentUser.requireCurrentUser();
+        if (actor.role() != Role.OWNER) denied(actor, Permission.STATION_ADMIN_ACCESS);
+        requireResource(stationId);
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='ADMIN' "
+                + "AND active=TRUE AND deleted_at IS NULL)", Boolean.class, administratorId.toString())))
+            throw new ApplicationException(HttpStatus.NOT_FOUND, "Administrator nije dostupan.");
+        String station = stationId.toString(), user = administratorId.toString();
+        Timestamp now = Timestamp.from(clock.instant());
+        int updated = jdbc.update("UPDATE user_resource_assignments SET active=?,updated_at=?,version=version+1 "
+                + "WHERE resource_id=? AND user_id=? AND active<>?", enabled, now, station, user, enabled);
+        if (updated == 0 && enabled) {
+            var existing = jdbc.queryForList("SELECT id FROM user_resource_assignments WHERE resource_id=? AND user_id=?", String.class, station, user);
+            if (existing.isEmpty()) jdbc.update("INSERT INTO user_resource_assignments "
+                    + "(id,user_id,resource_id,active,created_at,updated_at,version) VALUES (?,?,?,TRUE,?,?,0)",
+                    UUID.randomUUID().toString(), user, station, now, now);
+            else return;
+        } else if (updated == 0) return;
+        audit.write("STATION_ADMIN_SCOPE_CHANGED", "PHYSICAL_RESOURCE", stationId, null,
+                Map.of("administratorId", administratorId, "enabled", enabled), null, AuditVisibility.MANAGEMENT);
+    }
+
     public boolean canManage(AuthenticatedUser actor, UUID resourceId, Set<UUID> assignments) {
         return allResources(actor) || actor.role() == Role.EMPLOYEE
                 && resourceId != null && assignments.contains(resourceId);
@@ -96,7 +126,7 @@ public class ResourceAccessService {
     public List<Assignment> list(UUID resourceId) {
         requireResource(resourceId);
         return jdbc.query("SELECT ur.user_id,ur.active,ur.version,u.name,(u.active AND u.deleted_at IS NULL) "
-                + "FROM user_resource_assignments ur JOIN users u ON u.id=ur.user_id WHERE ur.resource_id=?",
+                + "FROM user_resource_assignments ur JOIN users u ON u.id=ur.user_id WHERE ur.resource_id=? AND u.role='EMPLOYEE'",
                 (row,index) -> new Assignment(UUID.fromString(row.getString(1)), row.getBoolean(2), row.getLong(3),row.getString(4),row.getBoolean(5)), resourceId.toString());
     }
 

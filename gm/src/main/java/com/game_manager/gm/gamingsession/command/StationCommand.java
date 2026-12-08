@@ -15,7 +15,8 @@ import org.hibernate.type.SqlTypes;
 @Getter @Setter
 public class StationCommand extends BaseEntity {
     @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "station_id", nullable = false, length = 36) private UUID stationId;
-    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "session_id", nullable = false, length = 36) private UUID sessionId;
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "session_id", length = 36) private UUID sessionId;
+    @JdbcTypeCode(SqlTypes.CHAR) @Column(name = "administrative_access_id", length = 36) private UUID administrativeAccessId;
     @Column(nullable = false) private Long sequence;
     @Enumerated(EnumType.STRING) @Column(name = "command_type", nullable = false, length = 30) private StationCommandType commandType;
     @Column(name = "payload_version", nullable = false) private Integer payloadVersion;

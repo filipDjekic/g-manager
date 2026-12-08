@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.game_manager.gm.catalog.*;
@@ -51,11 +53,130 @@ class GamingSessionIntegrationTest {
     @Autowired org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor scheduler;
     @Autowired JdbcTemplate jdbc; private final ObjectMapper json = new ObjectMapper();
 
+    @org.springframework.test.context.DynamicPropertySource
+    static void signingKey(org.springframework.test.context.DynamicPropertyRegistry registry) throws Exception {
+        var pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        registry.add("app.gaming-client.policy-signing-private-key", () -> Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()));
+    }
+
     @org.junit.jupiter.api.BeforeEach void clean() {
         // This context is isolated by its statistics properties and closed after the class.
         // Keep scheduled enforcement writes out of fixture truncation and SQL-count assertions.
         scheduler.getScheduledTasks().forEach(task -> task.cancel());
         testsupport.DatabaseCleaner.clean(jdbc);
+    }
+
+    @Test void administrativeAccessIsScopedAndKeepsStationOccupiedUntilMachineConfirmsLock() throws Exception {
+        User owner = user(Role.OWNER), recipient = user(Role.ADMIN), otherAdmin = user(Role.ADMIN), customer = user(Role.CUSTOMER);
+        Station station = station();
+        UUID stationId = station.resource().getId(), runtime = UUID.randomUUID(), accessId = UUID.randomUUID();
+        String machine = prepareAdministrativeStation(stationId, owner, runtime);
+        String ownerToken = login(owner), otherToken = login(otherAdmin), recipientToken = login(recipient);
+        String accessPath = "/api/v1/stations/" + stationId + "/administrative-access";
+        var grant = Map.of("requestId", accessId, "administratorId", recipient.getId(), "minutes", 30, "reason", "Provera računara");
+        mvc.perform(post(accessPath).header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(grant))).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/stations/{station}/administrative-scope/{administrator}", stationId, recipient.getId())
+                .header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON).content("true")).andExpect(status().isNoContent());
+        mvc.perform(post(accessPath).header("Authorization", bearer(otherToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(grant))).andExpect(status().isForbidden());
+        mvc.perform(post(accessPath).header("Authorization", bearer(recipientToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(grant))).andExpect(status().isForbidden());
+
+        GamingSession active = activeOrderSession(station, owner, customer);
+        mvc.perform(post(accessPath).header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(grant))).andExpect(status().isConflict());
+        sessions.deleteById(active.getId());
+        for (int replay = 0; replay < 2; replay++)
+            mvc.perform(post(accessPath).header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(grant))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ASSIGNED"));
+        assertThat(stationCommands.currentCursor(stationId.toString())).isEqualTo(1);
+        assertThat(administrativeLease(machine, runtime, null).path("administrativeAccess").path("status").asText()).isEqualTo("ASSIGNED");
+        jdbc.update("INSERT INTO gaming_time_accounts(customer_id,balance_seconds) VALUES (?,?)", customer.getId().toString(), 1800);
+        mvc.perform(post("/api/v1/gaming-billing/assignments").header("Authorization", bearer(ownerToken))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("customerId", customer.getId(), "resourceId", stationId))))
+                .andExpect(status().isConflict());
+
+        for (User denied : List.of(otherAdmin, customer))
+            mvc.perform(post("/api/v1/machine/administrative-access/login").header("Authorization", bearer(machine))
+                    .contentType(MediaType.APPLICATION_JSON).content(administrativeLogin(denied, accessId, runtime)))
+                    .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/machine/administrative-access/login").header("Authorization", bearer(machine))
+                .contentType(MediaType.APPLICATION_JSON).content(administrativeLogin(recipient, accessId, runtime))).andExpect(status().isNoContent());
+        var lease = administrativeLease(machine, runtime, accessId);
+        assertThat(lease.path("administrativeAccess").path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(lease.path("expiresAt")).isEqualTo(lease.path("graceEndsAt"));
+        assertThat(lease.path("sessionId").isNull()).isTrue();
+
+        var unsafe = Map.of("accessId", accessId, "runtimeId", runtime, "requestId", UUID.randomUUID(), "action", "REPAIR", "confirmed", false);
+        mvc.perform(post("/api/v1/machine/administrative-access/operation").header("Authorization", bearer(machine))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(unsafe))).andExpect(status().isForbidden());
+        var diagnostic = Map.of("accessId", accessId, "runtimeId", runtime, "requestId", UUID.randomUUID(),
+                "action", "DIAGNOSTICS", "confirmed", false);
+        for (boolean execute : List.of(true, false))
+            mvc.perform(post("/api/v1/machine/administrative-access/operation").header("Authorization", bearer(machine))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(diagnostic)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$").value(execute));
+        mvc.perform(delete(accessPath + "/" + accessId).header("Authorization", bearer(otherToken))).andExpect(status().isForbidden());
+        mvc.perform(delete(accessPath + "/" + accessId).header("Authorization", bearer(ownerToken))).andExpect(status().isNoContent());
+        var lock = administrativeLease(machine, runtime, accessId);
+        assertThat(lock.path("administrativeAccess").path("status").asText()).isEqualTo("LOCKING");
+        assertThat(jdbc.queryForObject("SELECT status FROM station_administrative_access WHERE id=?", String.class, accessId.toString())).isEqualTo("LOCKING");
+        long sequence = lock.path("administrativeAccess").path("lockSequence").asLong();
+        mvc.perform(post("/api/v1/machine/commands/{sequence}/ack", sequence).header("Authorization", bearer(machine)))
+                .andExpect(status().isOk());
+        var ack = Map.of("accessId", accessId, "leaseId", lock.path("leaseId").asText(), "commandSequence", sequence);
+        mvc.perform(post("/api/v1/machine/administrative-access/lock-ack").header("Authorization", bearer(machine))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(ack))).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("SELECT status FROM station_administrative_access WHERE id=?", String.class, accessId.toString())).isEqualTo("ENDED");
+        assertThat(sessions.findAll()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_time_ledger", Integer.class)).isZero();
+        assertThat(jdbc.queryForList("SELECT action FROM audit_events WHERE resource_id=? AND action LIKE 'ADMIN_ACCESS_%'",
+                String.class, stationId.toString())).containsExactlyInAnyOrder("ADMIN_ACCESS_GRANTED", "ADMIN_ACCESS_LOGIN",
+                        "ADMIN_ACCESS_OPERATION", "ADMIN_ACCESS_REVOKED", "ADMIN_ACCESS_ENDED");
+    }
+
+    @Test void administrativeLeaseCannotResumeAfterRuntimeChangeOrExpiry() throws Exception {
+        User owner = user(Role.OWNER), recipient = user(Role.ADMIN);
+        String ownerToken = login(owner);
+        for (boolean expired : List.of(false, true)) {
+            UUID stationId = station().resource().getId(), runtime = UUID.randomUUID(), accessId = UUID.randomUUID();
+            String machine = prepareAdministrativeStation(stationId, owner, runtime);
+            assign(recipient, stationId);
+            var grant = Map.of("requestId", accessId, "administratorId", recipient.getId(), "minutes", 30, "reason", "Održavanje");
+            mvc.perform(post("/api/v1/stations/{station}/administrative-access", stationId).header("Authorization", bearer(ownerToken))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(grant))).andExpect(status().isOk());
+            mvc.perform(post("/api/v1/machine/administrative-access/login").header("Authorization", bearer(machine))
+                    .contentType(MediaType.APPLICATION_JSON).content(administrativeLogin(recipient, accessId, runtime))).andExpect(status().isNoContent());
+            if (expired) jdbc.update("UPDATE station_administrative_access SET lease_until=? WHERE id=?",
+                    Timestamp.from(Instant.now().minusSeconds(1)), accessId.toString());
+            var lock = administrativeLease(machine, expired ? runtime : UUID.randomUUID(), accessId);
+            assertThat(lock.path("administrativeAccess").path("status").asText()).isEqualTo("LOCKING");
+        }
+    }
+
+    private String prepareAdministrativeStation(UUID stationId, User owner, UUID runtime) throws Exception {
+        var profile = stations.findByResourceId(stationId).orElseThrow();
+        profile.setClientEnabled(true);
+        stations.saveAndFlush(profile);
+        String machine = machineToken(stationId, owner.getId());
+        var heartbeat = Map.of("clientVersion", "4.0.0", "status", "LOCKED", "lastCommandSequence", 0,
+                "enforcementStatus", "LOCKED", "installationStatus", "INSTALLED", "administrativeRuntimeId", runtime);
+        mvc.perform(post("/api/v1/machine/heartbeat").header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(heartbeat))).andExpect(status().isNoContent());
+        return machine;
+    }
+
+    private String administrativeLogin(User user, UUID accessId, UUID runtimeId) {
+        return json.writeValueAsString(Map.of("email", user.getEmail(), "password", "StrongPass1!", "accessId", accessId, "runtimeId", runtimeId));
+    }
+
+    private JsonNode administrativeLease(String machine, UUID runtime, UUID accessId) throws Exception {
+        var request = get("/api/v1/machine/lease").header("Authorization", bearer(machine)).param("runtimeId", runtime.toString());
+        if (accessId != null) request.param("administrativeAccessId", accessId.toString());
+        var envelope = node(mvc.perform(request).andExpect(status().isOk()).andReturn());
+        return json.readTree(Base64.getUrlDecoder().decode(envelope.path("payload").asText()));
     }
 
 

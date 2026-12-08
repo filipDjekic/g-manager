@@ -6,7 +6,8 @@ export const recordedPaymentMethodLabels: Record<string, string> = {
 }
 
 export const stationLabels: Record<GamingStationCard['status'], string> = {
-  WAITING_FOR_LOGIN: 'Čeka prijavu',
+  ADMIN_ASSIGNED: 'Dodeljena administratoru', ADMINISTRATIVE_SESSION: 'Aktivna administratorska sesija',
+  WAITING_FOR_LOGIN: 'Dodeljena igraču',
   RESERVED: 'Rezervisan',
   CLIENT_ERROR: 'Potrebna provera Client-a',
   PREPARATION_REQUIRED: 'Potrebna priprema privatnosti', TRANSFER_PENDING: 'Rezervisano za premestanje',
@@ -14,6 +15,7 @@ export const stationLabels: Record<GamingStationCard['status'], string> = {
   RETIRED: 'Van upotrebe', OFFLINE: 'Bez veze', EXPIRED: 'Sesija istekla', LOCK_PENDING: 'Čeka zaključavanje',
 }
 export const stationTones: Record<GamingStationCard['status'], StatusTone> = {
+  ADMIN_ASSIGNED: 'warning', ADMINISTRATIVE_SESSION: 'info',
   WAITING_FOR_LOGIN: 'warning',
   RESERVED: 'info',
   CLIENT_ERROR: 'danger',

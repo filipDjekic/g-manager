@@ -18,8 +18,8 @@ try{
             if($last.PSObject.Properties.Name -contains 'requestId' -and $last.requestId -eq $request.id -and $last.status -in @('FAILED','ROLLED_BACK')){return}
         }
     }
-    $status=Invoke-ClientPipe 'status'
-    if($status.State.Mode -eq 2 -or $status.State.Mode -eq 1){if($Automatic){Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='DEFERRED';requestId=$request.id;timestamp=[DateTimeOffset]::UtcNow.ToString('o')};return};throw 'Stanica ima aktivnu sesiju. Završite je ili lokalno aktivirajte maintenance.'}
+    $status=Invoke-ClientPipe 'status' -Admin
+    if($status.State.Mode -in @(1,2,5,6)){if($Automatic){Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='DEFERRED';requestId=$request.id;timestamp=[DateTimeOffset]::UtcNow.ToString('o')};return};throw 'Stanica ima dodeljenu ili aktivnu sesiju. Završite je pre ažuriranja.'}
     $backend=Assert-Https $config.Backend.BaseUrl
     $metadata=Get-HttpsJson ([uri]::new($backend,'api/v1/stations/client-package').AbsoluteUri)
     if($Automatic -and $metadata.version -ne $request.version){return}
@@ -40,8 +40,8 @@ try{
     if($manifest.runtime -ne $installedManifest.runtime){throw 'Arhitektura novog paketa ne odgovara instaliranom Client-u. Koristite odgovarajući potpisani release.'}
     if($manifest.version -ne $metadata.version){throw 'Verzija potpisanog paketa i servera se ne podudara.'}
     # Recheck after download: never interrupt a newly started customer session.
-    $status=Invoke-ClientPipe 'status'
-    if($status.State.Mode -in @(1,2)){Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='DEFERRED';requestId=$(if($request){$request.id}else{$null});timestamp=[DateTimeOffset]::UtcNow.ToString('o')};Write-Operation 'UPDATE_DEFERRED' 'SESSION';return}
+    $status=Invoke-ClientPipe 'status' -Admin
+    if($status.State.Mode -in @(1,2,5,6)){Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='DEFERRED';requestId=$(if($request){$request.id}else{$null});timestamp=[DateTimeOffset]::UtcNow.ToString('o')};Write-Operation 'UPDATE_DEFERRED' 'SESSION';return}
     $config.Client.Version=$manifest.version
     Install-ClientFiles $candidate $config
     Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()

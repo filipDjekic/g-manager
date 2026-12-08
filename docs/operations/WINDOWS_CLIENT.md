@@ -4,13 +4,25 @@
 
 Preuzmite produkcioni paket iz web aplikacije, proverite očekivanog izdavača i raspakujte ZIP. Iz zasebnog administratorskog Windows naloga pokrenite `GManager-Setup.cmd` preko **Run as administrator**. Potpisani WPF wizard traži HTTPS origin, proverava TLS/publisher i javni policy pin, zatim standardni nalog igrača i jednokratni enrollment kod. Kod ostaje SecureString unutar procesa; ne stavljati ga u CLI, URL ili log. Privatni policy/signing ključ se ne kopira na stanicu.
 
+## Administratorske sesije
+
+Iz **Stanice → Detalji → Pregled**, OWNER dodeljuje stanicu u opseg ADMIN naloga i odobrava pristup izabranom administratoru. ADMIN može odobriti pristup drugom administratoru kada su oboje u opsegu te stanice. Dodela traje od 1 do 240 minuta od odobrenja i zahteva razlog. Aktivna gaming sesija, rezervisana dodela igraču i nepotvrđeno zaključavanje sprečavaju dodelu. Produkcioni klijent prikazuje prijavu kada obradi potpisanu dozvolu. Administrator koristi svoj G-Manager nalog.
+
+Za svakodnevni rad koristite administratorski dashboard u Client Shell-u. **Otvori administratorski panel** prikazuje održavanje, dijagnostiku, restart, odobreno ažuriranje, izvoz paketa za podršku i popravku. Za promene koje utiču na računar dashboard traži potvrdu i serversku proveru dozvole. Restart, ažuriranje i popravka završavaju administratorsku sesiju. Paket za podršku čuva se u `%ProgramData%\GManager\Client\support` i dostupan je iz zasebnog Windows administratorskog naloga. Lokalni `gmanagerctl manage`, deinstalacija i emergency recovery dostupni su iz povišenog Windows naloga.
+
+Za **Pristupi Windows desktopu** pripremite zaseban, onemogućen lokalni nalog koji pripada grupi Administrators. Iz drugog Windows administratorskog naloga unesite njegovo ime u polje **Namenski Windows nalog za održavanje** u Setup wizardu, ili prosledite `-MaintenanceAccount "GManagerOdrzavanje"` potpisanoj instalacionoj skripti. Setup čuva samo SID. Nalog igrača, ugrađeni Administrator i nalog iz kojeg je pokrenut Setup ne mogu biti namenski nalog. Na stanici omogućite Windows opciju **Promeni korisnika** i ograničite namenski nalog na lokalnu interaktivnu prijavu kroz politiku Windows naloga. Odvojeni lokalni administratorski nalog služi za oporavak.
+
+Desktop akcija otvara Windows ekran za zaključavanje. Izaberite **Promeni korisnika**, unesite Windows akreditive namenskog naloga i po potrebi potvrdite UAC. Pravila AppLocker-a za igrača ostaju aktivna. Po završetku, opozivu ili isteku servis onemogućava namenski nalog i odjavljuje njegove Windows sesije. Windows može prikazati bezbedni ekran za prijavu pre povratka na Shell igrača. Sačuvajte rad pre završetka održavanja.
+
+Backend i migraciju V56 pustite pre novog potpisanog Service/Shell paketa. Stanica postaje kandidat za dodelu nakon heartbeat-a kompatibilnog produkcionog servisa. Završite dodele i sačekajte potvrdu zaključavanja pre vraćanja na stariji paket. Potpisana administratorska dozvola ističe najkasnije posle 20 sekundi bez obnove. Restart Shell-a, servisa ili Windows-a zahteva novu dodelu i prijavu za prethodno aktivnu sesiju. Zaštita i odjava namenskog naloga proveravaju se fizički pre produkcionog puštanja.
+
 Wizard koristi postojeći transakcioni Setup: capability proveru Home/Pro, potpis/CMS/SHA, Service/Shell, lokalne zaštite, autostart i rollback. Finish zahteva svežu potvrdu stvarne backend komunikacije i lokalnog enforcement-a. Neuspeh ostavlja kontrolisani recovery journal; pregledati rezultat pre ponavljanja. Fizičku lock/game/reboot proveru izvršiti pre kupaca.
 
 Za staru instaliranu verziju koja još nema upravljanu signed-update direktivu prvo lokalno instalirati odobrenu verziju ove faze, pa potvrditi canary. Postojeći identitet se čuva. OWNER/ADMIN na stranici stanice, u konfiguraciji, vidi instaliranu/dostupnu verziju i istoriju poslednjih 20 zahteva. Unesite razlog i početno odlaganje za jednu canary stanicu. Sledeće stanice odobravati posle njenog uspeha. Zahtev nosi samo odobrenu verziju i vreme, nikakvu komandu ili proizvoljan URL.
 
 Service čuva direktivu iz potpisanog lease-a; zaštićeni updater proverava raspored, HTTPS/SHA/Authenticode/CMS i Windows build/protocol. Pre zamene Service traži serverski claim koji se transakciono nadmeće sa session start-om: aktivna plaćena sesija odbija instalaciju, a kratkotrajni INSTALLING claim blokira novog kupca. Failed/rolled-back zahtev se automatski ne vrti u petlji. Novi zahtev ili lokalni administrator pokreće naredni kontrolisani pokušaj. Posle isteka claim-a ostale postojeće lock/readiness provere i dalje važe.
 
-Ručni update ostaje lokalna elevated radnja kroz postojeći `gmanagerctl.cmd update`; koristi iste trust/paid-session provere. Health neuspeh pokreće rollback, power-loss koristi postojeći journal/candidate/previous oporavak, identitet ostaje izvan binarnog direktorijuma. UI status posle neuspelog osvežavanja nije potvrda uspeha.
+Dashboard i lokalni `gmanagerctl.cmd update` koriste isti potpisani updater i serversku proveru zauzetosti stanice. Health neuspeh pokreće rollback, power-loss koristi postojeći journal/candidate/previous oporavak, identitet ostaje izvan binarnog direktorijuma. UI status posle neuspelog osvežavanja nije potvrda uspeha.
 
 
 Ovo je centralni vodič za kod u [client/](../../client), [packaging skripte](../../client/packaging) i njihov operativni ugovor. Izvorni kod nije dokaz da postojeći ZIP odgovara checkout-u ili da je fizička stanica proverena. Komande ispod nisu izvršavane tokom pregleda dokumentacije. Za backend preduslove pogledajte [deployment](DEPLOYMENT.md), a za prihvatanje izdanja [pilot rollout](GAMING_CLIENT_PRODUCTION_ROLLOUT.md).
@@ -83,9 +95,9 @@ Instalacioni direktorijum je `%ProgramFiles%\GManager Client`, a zaštićeni pod
 "%ProgramFiles%\GManager Client\gmanagerctl.cmd" diagnostics
 ```
 
-Zaštićeni nalog igrača nema opšti pristup CMD/PowerShell-u. Druge standardne Windows sesije mogu čitati bezbedan status; sve promene zahtevaju povišen administratorski token.
+Zaštićeni nalog igrača nema opšti pristup CMD/PowerShell-u. Druge standardne Windows sesije mogu čitati bezbedan status. Lokalne promene kroz `gmanagerctl` zahtevaju povišen Windows administratorski token.
 
-**Održavanje - povišen CMD, radi i bez backenda**
+**Rezervno lokalno održavanje iz povišenog CMD-a**
 
 ```cmd
 "%ProgramFiles%\GManager Client\gmanagerctl.cmd" maintenance enable
@@ -146,7 +158,7 @@ Offline repair proverava instalirani potpisani file manifest i, ako su fajlovi o
 
 Pri sledećem potpisanom publish-u ZIP uključuje `GManager-Setup.cmd` i `GManager-Management.ps1`. Iz zasebne Windows administratorske sesije pokrenite `GManager-Setup.cmd` kroz **Run as administrator**. Setup redom prikazuje System Check, Server Configuration, Installation, Station Enrollment, Verification i Finish. Interaktivno prikuplja odobreni code-signing subject/thumbprint, postojeći standardni nalog igrača, javni Ed25519 policy ključ/key ID i HTTPS backend adresu; enrollment token se i dalje unosi skriveno i prenosi kroz stdin. Parametarski Setup ostaje podržan za postojeće deployment procedure. AllSigned, CMS/file manifest, pin izdavača i eksplicitna CA potvrda ostaju obavezni.
 
-Posle instalacije, iz povišene administratorske sesije:
+Rezervni panel pokrenite iz povišene Windows administratorske sesije kada je potreban lokalni oporavak.
 
 ```cmd
 "%ProgramFiles%\GManager Client\gmanagerctl.cmd" manage

@@ -50,6 +50,9 @@ public class StationClientUpdateService implements ClientUpdatePort {
         if(notBefore.isBefore(now.minusSeconds(60))||notBefore.isAfter(now.plus(Duration.ofDays(3))))throw new ApplicationException(HttpStatus.BAD_REQUEST,"Update time must be within the next three days");
         if(reason==null||reason.isBlank()||reason.length()>500)throw new ApplicationException(HttpStatus.BAD_REQUEST,"A reason up to 500 characters is required");
         jdbc.queryForObject("SELECT id FROM physical_resources WHERE id=? FOR UPDATE",String.class,stationId.toString());
+        if (!jdbc.queryForList("SELECT id FROM station_administrative_access WHERE station_id=? AND status IN ('ASSIGNED','ACTIVE')",
+                String.class, stationId.toString()).isEmpty())
+            throw new ApplicationException(HttpStatus.CONFLICT, "Završite administratorski pristup pre instalacije.");
         var latest=rows(stationId,1);
         if(!latest.isEmpty()&&pending(latest.getFirst().status())&&latest.getFirst().targetVersion().equals(version))return latest.getFirst();
         if(installing(stationId))throw new ApplicationException(HttpStatus.CONFLICT,"Client installation is already in progress");

@@ -5,7 +5,7 @@ using GManager.Client.Protocol;
 
 namespace GManager.Client.Service;
 
-public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocolClient protocol, StationPolicyEnforcer policy,
+public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachineProtocolClient protocol, StationPolicyEnforcer policy,
     SessionLeaseVerifier leases, OperationalEventWriter events, ClientEnvironment environment,TimeProvider? timeProvider=null)
 {
     readonly SemaphoreSlim gate = new(1,1);
@@ -29,6 +29,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
 
     public async Task Recover(CancellationToken ct)
     {
+        lock (stateSync) CloseAdministration(verifyDesktop: true);
         if(Identity is null) { ErrorCode="ENROLLMENT_REQUIRED"; return; }
         var cryptographicPhase=CryptographicFailurePhase.Recovery;
         try
@@ -79,7 +80,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         if(enabled)
         {
             if(!policy.CheckApplicationIdentity()) { ErrorCode="WINDOWS_ENFORCEMENT_UNAVAILABLE"; policy.ReapplyLocked(); }
-            if(!maintenance) { policy.StopCustomerProcesses(); events.Write("MAINTENANCE_ENTER","LOCAL_ADMIN"); }
+            if(!maintenance) { CloseAdministration(); policy.StopCustomerProcesses(); events.Write("MAINTENANCE_ENTER","LOCAL_ADMIN"); }
             maintenance=true;
             State=ClientViewState.Locked("Lokalni Windows administrator održava računar") with { Mode=ClientMode.Maintenance,Heading="Održavanje stanice" };
         }
@@ -92,8 +93,11 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
                 policy.ReapplyLocked();
                 events.Write("MAINTENANCE_EXIT","LOCKED");
             }
-            if(recovery is not null && CanUseAssignment(recovery.Lease) && locallyLocked) ShowAssignment(recovery.Lease);
-            else if(recovery is null || LeaseDeadlinePolicy.MustLock(recovery.Lease,trusted.Now())) { LockLocal("Lease deadline"); if(recovery is not null) ShowAssignment(recovery.Lease); }
+            if (!TickAdministrative())
+            {
+                if(recovery is not null && CanUseAssignment(recovery.Lease) && locallyLocked) ShowAssignment(recovery.Lease);
+                else if(recovery is null || LeaseDeadlinePolicy.MustLock(recovery.Lease,trusted.Now())) { LockLocal("Lease deadline"); if(recovery is not null) ShowAssignment(recovery.Lease); }
+            }
         }
         ProtectedIdentityStore.AtomicWrite(Path.Combine(environment.StateDirectory,"health.json"),JsonSerializer.SerializeToUtf8Bytes(new {
             timestamp=DateTimeOffset.UtcNow, mode=State.Mode.ToString(), sessionState=State.SessionState.ToString(), version=environment.Version, initialized,
@@ -121,11 +125,11 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
                 // A restarted/locked Service must settle old access, never renew it while awaiting login.
                 if(State.Mode!=ClientMode.Active && recovery?.Lease.BillingMode=="TIME_BALANCE" && recovery.Lease.Directive=="ACTIVE" && recovery.Lease.SessionId is Guid interrupted)
                     await protocol.RecoverSessionAsync(token!,interrupted,ct);
-                var envelope=await protocol.LeaseAsync(token!,ct);
+                var envelope=await FetchLease(ct);
                 var lease=leases.Verify(envelope,Identity.StationId);
                 if(State.Mode!=ClientMode.Active && lease.BillingMode=="TIME_BALANCE" && lease.Directive=="ACTIVE" && lease.SessionId is Guid orphaned) {
                     await protocol.RecoverSessionAsync(token!,orphaned,ct);
-                    envelope=await protocol.LeaseAsync(token!,ct);lease=leases.Verify(envelope,Identity.StationId);
+                    envelope=await FetchLease(ct);lease=leases.Verify(envelope,Identity.StationId);
                     if(lease.Directive!="LOCK")throw new InvalidOperationException("Backend has not confirmed session recovery");
                 }
                 LeaseRecoveryPolicy.Validate(recovery,lease);
@@ -142,9 +146,10 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
                 await ReconcileCommands(ct);
                 ApplyLease(lease);
                 await AckPendingLock(ct);
+                await AckAdministrativeLock(ct);
                 SaveRecovery();
             }
-            ErrorCode=recovery?.BlockedSessionId is Guid blocked && blocked==recovery.Lease.SessionId && recovery.Lease.Directive=="ACTIVE" ? "SESSION_RECONCILIATION_REQUIRED" : null;
+            ErrorCode=administrativeRecoveryRequired ? "ADMIN_DESKTOP_LOCK_FAILED" : recovery?.BlockedSessionId is Guid blocked && blocked==recovery.Lease.SessionId && recovery.Lease.Directive=="ACTIVE" ? "SESSION_RECONCILIATION_REQUIRED" : null;
             await protocol.HeartbeatAsync(token!,Heartbeat(),ct);
             ObserveServerConnection(true);
             DevelopmentFailure=null;
@@ -176,10 +181,22 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             } finally { try { Tick(); } finally { gate.Release(); } }
         }
     }
-    public async Task<LocalResponse> Handle(LocalRequest request,bool administrator,CancellationToken ct)
+    public async Task<LocalResponse> Handle(LocalRequest request,bool administrator,CancellationToken ct,(int Pid,long StartTicks) shell=default)
     {
         Tick();
-        if(request.Type=="status") return new(true,environment.Development && ErrorCode is not null?DevelopmentError:null,State,policy.VisibleApplications);
+        if(request.Type=="status")
+        {
+            lock (stateSync)
+            {
+                if (State.Mode == ClientMode.AdministrativeSession && (shell.Pid <= 0 || shell != administrativeShell))
+                {
+                    var redacted = ClientViewState.Locked("Stanica je rezervisana za održavanje.");
+                    return new(true, null, administrator ? redacted with { Mode = ClientMode.AdministrativeSession } : redacted);
+                }
+                return new(true, environment.Development && ErrorCode is not null ? DevelopmentError : null, State,
+                    policy.VisibleApplications, AdministrativeResult: State.Mode == ClientMode.AdministrativeSession ? management.Result : null);
+            }
+        }
         if(request.Type=="development-reset" && environment.Development)
         {
             await gate.WaitAsync(ct);
@@ -240,7 +257,10 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         {
             Tick();
             if(maintenance || trusted.Now()<preparingUntil) return new(false,"Stanica je u režimu održavanja.",State);
-            var logoutSession = request.Type == "logout" && request.SessionId == State.SessionId ? request.SessionId : null;
+            if(administrativeRecoveryRequired) return new(false,"Windows servis još nije potvrdio zaključavanje.",State);
+            if (request.Type is "administrative-login" or "administrative-operation") return await HandleAdministrative(request,shell,ct);
+            var logoutSession = request.Type == "logout" && State.Mode == ClientMode.Active && request.SessionId == State.SessionId
+                ? request.SessionId : null;
             if (logoutSession.HasValue) { LockLocal("Customer logout"); SaveRecovery(); }
             await EnsureToken(ct);
             cryptographicPhase=CryptographicFailurePhase.LocalAction;
@@ -372,7 +392,8 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             }
             else if(command.Type=="SESSION_STARTED" && recovery.Lease.SessionId==sessionId && recovery.Lease.Directive=="ACTIVE" && command.Sequence<=recovery.Lease.CommandCursor)
                 lock(stateSync) recovery=recovery.AcceptStarted(sessionId,command.Sequence);
-            else if(command.Type is not ("SESSION_STARTED" or "SESSION_EXTENDED")) { commandGap=true; LockLocal("Unknown command"); break; }
+            else if(command.Type == "ADMIN_ACCESS_LOCK" && State.SessionId == sessionId) LockLocal("Administratorski pristup je opozvan.");
+            else if(command.Type is not ("SESSION_STARTED" or "SESSION_EXTENDED" or "ADMIN_ACCESS_GRANTED" or "ADMIN_ACCESS_STARTED" or "ADMIN_ACCESS_LOCK")) { commandGap=true; LockLocal("Unknown command"); break; }
             lock(stateSync) recovery=recovery with { AppliedSequence=command.Sequence,PendingCommandAckSequence=command.Sequence };
             SaveRecovery();
             await AckPendingCommand(ct);
@@ -410,8 +431,10 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         lock(stateSync)
         {
         if(maintenance) return;
+        if(administrativeRecoveryRequired) { LockLocal("Potrebna je potvrda odjave Windows naloga."); return; }
         if(recovery is not null && recovery.AppliedSequence<lease.CommandCursor) { LockLocal("Waiting for ordered commands"); return; }
         if(commandGap || recovery?.BlockedSessionId==lease.SessionId && lease.SessionId is not null) { LockLocal("Local lock command"); return; }
+        if(ApplyAdministrative(lease)) return;
         if(CanUseAssignment(lease)) { if(!locallyLocked)LockLocal("Waiting for customer login"); ShowAssignment(lease); return; }
         if(LeaseDeadlinePolicy.MustLock(lease,trusted.Now())) { LockLocal("Backend lock/deadline"); return; }
         if(State.Mode!=ClientMode.Active || State.SessionId!=lease.SessionId)
@@ -424,7 +447,9 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
     {
         lock(stateSync)
         {
-        if(locallyLocked && State.Mode==ClientMode.Locked) { policy.SetSessionActive(false); return; }
+        CloseAdministration();
+        if(locallyLocked && State.Mode==ClientMode.Locked && !administrativeRecoveryRequired && State.SessionState!=GamingClientState.LOCKING)
+        { policy.SetSessionActive(false); return; }
         State=State with { SessionState=GamingClientState.LOCKING };
         policy.StopCustomerProcesses();
         policy.SetSessionActive(false);
@@ -433,6 +458,9 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         bool customerWasActive=State.Mode==ClientMode.Active;
         Guid? endedSession=State.SessionId;
         State=ClientViewState.Locked("Zaključano · "+reason);
+        if (administrativeRecoveryRequired)
+            State=ClientViewState.Locked("Odjava Windows naloga još nije potvrđena.") with
+                { Heading="Čeka se zaključavanje stanice", SessionState=GamingClientState.LOCKING };
         if(customerWasActive && recovery is not null && endedSession is Guid blockedSession) recovery=recovery with { BlockedSessionId=blockedSession,LocallyLocked=true };
         if(customerWasActive && !environment.Development && endedSession is Guid previous) {
             ReviewAndLogoff(previous,reason);
@@ -455,8 +483,8 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
         return State.Mode!=ClientMode.Active?"DEV_READY":"UNKNOWN";
     }
     Heartbeat Heartbeat()=>new(environment.Version,maintenance?"MAINTENANCE":State.Mode==ClientMode.Active?"SESSION_ACTIVE":"LOCKED",recovery?.AppliedSequence??0,
-        environment.Development?DevelopmentEnforcementStatus():maintenance || !policy.EnforcementVerified?"UNKNOWN":State.Mode==ClientMode.Active?"UNLOCKED":"LOCKED",recovery?.Lease.SessionId,recovery?.Lease.LeaseId,policy.CurrentVersion,
-        environment.Development?"DEVELOPMENT":"INSTALLED",UpdateStatus(),maintenance,ErrorCode,UpdateRequestId());
+        environment.Development?DevelopmentEnforcementStatus():maintenance || administrativeRecoveryRequired || !policy.EnforcementVerified?"UNKNOWN":State.Mode==ClientMode.Active?"UNLOCKED":"LOCKED",recovery?.Lease.SessionId,recovery?.Lease.LeaseId,policy.CurrentVersion,
+        environment.Development?"DEVELOPMENT":"INSTALLED",UpdateStatus(),maintenance,ErrorCode,UpdateRequestId(),environment.Development?null:administrativeRuntimeId);
     void PersistUpdateDirective(ClientUpdateDirective? value)
     {
         if(value is not null && (value.Id==Guid.Empty || !Version.TryParse(value.Version,out _) || value.NotBefore>=value.ExpiresAt))
@@ -485,6 +513,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
     public void Shutdown()
     {
         if(!maintenance) LockLocal("Service stopping");
+        else lock(stateSync) CloseAdministration();
         events.Write("SERVICE_STOP","LOCAL");
     }
 }

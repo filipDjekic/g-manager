@@ -1,6 +1,7 @@
 import { usePagedQuery } from '../query/usePagedQuery'
 import { Pagination } from '../components/ui/Pagination'
 import { StationSetupSteps } from './StationSetupSteps'
+import { StationAdministrativeAccess } from './StationAdministrativeAccess'
 import { StationClientUpdates } from './StationClientUpdates'
 import { useResettableState } from '../components/useResettableState'
 import { useQuery } from '@tanstack/react-query'
@@ -22,7 +23,7 @@ import { applicationTypeLabels, connectionStatus, operationalLabels, stationErro
 
 const stationTabs: Array<[StationTab, string]> = [['OVERVIEW', 'Pregled'], ['CONFIGURATION', 'Konfiguracija'],
   ['APPLICATIONS', 'Aplikacije'], ['PREPARATION', 'Priprema računara'], ['HISTORY', 'Istorija']]
-const actionLabels: Record<string, string> = { SESSION_STARTED: 'Pokretanje sesije', SESSION_EXTENDED: 'Produženje sesije', SESSION_TERMINATED: 'Završavanje sesije', FORCE_LOCK: 'Prinudno zaključavanje', OPERATOR_RECOVERY: 'Fizička potvrda zaključavanja' }
+const actionLabels: Record<string, string> = { SESSION_STARTED: 'Pokretanje sesije', SESSION_EXTENDED: 'Produženje sesije', SESSION_TERMINATED: 'Završavanje sesije', FORCE_LOCK: 'Prinudno zaključavanje', OPERATOR_RECOVERY: 'Fizička potvrda zaključavanja', LOCK_ACK: 'Potvrda zaključavanja', ADMIN_ACCESS_GRANTED: 'Odobren administratorski pristup', ADMIN_ACCESS_STARTED: 'Pokrenuta administratorska sesija', ADMIN_ACCESS_LOCK: 'Zaključavanje administratorske sesije' }
 const historyStatusLabels: Record<string, string> = { PENDING: 'Čeka potvrdu', ACKNOWLEDGED: 'Potvrđena', ...enforcementLabels }
 const clientErrorLabels: Record<string, string> = { BACKEND_UNAVAILABLE: 'Server nije dostupan.', BACKEND_TIMEOUT: 'Server nije odgovorio na vreme.',
   RECOVERY_FAILED: 'Lokalni oporavak nije uspeo.', POLICY_FAILED: 'Windows politika nije primenjena.', SIGNATURE_REJECTED: 'Potpis konfiguracije ili sesije je odbijen.',
@@ -67,12 +68,13 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
         <section id={`${id}-panel-${tab}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`} tabIndex={0}>
           {tab === 'OVERVIEW' && <>
             <StationIllustration />
+            {station.clientEnabled && hasCapability(user, 'STATION_ADMIN_ACCESS') && <StationAdministrativeAccess key={station.resourceId} stationId={station.resourceId} owner={user?.role === 'OWNER'} disabled={stale} now={now} />}
             <h3 className="gm-stations-detail-section-title">Identitet i stanje</h3>
             <dl className="gm-stations-detail-fields">
               <div><dt>Naziv</dt><dd>{station.resourceName}</dd></div><div><dt>Kod</dt><dd>{station.resourceCode}</dd></div>
               <div><dt>Lokal</dt><dd>{station.locationName || 'Nije dostupan'}</dd></div><div><dt>Zona</dt><dd>{station.areaName || 'Nije dostupna'}</dd></div>
               <div><dt>Operativno stanje</dt><dd>{operationalLabels[station.operationalStatus]}</dd></div>
-              <div><dt>Efektivno stanje</dt><dd>{station.effectiveStatus === 'WAITING_FOR_LOGIN' ? 'Čeka prijavu' : station.effectiveStatus === 'IN_SESSION' ? 'U sesiji' : operationalLabels[station.effectiveStatus as keyof typeof operationalLabels] ?? 'Bez veze'}</dd></div>
+              <div><dt>Efektivno stanje</dt><dd>{status.label}</dd></div>
             </dl>
             <h3 className="gm-stations-detail-section-title">Gaming Client i zaključavanje</h3>
             <dl className="gm-stations-detail-fields">

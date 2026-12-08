@@ -28,29 +28,39 @@ public class StationCommandWriter {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public long write(GamingSession session, StationCommandType type) {
-        Instant now = clock.instant(); ensureCursor(session.getResourceId(), now);
-        Long current = jdbc.queryForObject("SELECT last_sequence FROM station_command_sequences WHERE station_id=? FOR UPDATE",
-                Long.class, session.getResourceId().toString());
-        long sequence = Objects.requireNonNull(current) + 1;
-        jdbc.update("UPDATE station_command_sequences SET last_sequence=?,updated_at=? WHERE station_id=?",
-                sequence, Timestamp.from(now), session.getResourceId().toString());
-        UUID id = UUID.randomUUID(); String correlation = MDC.get("requestId");
-        if (correlation == null || correlation.isBlank()) correlation = id.toString();
         Map<String,Object> payload = new LinkedHashMap<>();
         payload.put("sessionId", session.getId()); payload.put("stationId", session.getResourceId());
         payload.put("customerId", session.getCustomerId()); payload.put("status", session.getStatus());
         payload.put("startedAt", session.getStartedAt()); payload.put("endsAt", session.getEndsAt());
         payload.put("endedAt", session.getEndedAt());
+        long sequence = append(session.getResourceId(), session.getId(), null, type, payload);
+        session.setLastCommandSequence(sequence);
+        enforcement.commandIssued(session.getResourceId(), session.getId(), type.name(), sequence);
+        return sequence;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long writeAdministrative(UUID stationId, UUID accessId, StationCommandType type) {
+        return append(stationId, null, accessId, type, Map.of("stationId", stationId, "sessionId", accessId));
+    }
+
+    private long append(UUID stationId, UUID sessionId, UUID accessId, StationCommandType type, Map<String,Object> payload) {
+        Instant now = clock.instant(); ensureCursor(stationId, now);
+        Long current = jdbc.queryForObject("SELECT last_sequence FROM station_command_sequences WHERE station_id=? FOR UPDATE",
+                Long.class, stationId.toString());
+        long sequence = Objects.requireNonNull(current) + 1;
+        jdbc.update("UPDATE station_command_sequences SET last_sequence=?,updated_at=? WHERE station_id=?",
+                sequence, Timestamp.from(now), stationId.toString());
+        UUID id = UUID.randomUUID(); String correlation = MDC.get("requestId");
+        if (correlation == null || correlation.isBlank()) correlation = id.toString();
         jdbc.update("""
                 INSERT INTO station_commands
-                (id,station_id,session_id,sequence,command_type,payload_version,payload,correlation_id,
+                (id,station_id,session_id,administrative_access_id,sequence,command_type,payload_version,payload,correlation_id,
                  available_at,acknowledged_at,expires_at,created_at,updated_at,version)
-                VALUES (?,?,?,?,?,1,?,?,?,NULL,?,?,?,0)
-                """, id.toString(), session.getResourceId().toString(), session.getId().toString(), sequence,
+                VALUES (?,?,?,?,?,?,1,?,?,?,NULL,?,?,?,0)
+                """, id.toString(), stationId.toString(), Objects.toString(sessionId, null), Objects.toString(accessId, null), sequence,
                 type.name(), json.writeValueAsString(payload), correlation, Timestamp.from(now),
                 Timestamp.from(now.plus(retention)), Timestamp.from(now), Timestamp.from(now));
-        session.setLastCommandSequence(sequence);
-        enforcement.commandIssued(session.getResourceId(),session.getId(),type.name(),sequence);
         return sequence;
     }
 

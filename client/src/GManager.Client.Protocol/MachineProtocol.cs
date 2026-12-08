@@ -7,6 +7,14 @@ public interface IMachineProtocolClient {
  Task<SessionSnapshot> SnapshotAsync(string bearer,CancellationToken ct);
  Task<SignedStationPolicy> ConfigurationAsync(string bearer,CancellationToken ct);
  Task<SignedSessionLease> LeaseAsync(string bearer,CancellationToken ct);
+ Task<SignedSessionLease> AdministrativeLeaseAsync(string bearer,Guid runtimeId,Guid? accessId,CancellationToken ct)
+     =>LeaseAsync(bearer,ct);
+ Task AdministrativeLoginAsync(string bearer,Guid accessId,Guid runtimeId,string email,string password,CancellationToken ct)
+     =>throw new NotSupportedException();
+ Task<bool> AdministrativeOperationAsync(string bearer,Guid accessId,Guid runtimeId,Guid requestId,AdministrativeAction action,bool confirmed,CancellationToken ct)
+     =>throw new NotSupportedException();
+ Task AdministrativeLockAckAsync(string bearer,Guid accessId,Guid leaseId,long commandSequence,CancellationToken ct)
+     =>throw new NotSupportedException();
  Task<IReadOnlyList<MachineCommand>> CommandsAsync(string bearer,long afterSequence,CancellationToken ct);
  Task AckAsync(string bearer,long sequence,CancellationToken ct);
  Task LockAckAsync(string bearer,Guid sessionId,long sequence,Guid? leaseId,string reason,CancellationToken ct);
@@ -29,10 +37,13 @@ public sealed record StationPolicy(Guid StationId,Guid ProfileId,long Configurat
 public sealed record PolicyApplication(string Code,string Name,string Type,string ExecutablePath,string? Publisher,string? PublisherCertificateThumbprint,string? ExecutableSha256,string? MinimumFileVersion,string? Arguments,bool RequiredProcess,bool AutoStart,int LaunchOrder,string? DependencyGroup);
 public sealed record SignedSessionLease(string Payload,string Algorithm,string KeyId,string Signature);
 // Balance and ChargedAmount are nullable v1 wire placeholders only; never used as entitlements.
-public sealed record SessionLease(Guid LeaseId,Guid StationId,Guid? SessionId,Guid? CustomerId,DateTimeOffset? SessionEndsAt,long ConfigurationVersion,DateTimeOffset IssuedAt,DateTimeOffset ExpiresAt,DateTimeOffset GraceEndsAt,long CommandCursor,string Directive,ClientUpdateDirective? ClientUpdate=null,string? BillingMode=null,DateTimeOffset? StartedAt=null,decimal? Balance=null,decimal? ChargedAmount=null,string? AccessEndReason=null,long? BalanceSeconds=null,Guid? AssignmentId=null,DateTimeOffset? AssignmentExpiresAt=null,DateTimeOffset? AccessUntil=null);
+public sealed record SessionLease(Guid LeaseId,Guid StationId,Guid? SessionId,Guid? CustomerId,DateTimeOffset? SessionEndsAt,long ConfigurationVersion,DateTimeOffset IssuedAt,DateTimeOffset ExpiresAt,DateTimeOffset GraceEndsAt,long CommandCursor,string Directive,ClientUpdateDirective? ClientUpdate=null,string? BillingMode=null,DateTimeOffset? StartedAt=null,decimal? Balance=null,decimal? ChargedAmount=null,string? AccessEndReason=null,long? BalanceSeconds=null,Guid? AssignmentId=null,DateTimeOffset? AssignmentExpiresAt=null,DateTimeOffset? AccessUntil=null,AdministrativeLease? AdministrativeAccess=null);
+public sealed record AdministrativeLease(Guid AccessId,string Status,string? AdministratorName,string StationName,string? Reason,
+    DateTimeOffset ExpiresAt,DateTimeOffset? LoggedInAt,Guid RuntimeId,Guid IdentityId,bool SystemOperations,
+    long? LockSequence,string? AvailableVersion);
 public sealed record ClientUpdateDirective(Guid Id,string Version,DateTimeOffset NotBefore,DateTimeOffset ExpiresAt);
 public sealed record MachineCommand(long Sequence,string Type,int PayloadVersion,string Payload,DateTimeOffset AvailableAt,bool Expired=false);
-public sealed record Heartbeat(string ClientVersion,string Status,long LastCommandSequence,string EnforcementStatus,Guid? SessionId,Guid? LeaseId,long ConfigurationVersion,string? InstallationStatus=null,string? UpdateStatus=null,bool? MaintenanceActive=null,string? ErrorCode=null,Guid? UpdateRequestId=null);
+public sealed record Heartbeat(string ClientVersion,string Status,long LastCommandSequence,string EnforcementStatus,Guid? SessionId,Guid? LeaseId,long ConfigurationVersion,string? InstallationStatus=null,string? UpdateStatus=null,bool? MaintenanceActive=null,string? ErrorCode=null,Guid? UpdateRequestId=null,Guid? AdministrativeRuntimeId=null);
 internal sealed record ChallengeRequest(Guid IdentityId);internal sealed record Challenge(Guid ChallengeId,Guid IdentityId,string Nonce,DateTimeOffset ExpiresAt,string SigningFormat);internal sealed record TokenRequest(Guid IdentityId,Guid ChallengeId,string Nonce,string Signature);
 public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagnostics? diagnostics=null):IMachineProtocolClient {
  public Task ClaimUpdateAsync(string bearer,Guid? requestId,CancellationToken ct)=>Post<object>("api/v1/machine/client-update/claim",new{requestId},bearer,ct);
@@ -41,6 +52,14 @@ public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagn
  public async Task<SessionSnapshot> SnapshotAsync(string bearer,CancellationToken ct){var value=await Get<MachineSnapshot>("api/v1/machine/snapshot",bearer,ct);return new(value.StationId,value.SessionId,value.SessionEndsAt,value.ServerTime,value.CommandCursor,value.StationStatus);}
  public Task<SignedStationPolicy> ConfigurationAsync(string bearer,CancellationToken ct)=>Get<SignedStationPolicy>("api/v1/machine/configuration",bearer,ct);
  public Task<SignedSessionLease> LeaseAsync(string bearer,CancellationToken ct)=>Get<SignedSessionLease>("api/v1/machine/lease",bearer,ct);
+ public Task<SignedSessionLease> AdministrativeLeaseAsync(string bearer,Guid runtimeId,Guid? accessId,CancellationToken ct)
+     =>Get<SignedSessionLease>($"api/v1/machine/lease?runtimeId={runtimeId}" + (accessId is Guid id ? $"&administrativeAccessId={id}" : ""),bearer,ct);
+ public Task AdministrativeLoginAsync(string bearer,Guid accessId,Guid runtimeId,string email,string password,CancellationToken ct)
+     =>Post<object>("api/v1/machine/administrative-access/login",new{accessId,runtimeId,email,password},bearer,ct);
+ public Task<bool> AdministrativeOperationAsync(string bearer,Guid accessId,Guid runtimeId,Guid requestId,AdministrativeAction action,bool confirmed,CancellationToken ct)
+     =>Post<bool>("api/v1/machine/administrative-access/operation",new{accessId,runtimeId,requestId,action=action.ToString(),confirmed},bearer,ct);
+ public Task AdministrativeLockAckAsync(string bearer,Guid accessId,Guid leaseId,long commandSequence,CancellationToken ct)
+     =>Post<object>("api/v1/machine/administrative-access/lock-ack",new{accessId,leaseId,commandSequence},bearer,ct);
  public Task<IReadOnlyList<MachineCommand>> CommandsAsync(string bearer,long afterSequence,CancellationToken ct)=>Get<IReadOnlyList<MachineCommand>>($"api/v1/machine/commands?afterSequence={afterSequence}",bearer,ct);
  public Task AckAsync(string bearer,long sequence,CancellationToken ct)=>Post<object>($"api/v1/machine/commands/{sequence}/ack",new{},bearer,ct);
  public Task LockAckAsync(string bearer,Guid sessionId,long sequence,Guid? leaseId,string reason,CancellationToken ct)=>Post<object>("api/v1/machine/enforcement/lock-ack",new{sessionId,commandSequence=sequence,leaseId,reason},bearer,ct);

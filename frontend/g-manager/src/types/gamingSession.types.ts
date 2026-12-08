@@ -7,7 +7,7 @@ export interface GamingSession {
   lastCommandSequence?:number
 }
 export interface GamingSessionEvent { eventId:string;type:string;sessionId:string;occurredAt:string }
-export type GamingStationBoardStatus = 'WAITING_FOR_LOGIN'|'RESERVED'|'CLIENT_ERROR'|'PREPARATION_REQUIRED'|'TRANSFER_PENDING'|'AVAILABLE'|'ACTIVE'|'MAINTENANCE'|'RETIRED'|'OFFLINE'|'EXPIRED'|'LOCK_PENDING'
+export type GamingStationBoardStatus = 'ADMIN_ASSIGNED'|'ADMINISTRATIVE_SESSION'|'WAITING_FOR_LOGIN'|'RESERVED'|'CLIENT_ERROR'|'PREPARATION_REQUIRED'|'TRANSFER_PENDING'|'AVAILABLE'|'ACTIVE'|'MAINTENANCE'|'RETIRED'|'OFFLINE'|'EXPIRED'|'LOCK_PENDING'
 export type GamingStationAction = 'CANCEL_ASSIGNMENT'|'START'|'EXTEND'|'TERMINATE'|'FORCE_LOCK'|'CONFIRM_LOCKED'
 export interface GamingStationCard {
   billingMode?: 'TIME_BALANCE' | 'HISTORICAL'; billedSeconds?:number

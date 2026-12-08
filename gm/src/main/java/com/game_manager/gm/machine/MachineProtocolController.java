@@ -30,6 +30,6 @@ import com.game_manager.gm.machine.dto.MachineDtos.*;import jakarta.validation.V
   return service.order(request);
  }
  @GetMapping("/configuration")public com.game_manager.gm.machine.dto.StationPolicyDtos.SignedStationPolicy configuration(){return configuration.current();}
- @GetMapping("/lease")public SignedSessionLease lease(){return leases.lease();}
+ @GetMapping("/lease")public SignedSessionLease lease(@RequestParam(required=false) UUID runtimeId,@RequestParam(required=false) UUID administrativeAccessId){return leases.lease(runtimeId,administrativeAccessId);}
  @PostMapping("/enforcement/lock-ack")public LockAckResponse lockAck(@Valid@RequestBody LockAckRequest request){return leases.lockAck(request);}
 }

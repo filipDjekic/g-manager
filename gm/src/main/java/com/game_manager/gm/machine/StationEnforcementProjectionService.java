@@ -30,6 +30,20 @@ package com.game_manager.gm.machine;import com.game_manager.gm.common.error.Appl
 
  @Transactional public Instant lockAck(MachinePrincipal machine,UUID sessionId,long sequence,UUID leaseId,String reason){if(development.enabled(machine.stationId()))throw new ApplicationException(HttpStatus.CONFLICT,"Development stations cannot confirm physical Windows lock");StationClientEnforcement state=state(machine.stationId());if(sequence!=state.getLastCommandSequence())throw new ApplicationException(HttpStatus.CONFLICT,"Lock acknowledgement is stale; acknowledge the current lock command");if(state.getSessionId()!=null&&!state.getSessionId().equals(sessionId))throw new ApplicationException(HttpStatus.CONFLICT,"Lock acknowledgement does not match enforcement projection");StationEnforcementStatus previous=state.getEnforcementStatus();Instant now=clock.instant();state.setIdentityId(machine.identityId());state.setSessionId(sessionId);state.setLastCommandSequence(Math.max(state.getLastCommandSequence(),sequence));if(leaseId!=null)state.setLastLeaseId(leaseId);state.setEnforcementStatus(StationEnforcementStatus.LOCKED);state.setLastLockAckAt(now);state.setClientReportedAt(now);state.setReason(reason);states.save(state);audit(state,sessionId,null,"LOCK_ACK",previous,sequence,reason);return now;}
  @Transactional public void operatorRecovery(UUID stationId,UUID sessionId,UUID actorId,String action,long sequence,String details){if(development.enabled(stationId)&&action.equals("OPERATOR_RECOVERY"))throw new ApplicationException(HttpStatus.CONFLICT,"Development stations cannot confirm physical Windows lock");StationClientEnforcement state=state(stationId);StationEnforcementStatus previous=state.getEnforcementStatus();state.setSessionId(sessionId);state.setLastCommandSequence(Math.max(state.getLastCommandSequence(),sequence));state.setEnforcementStatus(action.equals("OPERATOR_RECOVERY")?StationEnforcementStatus.LOCKED:StationEnforcementStatus.LOCK_PENDING);state.setReason(details);if(action.equals("OPERATOR_RECOVERY"))state.setLastLockAckAt(clock.instant());states.save(state);audit(state,sessionId,actorId,action,previous,sequence,details);}
+ @Transactional(propagation=Propagation.MANDATORY)
+ public void administrativeLockAck(MachinePrincipal machine, UUID leaseId, long sequence) {
+  StationClientEnforcement state = state(machine.stationId());
+  if (!leaseId.equals(state.getLastLeaseId()) || state.getLastLeaseExpiresAt()==null || !state.getLastLeaseExpiresAt().isAfter(clock.instant())
+      || sequence>state.getLastCommandSequence() || !machine.identityId().equals(state.getIdentityId()))
+   throw new ApplicationException(HttpStatus.CONFLICT,"Potvrda zaključavanja ne odgovara važećoj dozvoli stanice.");
+  StationEnforcementStatus previous = state.getEnforcementStatus();
+  state.setEnforcementStatus(StationEnforcementStatus.LOCKED);
+  state.setLastLockAckAt(clock.instant());
+  state.setClientReportedAt(clock.instant());
+  state.setReason("Windows Service je potvrdio kraj administratorskog pristupa");
+  states.save(state);
+  audit(state, null, null, "LOCK_ACK", previous, sequence, state.getReason());
+ }
  @Transactional(readOnly=true)public boolean safeForNewSession(UUID stationId){return states.findById(stationId).map(value->value.getEnforcementStatus()==StationEnforcementStatus.LOCKED || development.enabled(stationId) && value.getEnforcementStatus()==StationEnforcementStatus.DEV_READY && value.getLastLeaseExpiresAt()!=null && value.getLastLeaseExpiresAt().isAfter(clock.instant()) && sessions.findByResourceIdAndStatus(stationId,GamingSessionStatus.ACTIVE).isEmpty()).orElse(false);}
 
  private StationClientEnforcement state(UUID stationId){return states.findById(stationId).orElseGet(()->{StationClientEnforcement value=new StationClientEnforcement();value.setStationId(stationId);return value;});}

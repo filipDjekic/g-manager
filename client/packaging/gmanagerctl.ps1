@@ -9,7 +9,7 @@
 . (Join-Path $PSScriptRoot 'client-management.ps1')
 try {
     if($Command -eq 'status'){
-        try{$status=Invoke-ClientPipe 'status';$labels=@('Zaključano','Prijava','Aktivna sesija','Offline','Održavanje');[pscustomobject]@{Stanje=$labels[[int]$status.State.Mode];Poruka=$status.State.Heading;Veza=$status.State.Connectivity}|Format-List}
+        try{$status=Invoke-ClientPipe 'status';$labels=@('Zaključano','Prijava','Aktivna sesija','Offline','Održavanje','Administratorska prijava','Administratorska sesija');[pscustomobject]@{Stanje=$labels[[int]$status.State.Mode];Poruka=$status.State.Heading;Veza=$status.State.Connectivity}|Format-List}
         catch{$service=Get-Service GManagerClient -ErrorAction SilentlyContinue;if($service){Write-Output "Lokalni servis nije dostupan. Windows servis: $($service.Status). Administrator može pokrenuti repair -Recovery."}else{Write-Output 'G-Manager Windows servis nije instaliran.'}}
         return
     }
@@ -41,11 +41,23 @@ try {
             if((Test-Path -LiteralPath $uninstall) -and (Get-Content -Encoding UTF8 -LiteralPath $uninstall -Raw|ConvertFrom-Json).phase -eq 'Restoring'){
                 & (Join-Path $PSScriptRoot 'uninstall-service.ps1') -Resume;return
             }
-            if(Get-Maintenance){return}
-            Restore-ExpiredClientMaintenance $config.Client.PlayerSid
             $healthPath=Join-Path $script:ClientState 'health.json'
             $stale=$true
             if(Test-Path -LiteralPath $healthPath){$health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json;$stale=[DateTimeOffset]::Parse($health.timestamp) -lt [DateTimeOffset]::UtcNow.AddSeconds(-30)}
+            $desktopJournal=Join-Path $script:ClientState 'administrative-desktop.json'
+            if($config.Client.MaintenanceSid -and (Test-Path -LiteralPath $desktopJournal)){
+                $expired=$true
+                try{$desktop=Get-Content -Encoding UTF8 -LiteralPath $desktopJournal -Raw|ConvertFrom-Json;$expired=[DateTimeOffset]::Parse($desktop.deadline) -le [DateTimeOffset]::UtcNow}catch{}
+                if($expired -or $stale -or (Get-Service GManagerClient).Status -ne 'Running'){
+                    Stop-ClientService -Force
+                    $runtime=Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe'
+                    Assert-Signature $runtime $config.Package.SigningSubject $config.Package.SigningThumbprint
+                    Invoke-Native $runtime @('--restore-administrative-desktop')
+                    $stale=$true
+                }
+            }
+            if(Get-Maintenance){if($stale -and (Get-Service GManagerClient).Status -ne 'Running'){Start-ClientService};return}
+            Restore-ExpiredClientMaintenance $config.Client.PlayerSid
             if($stale){
                 Stop-ClientService -Force
                 Stop-PlayerSessions $config.Client.PlayerSid

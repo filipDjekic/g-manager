@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class StationReadinessService {
     private final StationPreparationService preparation;
+    @org.springframework.beans.factory.annotation.Autowired private AdministrativeAccessStore administrative;
     @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.common.config.DevelopmentStationPolicy development;
     private final PhysicalResourceRepository resources;
     private final AreaRepository areas;
@@ -53,6 +54,7 @@ public class StationReadinessService {
                 .stream().collect(Collectors.toMap(ApplicationProfile::getId, Function.identity()));
         Map<UUID, UUID> activeSessions = runtimeProjection.activeSessionIdsByResource();
         var waiting=runtimeProjection.waitingAssignmentsByResource();
+        var adminStates=administrative.occupiedStations();
         var privacyReady=preparation.readiness(pcs.stream().map(PhysicalResource::getId).toList());
         Instant now = clock.instant();
         return pcs.stream().map(resource -> {
@@ -64,7 +66,7 @@ public class StationReadinessService {
                     ? StationOperationalStatus.AVAILABLE : station.getOperationalStatus();
             return new StationOverview(station == null ? null : station.getId(), resource.getId(),
                     resource.getCode(), resource.getName(), resource.getAreaId(), area.getLocationId(),
-                    operational, effectiveStatus(station, operational, activeSessionId, now,privacyReady.getOrDefault(resource.getId(),true),waiting.containsKey(resource.getId())),
+                    operational, effectiveStatus(station, operational, activeSessionId, now,privacyReady.getOrDefault(resource.getId(),true),waiting.containsKey(resource.getId()), adminStates.get(resource.getId())),
                     profile == null ? null : profile.getId(), profile == null ? null : profile.getName(),
                     profile == null ? 0 : profile.getConfigurationVersion(), station != null && station.isClientEnabled(),
                     station == null ? 10 : station.getHeartbeatIntervalSeconds(),
@@ -102,6 +104,7 @@ public class StationReadinessService {
 
     @Transactional(noRollbackFor=ApplicationException.class)
     public void requireReadyForSession(UUID resourceId) {
+        if(administrative.occupied(resourceId)) throw new ApplicationException(HttpStatus.CONFLICT, "Stanica je rezervisana za administratorski pristup ili ?eka zaklju?avanje.");
         if(clientUpdates.installing(resourceId))throw new ApplicationException(HttpStatus.CONFLICT,"Gaming Client installation is in progress");
         if (!preparation.ready(resourceId)) throw new ApplicationException(HttpStatus.CONFLICT,"Privacy preparation is required before the next session");
         GamingStationProfile station = stations.findByResourceId(resourceId)
@@ -126,6 +129,9 @@ public class StationReadinessService {
     @PreAuthorize("hasAuthority('STATION_MAINTENANCE')")
     public StationOverview saveStation(UUID resourceId, StationProfileRequest request) {
         PhysicalResource resource = requirePc(resourceId);
+        resources.findLocked(resourceId).orElseThrow();
+        if (administrative.occupied(resourceId))
+            throw new ApplicationException(HttpStatus.CONFLICT, "Završite administratorski pristup pre promene konfiguracije stanice.");
         GamingStationProfile station = stations.findByResourceId(resourceId).orElse(null);
         if (station == null) {
             if (request.version() != null) conflict();
@@ -303,16 +309,22 @@ public class StationReadinessService {
         Area area = areas.findById(resource.getAreaId()).orElseThrow();
         UUID activeSessionId = runtimeProjection.activeSessionIdsByResource().get(resource.getId());
         return new StationOverview(station.getId(), resource.getId(), resource.getCode(), resource.getName(), resource.getAreaId(),
-                area.getLocationId(), station.getOperationalStatus(), effectiveStatus(station, station.getOperationalStatus(), activeSessionId, clock.instant(),preparation.ready(resource.getId()),runtimeProjection.waitingAssignmentsByResource().containsKey(resource.getId())),
+                area.getLocationId(), station.getOperationalStatus(), effectiveStatus(station, station.getOperationalStatus(), activeSessionId, clock.instant(),preparation.ready(resource.getId()),runtimeProjection.waitingAssignmentsByResource().containsKey(resource.getId()), administrative.occupiedStations().get(resource.getId())),
                 profile == null ? null : profile.getId(), profile == null ? null : profile.getName(), profile == null ? 0 : profile.getConfigurationVersion(),
                 station.isClientEnabled(), station.getHeartbeatIntervalSeconds(), station.getOfflineGraceSeconds(), station.getLastHeartbeatAt(),
                 station.getClientVersion(), activeSessionId, station.getVersion(), null, area.getName(), development.mode(resource.getId()));
     }
 
     private static StationEffectiveStatus effectiveStatus(GamingStationProfile station, StationOperationalStatus operational,
-            UUID activeSessionId, Instant now,boolean privacyReady,boolean waiting) {
+            UUID activeSessionId, Instant now,boolean privacyReady,boolean waiting, AdministrativeAccessStore.Status adminStatus) {
         if (operational != StationOperationalStatus.AVAILABLE) return StationEffectiveStatus.valueOf(operational.name());
         if (activeSessionId != null) return StationEffectiveStatus.IN_SESSION;
+        if (adminStatus != null) return switch (adminStatus) {
+            case ASSIGNED -> StationEffectiveStatus.ADMIN_ASSIGNED;
+            case ACTIVE -> StationEffectiveStatus.ADMINISTRATIVE_SESSION;
+            case LOCKING -> StationEffectiveStatus.LOCK_PENDING;
+            case ENDED -> StationEffectiveStatus.AVAILABLE;
+        };
         if (station != null && station.isClientEnabled() && (station.getLastHeartbeatAt() == null
                 || !station.getLastHeartbeatAt().plusSeconds(station.getOfflineGraceSeconds()).isAfter(now)))
             return StationEffectiveStatus.OFFLINE;
