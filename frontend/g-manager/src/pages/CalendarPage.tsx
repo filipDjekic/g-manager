@@ -36,6 +36,13 @@ export function CalendarPage() {
   const view: CalendarView = Object.hasOwn(calendarViews,url.state.view) ? url.state.view as CalendarView : 'day'
   const anchor = validDate(url.state.date) ? url.state.date : defaults.date
   const [monthPageSize, setMonthPageSize] = useState(5)
+  const [collapsedResources, setCollapsedResources] = useState<Set<string>>(() => new Set())
+  const toggleResource = (id: string) => setCollapsedResources(current => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
   const [createOpen,setCreateOpen] = useState(false)
   const [moreFilters,setMoreFilters] = useState(!!url.state.customerId), [message,setMessage] = useState('')
   const [createStart, setCreateStart] = useState<string>()
@@ -132,7 +139,8 @@ export function CalendarPage() {
       </div>
       {result.isLoading ? <Skeleton lines={7} label="Učitavanje kalendara"/> : result.error ? <ErrorState message="Kalendar nije moguće učitati." action={<Button variant="secondary" onClick={()=>result.refetch()}>Pokušaj ponovo</Button>}/>
         : view==='day' ? context.isLoading ? <Skeleton lines={7} label="Učitavanje resursa i radnog vremena"/> : context.error ? <ErrorState message="Stvarnu zauzetost i stanje resursa nije moguće učitati." action={<Button variant="secondary" onClick={()=>context.refetch()}>Pokušaj ponovo</Button>}/>
-          : context.data && <CalendarTimeline context={context.data} events={events} now={now} onOpen={openReservation}/>
+          : context.data && <CalendarTimeline context={context.data} events={events} now={now} onOpen={openReservation}
+            collapsedResources={collapsedResources} onToggleResource={toggleResource}/>
         : view==='week' ? <>
           {weekContexts.some(query => query.isError) && <ErrorState message="Radno vreme i odsustva za deo nedelje nisu dostupni. Kreiranje u tim danima je privremeno onemogućeno."
             action={<Button variant="secondary" onClick={() => weekContexts.forEach(query => { if (query.isError) void query.refetch() })}>Pokušaj ponovo</Button>} />}

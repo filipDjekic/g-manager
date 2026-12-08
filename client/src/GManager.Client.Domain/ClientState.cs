@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace GManager.Client.Domain;
 public enum ClientMode { Locked, Login, Active, Offline, Maintenance }
 public enum GamingClientState { LOCKED_FREE, ASSIGNED, ACTIVE, LOCKING }
@@ -12,12 +14,20 @@ public sealed record ClientViewState(ClientMode Mode,string Connectivity,string 
  public ClientViewState Disconnected()=>this with{Mode=ClientMode.Offline,Connectivity="Server nije dostupan",Heading="Veza sa serverom je prekinuta"};
 }
 public sealed record LocalRequest(string Type,string RequestId,string? Email=null,string? Password=null,Guid? SessionId=null,
-    string? ApplicationCode=null,IReadOnlyList<ClientOrderItem>? OrderItems=null,decimal? ExpectedOrderTotal=null);
+    string? ApplicationCode=null,IReadOnlyList<ClientOrderItem>? OrderItems=null,decimal? ExpectedOrderTotal=null,
+    ClientOrderHistoryQuery? OrderHistoryQuery=null);
 public sealed record ClientApplication(string Code,string Name,string Type);
 public sealed record ClientLaunch(string ExecutablePath,string? Arguments);
-public sealed record ClientOrderProduct(Guid Id,string Name,decimal Price);
+public sealed record ClientOrderProduct(Guid Id,string Name,decimal Price,string? ImageUrl=null);
 public sealed record ClientOrderItem(Guid ProductId,int Quantity);
 public sealed record ClientOrderReceipt(Guid Id,decimal TotalPrice);
+[JsonConverter(typeof(JsonStringEnumConverter<ClientOrderStatus>))]
+public enum ClientOrderStatus { CREATED, IN_PROGRESS, READY, COMPLETED, CANCELLED }
+public sealed record ClientOrderHistoryQuery(int Page, int Size, IReadOnlyList<ClientOrderStatus> Statuses);
+public sealed record ClientOrderHistoryItem(Guid ProductId, string? ProductName, int Quantity, decimal UnitPrice, decimal LineTotal);
+public sealed record ClientOrderHistoryEntry(Guid Id, ClientOrderStatus Status, DateTimeOffset CreatedAt,
+    decimal TotalPrice, IReadOnlyList<ClientOrderHistoryItem> Items);
+public sealed record ClientOrderHistoryPage(IReadOnlyList<ClientOrderHistoryEntry> Content, int Page, int TotalPages);
 public sealed record LocalResponse(bool Success,string? Error,ClientViewState State,IReadOnlyList<ClientApplication>? Applications=null,
     IReadOnlyList<ClientLaunch>? Launches=null,IReadOnlyList<ClientOrderProduct>? OrderProducts=null,
-    ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false);
+    ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false,ClientOrderHistoryPage? OrderHistory=null);

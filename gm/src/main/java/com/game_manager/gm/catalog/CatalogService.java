@@ -285,6 +285,13 @@ public class CatalogService {
     }
 
     @Transactional(readOnly = true)
+    public Map<UUID, String> orderProductNames(Set<UUID> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return catalogRepository.productDisplays(ids, false).stream().collect(java.util.stream.Collectors.toMap(
+                CatalogRepository.ProductDisplay::getId, CatalogRepository.ProductDisplay::getName));
+    }
+
+    @Transactional(readOnly = true)
     public CatalogReference getReference(UUID id) {
         CatalogItem item = requireItem(id);
         return new CatalogReference(item.getId(), item.getName(), item.getDurationMinutes(), item.isRequiresResource());

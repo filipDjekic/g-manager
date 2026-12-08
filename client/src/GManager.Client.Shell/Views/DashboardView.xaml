@@ -4,6 +4,10 @@
              Background="{StaticResource AppBackground}" Foreground="{StaticResource PrimaryText}"
              FontFamily="Segoe UI" SizeChanged="Dashboard_SizeChanged" PreviewKeyDown="Dashboard_PreviewKeyDown">
     <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/GManager.Client.Shell;component/Resources/OrdersTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
         <DataTemplate x:Key="ApplicationCard">
             <Border x:Name="Card" Style="{StaticResource DashboardCard}" Padding="18" Margin="0,0,12,12"
                     Height="{Binding TileHeight, RelativeSource={RelativeSource AncestorType=UserControl}}">
@@ -31,6 +35,7 @@
                 <Trigger SourceName="Card" Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="#9055C8FF"/></Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
     <Grid ClipToBounds="True">
         <Grid x:Name="DashboardContent">
@@ -175,44 +180,273 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <ScrollViewer x:Name="OrdersPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Stretch">
-                        <TextBlock Text="Narudžbine" FontSize="30" FontWeight="Bold" Margin="0,0,0,18"/>
-                        <Border Style="{StaticResource DashboardCard}">
-                            <StackPanel>
-                                <TextBlock Text="Naruči proizvode" Style="{StaticResource SectionTitle}"/>
-                                <Grid Margin="0,16,0,0">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="OrderProductPicker" DisplayMemberPath="Label" AutomationProperties.Name="Dostupni proizvodi"
-                                              SelectionChanged="OrderProductPicker_SelectionChanged" Margin="0,0,8,0"/>
-                                    <Button x:Name="AddOrderProduct" Grid.Column="1" Content="Dodaj u korpu" Click="AddOrderProduct_Click"/>
-                                </Grid>
-                                <TextBlock Text="Korpa" FontWeight="SemiBold" Margin="0,16,0,6"/>
-                                <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
-                                    <ItemsControl x:Name="OrderCart">
-                                        <ItemsControl.ItemTemplate><DataTemplate>
-                                            <Grid Margin="0,0,0,6">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                <Button Grid.Column="1" Content="−" Tag="{Binding ProductId}" Click="DecreaseOrderItem_Click"
-                                                        AutomationProperties.Name="{Binding DecreaseLabel}"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding Quantity}" VerticalAlignment="Center" Margin="8,0"/>
-                                                <Button Grid.Column="3" Content="+" Tag="{Binding ProductId}" Click="IncreaseOrderItem_Click"
-                                                        AutomationProperties.Name="{Binding IncreaseLabel}"/>
-                                            </Grid>
-                                        </DataTemplate></ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                                <TextBlock x:Name="OrderTotal" HorizontalAlignment="Right" FontSize="18" FontWeight="Bold" Margin="0,10,0,0"/>
-                                <TextBlock x:Name="OrderStatusText" TextWrapping="Wrap" Foreground="{StaticResource MutedText}"
-                                           AutomationProperties.LiveSetting="Polite" Margin="0,8,0,12"/>
-                                <WrapPanel HorizontalAlignment="Right">
-                                    <Button x:Name="ReloadOrderProducts" Content="Osveži ponudu" Click="ReloadOrderProducts_Click" Margin="0,0,8,0"/>
-                                    <Button x:Name="SubmitOrder" Content="Potvrdi narudžbinu" Style="{StaticResource DashboardPrimaryButton}" Click="SubmitOrder_Click"/>
-                                </WrapPanel>
+                <ScrollViewer x:Name="OrdersPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              PanningMode="VerticalOnly" Focusable="False" UseLayoutRounding="True">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource OrderScrollBar}"/>
+                    </ScrollViewer.Resources>
+                    <StackPanel Margin="0,0,10,4">
+                        <Grid Margin="0,0,0,22">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource OrderIconTile}" Width="56" Height="56" CornerRadius="15" Margin="0,0,14,0">
+                                <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource CartGeometry}" Width="27" Height="27"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Narudžbine" FontSize="32" FontWeight="Bold"/>
+                                <TextBlock Text="Naruči proizvode i prati status svojih narudžbina." FontSize="14" Foreground="{StaticResource MutedText}" Margin="0,4,0,0"/>
                             </StackPanel>
-                        </Border>
+                        </Grid>
+
+                        <Grid SizeChanged="OrderColumns_SizeChanged">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="OrderLeftColumn" Width="53*"/>
+                                <ColumnDefinition x:Name="OrderColumnGap" Width="18"/>
+                                <ColumnDefinition x:Name="OrderRightColumn" Width="47*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                            <Border Style="{StaticResource OrderPanel}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource OrderIconTile}" Margin="0,0,12,0">
+                                            <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource CartGeometry}"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Naruči proizvode" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                            <TextBlock Text="Izaberi proizvode iz ponude i dodaj ih u korpu." Foreground="{StaticResource MutedText}" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Grid.Row="1" Margin="0,20,0,0">
+                                        <Label Content="Proizvod" Target="{Binding ElementName=OrderProductPicker}" Padding="0,0,0,6" FontWeight="SemiBold"
+                                               Foreground="{StaticResource PrimaryText}"/>
+                                        <Grid SizeChanged="OrderPurchase_SizeChanged">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="OrderAddColumn" Width="Auto"/></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <ComboBox x:Name="OrderProductPicker" Style="{StaticResource OrderProductPickerStyle}" AutomationProperties.Name="Izaberi proizvod"
+                                                      SelectionChanged="OrderProductPicker_SelectionChanged" DropDownOpened="OrderProductPicker_DropDownOpened"
+                                                      DropDownClosed="OrderProductPicker_DropDownClosed"/>
+                                            <Button x:Name="AddOrderProduct" Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource OrderPrimaryButton}"
+                                                    Click="AddOrderProduct_Click" AutomationProperties.Name="Dodaj u korpu">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource OrderPlusGeometry}" Margin="0,0,7,0"/>
+                                                    <TextBlock Text="Dodaj u korpu" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                        <Border Background="{StaticResource SubtleBorder}" Height="1" Margin="0,19,0,14"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="2">
+                                        <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                                            <Button x:Name="ClearOrderCart" DockPanel.Dock="Right" Style="{StaticResource OrderSecondaryButton}" MinHeight="34"
+                                                    Click="ClearOrderCart_Click" Foreground="{StaticResource Danger}" Background="Transparent" Padding="8,5"
+                                                    AutomationProperties.Name="Obriši korpu">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource OrderTrashGeometry}" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="Obriši korpu" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Korpa" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <Border Style="{StaticResource StatusBadge}" Padding="7,4" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                    <TextBlock x:Name="OrderCartCount" Foreground="{StaticResource Primary}" FontSize="11" TextWrapping="NoWrap"/>
+                                                </Border>
+                                            </WrapPanel>
+                                        </DockPanel>
+                                        <Border x:Name="OrderCartEmpty" Style="{StaticResource OrderRow}" Padding="14" MinHeight="116">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource ProductBoxGeometry}" Width="23" Height="23"/>
+                                                <TextBlock Text="Korpa je prazna" FontWeight="SemiBold" TextAlignment="Center" Margin="0,8,0,0"/>
+                                                <TextBlock Text="Dodaj proizvod iz ponude za početak." Foreground="{StaticResource MutedText}" TextAlignment="Center" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ItemsControl x:Name="OrderCart">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Style="{StaticResource OrderRow}">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                                            <Border Style="{StaticResource OrderIconTile}" Width="46" Height="46" Margin="0,0,10,0">
+                                                                <Grid>
+                                                                    <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource ProductBoxGeometry}"/>
+                                                                    <Image Source="{Binding Product.ImageUrl}" Stretch="UniformToFill" ClipToBounds="True" Margin="3"
+                                                                           ImageFailed="OrderProductImage_ImageFailed" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </Grid>
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                                <TextBlock Text="{Binding Product.Name}" FontWeight="SemiBold" ToolTip="{Binding Product.Name}"/>
+                                                                <TextBlock Text="{Binding UnitPrice}" Foreground="{StaticResource MutedText}" Margin="0,3,0,0"/>
+                                                            </StackPanel>
+                                                            <Button Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource OrderIconButton}" Foreground="{StaticResource Danger}"
+                                                                    Click="RemoveOrderItem_Click" ToolTip="{Binding RemoveLabel}" AutomationProperties.Name="{Binding RemoveLabel}">
+                                                                <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource OrderTrashGeometry}"/>
+                                                            </Button>
+                                                            <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,8,0,0">
+                                                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,8,0">
+                                                                    <Button Style="{StaticResource OrderIconButton}" Content="−" Click="DecreaseOrderItem_Click"
+                                                                            AutomationProperties.Name="{Binding DecreaseLabel}"/>
+                                                                    <TextBlock Text="{Binding Quantity}" MinWidth="34" TextAlignment="Center" VerticalAlignment="Center"/>
+                                                                    <Button Style="{StaticResource OrderIconButton}" Content="+" Click="IncreaseOrderItem_Click"
+                                                                            IsEnabled="{Binding CanIncrease}" AutomationProperties.Name="{Binding IncreaseLabel}"/>
+                                                                </StackPanel>
+                                                                <TextBlock Text="{Binding Total}" FontWeight="SemiBold" TextAlignment="Right" VerticalAlignment="Center"/>
+                                                            </DockPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="3" Margin="0,4,0,0">
+                                        <Border Background="{StaticResource SubtleBorder}" Height="1" Margin="0,5,0,11"/>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Ukupan iznos" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0"/>
+                                            <TextBlock x:Name="OrderTotal" Grid.Column="1" FontSize="24" FontWeight="Bold" Foreground="{StaticResource Primary}"/>
+                                        </Grid>
+                                        <TextBlock x:Name="OrderStatusText" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,10"/>
+                                        <WrapPanel HorizontalAlignment="Right">
+                                            <Button x:Name="ReloadOrderProducts" Style="{StaticResource OrderSecondaryButton}" Click="ReloadOrderProducts_Click"
+                                                    AutomationProperties.Name="Osveži ponudu" Margin="0,0,8,5">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource OrderRefreshGeometry}" Margin="0,0,7,0"/>
+                                                    <TextBlock Text="Osveži ponudu" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="SubmitOrder" Style="{StaticResource OrderPrimaryButton}" Click="SubmitOrder_Click" Margin="0,0,0,5">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource OrderCheckGeometry}" Margin="0,0,7,0"/>
+                                                    <TextBlock x:Name="SubmitOrderLabel" Text="Potvrdi narudžbinu" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="OrderHistoryPanel" Grid.Column="2" Style="{StaticResource OrderPanel}">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <StackPanel>
+                                        <Grid x:Name="OrderHistoryHeading">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource OrderIconTile}" Margin="0,0,12,0">
+                                                <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource OrdersGeometry}"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="Moje narudžbine" Style="{StaticResource SectionTitle}" Margin="0"/>
+                                                <TextBlock Text="Prati statuse i pregledaj detalje svojih narudžbina." Foreground="{StaticResource MutedText}" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <WrapPanel Margin="0,15,0,7" AutomationProperties.Name="Filter statusa narudžbina">
+                                            <RadioButton x:Name="OrderFilterAll" GroupName="OrderHistoryFilters" Tag="all" Content="Sve" IsChecked="True"
+                                                         Style="{StaticResource OrderFilter}" Checked="OrderFilter_Checked"/>
+                                            <RadioButton x:Name="OrderFilterPending" GroupName="OrderHistoryFilters" Tag="pending" Content="Nepreuzete" ToolTip="Primljene i spremne za preuzimanje"
+                                                         Style="{StaticResource OrderFilter}" Checked="OrderFilter_Checked"/>
+                                            <RadioButton GroupName="OrderHistoryFilters" Tag="preparing" Content="U pripremi"
+                                                         Style="{StaticResource OrderFilter}" Checked="OrderFilter_Checked"/>
+                                            <RadioButton GroupName="OrderHistoryFilters" Tag="completed" Content="Završene"
+                                                         Style="{StaticResource OrderFilter}" Checked="OrderFilter_Checked"/>
+                                            <RadioButton GroupName="OrderHistoryFilters" Tag="cancelled" Content="Otkazane"
+                                                         Style="{StaticResource OrderFilter}" Checked="OrderFilter_Checked"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="1">
+                                        <ItemsControl x:Name="OrderHistoryList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Expander Style="{StaticResource OrderHistoryExpander}" Header="{Binding}" IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
+                                                              AutomationProperties.Name="{Binding Number}">
+                                                        <Expander.HeaderTemplate>
+                                                            <DataTemplate>
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                                    <Border Style="{StaticResource OrderIconTile}" Width="35" Height="35" Margin="0,0,9,0" VerticalAlignment="Top">
+                                                                        <Path Style="{StaticResource OrderAccentIcon}" Data="{StaticResource OrdersGeometry}" Width="15" Height="17"/>
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="1">
+                                                                        <TextBlock Text="{Binding Number}" FontWeight="SemiBold"/>
+                                                                        <TextBlock Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,4,0,0">
+                                                                            <Run Text="{Binding Date, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding ItemCount, Mode=OneWay}"/>
+                                                                        </TextBlock>
+                                                                        <WrapPanel Margin="0,6,0,0">
+                                                                            <TextBlock Text="{Binding Total}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,9,3"/>
+                                                                            <Border Style="{StaticResource OrderBadge}" Margin="0,0,0,3">
+                                                                                <StackPanel Orientation="Horizontal">
+                                                                                    <Ellipse Width="5" Height="5" Fill="{Binding Foreground, ElementName=OrderBadgeText}" Margin="0,0,5,0"/>
+                                                                                    <TextBlock x:Name="OrderBadgeText" Text="{Binding Status}" FontSize="11" FontWeight="SemiBold"/>
+                                                                                </StackPanel>
+                                                                            </Border>
+                                                                        </WrapPanel>
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </Expander.HeaderTemplate>
+                                                        <StackPanel>
+                                                            <Border Background="{StaticResource SubtleBorder}" Height="1" Margin="0,0,0,8"/>
+                                                            <ItemsControl ItemsSource="{Binding Lines}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Grid Margin="0,0,0,8">
+                                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                            <StackPanel Margin="0,0,6,0">
+                                                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                                                                <TextBlock Text="{Binding QuantityAndPrice}" FontSize="12" Foreground="{StaticResource MutedText}" Margin="0,3,0,0"/>
+                                                                            </StackPanel>
+                                                                            <TextBlock Grid.Column="1" Text="{Binding Total}" VerticalAlignment="Center"/>
+                                                                        </Grid>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                            <TextBlock Text="{Binding Total, StringFormat='Ukupno: {0}'}" Foreground="{StaticResource Primary}"
+                                                                       FontWeight="SemiBold" TextAlignment="Right" Margin="0,4,0,0"/>
+                                                        </StackPanel>
+                                                    </Expander>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock x:Name="OrderHistoryMessage" Visibility="Collapsed" TextAlignment="Center" Margin="8,22,8,10"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                        <Button x:Name="RetryOrderHistory" Content="Pokušaj ponovo" Click="RetryOrderHistory_Click" Visibility="Collapsed"
+                                                Style="{StaticResource OrderSecondaryButton}" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                                    </StackPanel>
+
+                                    <Grid Grid.Row="2" Margin="0,4,0,0">
+                                        <Button x:Name="ShowAllOrders" Style="{StaticResource OrderSecondaryButton}" Click="ShowAllOrders_Click"
+                                                Foreground="{StaticResource Primary}" Visibility="Collapsed" AutomationProperties.Name="Prikaži sve narudžbine">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="Prikaži sve narudžbine" VerticalAlignment="Center"/>
+                                                <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource ArrowGeometry}" Margin="8,0,0,0"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Grid x:Name="OrderHistoryPagination" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <Button x:Name="PreviousOrdersPage" Click="PreviousOrdersPage_Click" Style="{StaticResource OrderIconButton}"
+                                                    AutomationProperties.Name="Prethodna strana narudžbina" ToolTip="Prethodna strana">
+                                                <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource ArrowGeometry}" RenderTransformOrigin="0.5,0.5">
+                                                    <Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform>
+                                                </Path>
+                                            </Button>
+                                            <TextBlock x:Name="OrderHistoryPageNumber" Grid.Column="1" TextAlignment="Center" VerticalAlignment="Center"
+                                                       Foreground="{StaticResource MutedText}" AutomationProperties.LiveSetting="Polite"/>
+                                            <Button x:Name="NextOrdersPage" Grid.Column="2" Click="NextOrdersPage_Click" Style="{StaticResource OrderIconButton}"
+                                                    AutomationProperties.Name="Sledeća strana narudžbina" ToolTip="Sledeća strana">
+                                                <Path Style="{StaticResource OrderButtonIcon}" Data="{StaticResource ArrowGeometry}"/>
+                                            </Button>
+                                        </Grid>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </StackPanel>
                 </ScrollViewer>
 

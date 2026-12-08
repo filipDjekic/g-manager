@@ -23,7 +23,7 @@ public sealed class MachineApiException(MachineApiFailure failure)
 
 internal static class MachineApiErrors
 {
-    public static (string Path, string Phase) Operation(string path)
+    public static (string Path, string Phase) Operation(string path, HttpMethod method)
     {
         string clean="/"+path.Split('?', '#')[0].TrimStart('/');
         return clean switch
@@ -40,7 +40,7 @@ internal static class MachineApiErrors
             "/api/v1/machine/session-login" => (clean, "session.login"),
             "/api/v1/machine/session-logout" => (clean, "session.logout"),
             "/api/v1/machine/order-products" => (clean, "order.products"),
-            "/api/v1/machine/orders" => (clean, "order.create"),
+            "/api/v1/machine/orders" => (clean, method == HttpMethod.Get ? "order.history" : "order.create"),
             "/api/v1/machine/client-update/claim" => (clean, "update.claim"),
             _ when clean.StartsWith("/api/v1/machine/commands/", StringComparison.Ordinal) => ("/api/v1/machine/commands/{sequence}/ack", "commands.ack"),
             _ => ("/api/v1/machine", "protocol")

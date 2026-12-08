@@ -92,9 +92,10 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         InitializeComponent();
         DataContext = this;
         UpdateOrderCart();
+        orderHistoryTimer.Tick += async (_, _) => await RefreshOrderHistory();
         preferences.PropertyChanged += Preferences_Changed;
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await SavePreferencesAsync(); };
-        Unloaded += (_, _) => FlushPreferences();
+        Unloaded += (_, _) => { orderHistoryTimer.Stop(); FlushPreferences(); };
         ApplyAppearance();
         UpdateLocalClock(DateTimeOffset.Now);
     }
@@ -222,6 +223,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         FlushPreferences();
         profileGeneration++;
         profileKey = pendingAccountKey = null;
+        latestState = null;
         sessionId = null;
         allowed = [];
         tiles.Clear();
@@ -356,7 +358,12 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
             if (animate) InterfaceSound();
         }
         finally { navigating = false; }
-        if (selected == OrdersNavigation && orderProducts.Count == 0) _ = LoadOrderProducts();
+        if (selected == OrdersNavigation) _ = OpenOrdersPage();
+        else
+        {
+            orderHistoryTimer.Stop();
+            OrderProductPicker.IsDropDownOpen = false;
+        }
     }
 
     void RequestLogout_Click(object sender, RoutedEventArgs e)

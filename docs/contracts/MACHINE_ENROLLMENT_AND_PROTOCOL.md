@@ -51,6 +51,12 @@ ili private key. Headless `MachineProtocolHarness` je testna podrška i njegov `
 
 Postoje i `POST /machine/session-login`, `/session-logout`, `GET /machine/configuration`, `/lease` i `POST /machine/enforcement/lock-ack`. Login proverava korisnika dodeljenog toj stanici i lozinku, pa aktivira sesiju. Dodela sama ne troši vreme. Odjava istovremeno završava sesiju. Policy/lease imaju Ed25519 potpis i Client public-key pin. Komande uključuju `FORCE_LOCK` i marker `expired`. Videti [Client vodič](../operations/WINDOWS_CLIENT.md).
 
+### Narudžbine
+
+- `GET /machine/order-products?sessionId=…` vraća aktivne proizvode, cene i opcioni `imageUrl`.
+- `POST /machine/orders` prima ID sesije, očekivani iznos i stavke korpe uz zaglavlje `Idempotency-Key`.
+- `GET /machine/orders?sessionId=…&page=0&size=8` vraća narudžbine korisnika aktivne sesije, od najnovijih ka najstarijim. Backend izvodi korisnika iz sesije vezane za autentifikovanu stanicu. `page` je indeks od nule, `size` je ograničen na 20, a opcioni `status` prihvata vrednosti `CREATED`, `IN_PROGRESS`, `READY`, `COMPLETED` i `CANCELLED`, odvojene zarezima. Odgovor sadrži `content`, `page`, `size`, `totalElements` i `totalPages`. Svaka narudžbina sadrži `id`, `status`, `createdAt`, `totalPrice` i `items` sa sačuvanim količinama i cenama, kao i naziv proizvoda ako je i dalje dostupan u katalogu.
+
 ## Recovery
 
 Ako enrollment response nije bezbedno sačuvan, kreira se novi kod; isti kod se ne

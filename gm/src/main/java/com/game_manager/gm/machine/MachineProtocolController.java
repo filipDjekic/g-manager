@@ -1,4 +1,7 @@
 package com.game_manager.gm.machine;
+import com.game_manager.gm.common.dto.PageResponse;
+import com.game_manager.gm.order.OrderStatus;
+import com.game_manager.gm.order.dto.StationOrderHistoryResponse;
 import com.game_manager.gm.machine.dto.MachineDtos.*;import jakarta.validation.Valid;import java.util.*;import lombok.RequiredArgsConstructor;import org.springframework.http.*;import org.springframework.web.bind.annotation.*;
 @RestController @RequestMapping("/api/v1/machine") @RequiredArgsConstructor public class MachineProtocolController {private final MachineProtocolService service;private final StationConfigurationService configuration;private final StationLeaseService leases;private final StationEnforcementProjectionService enforcement;private final MachinePrincipalProvider principal;private final MachineProtocolObservability metrics;
  @PostMapping("/enroll")public ResponseEntity<EnrollResponse> enroll(@Valid@RequestBody EnrollRequest r){try{return ResponseEntity.status(HttpStatus.CREATED).body(service.enroll(r));}catch(RuntimeException failure){metrics.enrollmentFailed();throw failure;}}
@@ -14,6 +17,12 @@ import com.game_manager.gm.machine.dto.MachineDtos.*;import jakarta.validation.V
  @GetMapping("/order-products")
  public List<OrderProduct> orderProducts(@RequestParam UUID sessionId) {
   return service.orderProducts(sessionId);
+ }
+ @GetMapping("/orders")
+ public PageResponse<StationOrderHistoryResponse> orderHistory(@RequestParam UUID sessionId,
+         @RequestParam(required = false) List<OrderStatus> status,
+         @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "8") int size) {
+  return service.orderHistory(sessionId, status, page, size);
  }
  @PostMapping("/orders")
  @ResponseStatus(HttpStatus.CREATED)

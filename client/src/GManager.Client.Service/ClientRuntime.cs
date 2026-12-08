@@ -244,7 +244,7 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             if (logoutSession.HasValue) { LockLocal("Customer logout"); SaveRecovery(); }
             await EnsureToken(ct);
             cryptographicPhase=CryptographicFailurePhase.LocalAction;
-            if (request.Type is "order-products" or "order")
+            if (request.Type is "order-products" or "order" or "order-history")
             {
                 if (State.Mode != ClientMode.Active || request.SessionId is not Guid orderSession
                     || orderSession != State.SessionId)
@@ -254,6 +254,19 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
                     var products = await protocol.OrderProductsAsync(token!, orderSession, ct);
                     ObserveServerConnection(true);
                     return new(true, null, State, OrderProducts: products);
+                }
+                if (request.Type == "order-history")
+                {
+                    if (request.OrderHistoryQuery is not { Page: >= 0, Size: >= 1 and <= 20, Statuses: { Count: <= 5 } } query
+                        || query.Statuses.Any(status => !Enum.IsDefined(status)))
+                        return new(false, "Proverite filtere narudžbina.", State);
+                    var history = await protocol.OrderHistoryAsync(token!, orderSession, query, ct);
+                    ObserveServerConnection(true);
+                    Tick();
+                    var stateAfterRead = State;
+                    return stateAfterRead.Mode == ClientMode.Active && stateAfterRead.SessionId == orderSession
+                        ? new(true, null, stateAfterRead, OrderHistory: history)
+                        : new(false, "Sesija više nije aktivna.", stateAfterRead);
                 }
                 if (request.OrderItems is not { Count: > 0 and <= 100 } items
                     || request.ExpectedOrderTotal is not decimal expectedTotal
@@ -305,11 +318,14 @@ public sealed class ClientRuntime(ProtectedIdentityStore store, IMachineProtocol
             }
             return new(false,"Zahtev nije dozvoljen u trenutnom lease stanju.",State);
         }
-        catch (MachineApiException ex) when (request.Type is "order-products" or "order")
+        catch (MachineApiException ex) when (request.Type is "order-products" or "order" or "order-history")
         {
             ObserveServerConnection(ex.StatusCode is not null);
             Tick();
             var status = ex.Failure.StatusCode;
+            if (request.Type == "order-history")
+                return new(false, status == 409 ? "Sesija više nije aktivna."
+                    : "Narudžbine trenutno nisu dostupne. Pokušajte ponovo.", State);
             bool unknown = request.Type == "order" && status is not (400 or 404 or 409 or 422);
             string message = unknown ? "Ishod narudžbine nije potvrđen. Ponovite istu narudžbinu."
                 : status switch

@@ -203,6 +203,8 @@ public sealed class PilotRecoveryTests
         public Task ClaimUpdateAsync(string bearer,Guid? requestId,CancellationToken ct)=>Task.CompletedTask;
         public Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer,Guid sessionId,CancellationToken ct)
             => throw new NotSupportedException();
+        public Task<ClientOrderHistoryPage> OrderHistoryAsync(string bearer, Guid sessionId, ClientOrderHistoryQuery query, CancellationToken ct)
+            => throw new NotSupportedException();
         public Task<ClientOrderReceipt> OrderAsync(string bearer,Guid sessionId,IReadOnlyList<ClientOrderItem> items,
             decimal expectedTotal,Guid idempotencyKey,CancellationToken ct) => throw new NotSupportedException();
         readonly Fixture f; public SessionLease CurrentLease; public MachineCommand Command;

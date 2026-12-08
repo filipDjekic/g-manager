@@ -19,6 +19,7 @@ public partial class MainWindow : Window
 {
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly Stopwatch countdownClock = new();
+    readonly SemaphoreSlim requestGate = new(1);
     Guid? sessionId;
     DateTimeOffset? trackedEnd;
     TimeSpan countdownBaseline;
@@ -53,24 +54,30 @@ public partial class MainWindow : Window
 
     async Task<LocalResponse> Send(LocalRequest request)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" ? 12 : 5));
-        using var identity = development ? WindowsIdentity.GetCurrent() : null;
-        string name = development ? "GManager.Client.Dev." + identity!.User!.Value : "GManager.Client";
-        await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-        await pipe.ConnectAsync(2000, timeout.Token);
-        if (!development) VerifyService(pipe);
-        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true };
-        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
-        await writer.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(), timeout.Token);
-        string line = await reader.ReadLineAsync(timeout.Token) ?? throw new InvalidOperationException("Empty service response");
-        return JsonSerializer.Deserialize<LocalResponse>(line)
-            ?? throw new InvalidOperationException("Empty service response");
+        await requestGate.WaitAsync();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" or "order-history" ? 12 : 5));
+            using var identity = development ? WindowsIdentity.GetCurrent() : null;
+            string name = development ? "GManager.Client.Dev." + identity!.User!.Value : "GManager.Client";
+            await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+            await pipe.ConnectAsync(2000, timeout.Token);
+            if (!development) VerifyService(pipe);
+            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true };
+            using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
+            await writer.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(), timeout.Token);
+            string line = await reader.ReadLineAsync(timeout.Token) ?? throw new InvalidOperationException("Empty service response");
+            return JsonSerializer.Deserialize<LocalResponse>(line)
+                ?? throw new InvalidOperationException("Empty service response");
+        }
+        finally { requestGate.Release(); }
     }
 
     async Task<LocalResponse> SendOrder(LocalRequest request)
     {
         if (acting || !serviceAvailable || sessionExpired || currentState.Mode != ClientMode.Active || request.SessionId != sessionId)
             return new(false, "Naručivanje trenutno nije dostupno.", currentState, OrderOutcomeUnknown: request.Type == "order");
+        if (request.Type == "order-history") return await Send(request);
         acting = true;
         actionVersion++;
         UpdateControls();
@@ -217,7 +224,11 @@ public partial class MainWindow : Window
         sessionId = value.SessionId;
         Dashboard.NotifyMode(value.Mode);
         if (value.Mode == ClientMode.Active)
-            Dashboard.UpdateSession(value, apps, SafeRemaining(value), serviceAvailable, acting);
+        {
+            var remaining = SafeRemaining(value);
+            if (value.EndsAt is null || remaining > TimeSpan.Zero)
+                Dashboard.UpdateSession(value, apps, remaining, serviceAvailable, acting);
+        }
         else if (value.Mode == ClientMode.Offline) Dashboard.UpdateConnection(value, true);
         else if (value.Mode != ClientMode.Offline && Dashboard.HasSession) Dashboard.EndSession();
         UpdateSessionClock();
@@ -229,6 +240,7 @@ public partial class MainWindow : Window
         Dashboard.UpdateLocalClock(DateTimeOffset.Now);
         var remaining = SafeRemaining(currentState);
         bool expired = currentState.Mode == ClientMode.Active && currentState.EndsAt is not null && remaining <= TimeSpan.Zero;
+        if (expired && Dashboard.HasSession) Dashboard.EndSession();
         if (currentState.Mode == ClientMode.Active) Dashboard.UpdateCountdown(remaining, currentState.EndsAt is not null);
         if (expired == sessionExpired) return;
         sessionExpired = expired;

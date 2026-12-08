@@ -4,12 +4,14 @@ import com.game_manager.gm.catalog.CatalogItem;
 import com.game_manager.gm.catalog.CatalogService;
 import com.game_manager.gm.catalog.ItemType;
 import com.game_manager.gm.common.dto.PageResponse;
+import com.game_manager.gm.common.dto.PageRequests;
 import com.game_manager.gm.common.config.PageRequestFactory;
 import com.game_manager.gm.common.error.ApplicationException;
 import com.game_manager.gm.common.config.GManagerProperties;
 import com.game_manager.gm.order.dto.CreateOrderRequest;
 import com.game_manager.gm.order.dto.OrderItemRequest;
 import com.game_manager.gm.order.dto.OrderResponse;
+import com.game_manager.gm.order.dto.StationOrderHistoryResponse;
 import com.game_manager.gm.order.dto.UpdateOrderStatusRequest;
 import com.game_manager.gm.common.security.AuthenticatedUser;
 import com.game_manager.gm.common.security.CurrentUserProvider;
@@ -25,9 +27,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.jpa.domain.Specification;
@@ -124,6 +129,25 @@ public class OrderService {
             throw new ApplicationException(HttpStatus.FORBIDDEN, "Customer access is required");
         }
         return listInternal(actor.id(), null, status, from, to, page, size, sort, direction);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('MACHINE_PROTOCOL')")
+    public PageResponse<StationOrderHistoryResponse> listForStationCustomer(UUID customerId,
+            List<OrderStatus> statuses, int page, int size) {
+        var scope = OrderSpecifications.hasCustomer(Objects.requireNonNull(customerId));
+        if (statuses != null && !statuses.isEmpty()) {
+            scope = scope.and((root, query, builder) -> root.get("status").in(statuses));
+        }
+        var orders = orderRepository.findAll(scope, PageRequests.newest(page, Math.min(size, 20)));
+        var productIds = orders.getContent().stream().flatMap(order -> order.getItems().stream())
+                .map(OrderItem::getProductId).collect(Collectors.toSet());
+        var names = catalogService.orderProductNames(productIds);
+        return PageResponse.from(orders.map(order -> new StationOrderHistoryResponse(order.getId(),
+                order.getStatus(), order.getCreatedAt(), order.getTotalPrice(), order.getItems().stream()
+                        .map(item -> new StationOrderHistoryResponse.Item(item.getProductId(),
+                                names.get(item.getProductId()), item.getQuantity(), item.getUnitPrice(), item.getLineTotal()))
+                        .toList())));
     }
 
     @Transactional(readOnly = true)

@@ -1,4 +1,7 @@
 package com.game_manager.gm.machine;
+import com.game_manager.gm.common.dto.PageResponse;
+import com.game_manager.gm.order.OrderStatus;
+import com.game_manager.gm.order.dto.StationOrderHistoryResponse;
 import com.game_manager.gm.auth.RateLimitService;import com.game_manager.gm.common.error.ApplicationException;import com.game_manager.gm.common.security.Role;import com.game_manager.gm.gamingsession.*;import com.game_manager.gm.gamingsession.command.*;import com.game_manager.gm.machine.dto.MachineDtos.*;import com.game_manager.gm.security.JwtService;import com.game_manager.gm.station.*;import com.game_manager.gm.user.*;import java.security.*;import java.time.*;import java.util.*;import org.springframework.http.HttpStatus;import org.springframework.security.crypto.password.PasswordEncoder;import org.springframework.stereotype.Service;import org.springframework.transaction.annotation.Transactional;
 @Service public class MachineProtocolService {
  @org.springframework.beans.factory.annotation.Autowired private com.game_manager.gm.catalog.CatalogService catalog;
@@ -65,7 +68,16 @@ import com.game_manager.gm.auth.RateLimitService;import com.game_manager.gm.comm
   GamingSession session = requireOrderSession(machine, sessions.findById(sessionId));
   requireOrderCustomer(users.findById(session.getCustomerId()));
   return catalog.orderableProducts().stream()
-          .map(product -> new OrderProduct(product.id(), product.name(), product.price())).toList();
+          .map(product -> new OrderProduct(product.id(), product.name(), product.price(), product.imageUrl())).toList();
+ }
+
+ @Transactional(readOnly = true)
+ public PageResponse<StationOrderHistoryResponse> orderHistory(UUID sessionId, List<OrderStatus> statuses,
+         int page, int size) {
+  MachinePrincipal machine = machine("order-history");
+  GamingSession session = requireOrderSession(machine, sessions.findById(sessionId));
+  requireOrderCustomer(users.findById(session.getCustomerId()));
+  return orders.listForStationCustomer(session.getCustomerId(), statuses, page, size);
  }
 
  @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)

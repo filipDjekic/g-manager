@@ -67,20 +67,8 @@ class GamingSessionIntegrationTest {
     @Test void stationCartCountsOrdersOnceAndRefreshesWhenStaffAct() throws Exception {
         User owner = user(Role.OWNER), customer = user(Role.CUSTOMER), otherCustomer = user(Role.CUSTOMER);
         Station station = station();
-        Instant now = Instant.now();
         UUID stationId = station.resource().getId();
-        GamingSession session = new GamingSession();
-        session.setResourceId(stationId);
-        session.setLocationId(station.locationId());
-        session.setCustomerId(customer.getId());
-        session.setStartedBy(owner.getId());
-        session.setStartedAt(now.minusSeconds(60));
-        session.setEndsAt(now.plusSeconds(3600));
-        session.setAccessUntil(session.getEndsAt());
-        session.setLastBilledAt(session.getStartedAt());
-        session.setMeteredLeaseUntil(now.plusSeconds(300));
-        session.setStatus(GamingSessionStatus.ACTIVE);
-        UUID sessionId = sessions.saveAndFlush(session).getId();
+        UUID sessionId = activeOrderSession(station, owner, customer).getId();
         String machineToken = machineToken(stationId, owner.getId());
         String ordersPath = "/api/v1/machine/orders";
         String countPath = "/api/v1/orders/unclaimed-count";
@@ -125,6 +113,82 @@ class GamingSessionIntegrationTest {
                         {"status":"CANCELLED","version":0}
                         """)).andExpect(status().isOk());
         expectUnclaimedCount(countPath, employeeToken, 0);
+    }
+
+    @Test void machineHistoryUsesTheActiveStationCustomerAndPagesFilteredStatuses() throws Exception {
+        User owner = user(Role.OWNER), customer = user(Role.CUSTOMER), other = user(Role.CUSTOMER);
+        Station first = station(), second = station();
+        GamingSession active = activeOrderSession(first, owner, customer);
+        GamingSession foreign = activeOrderSession(second, owner, other);
+        String machine = machineToken(first.resource().getId(), owner.getId());
+        String customerToken = login(customer), staffToken = login(owner);
+        String historyPath = "/api/v1/machine/orders";
+        CatalogItem tea = orderProduct("Čaj", 100);
+        String items = """
+                {"items":[{"productId":"%s","quantity":2}]}
+                """.formatted(tea.getId());
+        String received = createWebOrder(customerToken, items);
+        String ready = createWebOrder(customerToken, items);
+        String preparing = createWebOrder(customerToken, items);
+        createWebOrder(login(other), items);
+        updateOrderStatus(staffToken, ready, "IN_PROGRESS", 0);
+        updateOrderStatus(staffToken, ready, "READY", 1);
+        updateOrderStatus(staffToken, preparing, "IN_PROGRESS", 0);
+
+        mvc.perform(get(historyPath).param("sessionId", active.getId().toString())).andExpect(status().isUnauthorized());
+        mvc.perform(get(historyPath).header("Authorization", bearer(staffToken))
+                .param("sessionId", active.getId().toString())).andExpect(status().isForbidden());
+        mvc.perform(get(historyPath).header("Authorization", bearer(machine))
+                .param("sessionId", foreign.getId().toString())).andExpect(status().isConflict());
+        mvc.perform(get(historyPath).header("Authorization", bearer(machine))
+                .param("sessionId", active.getId().toString()).param("customerId", other.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.containsInAnyOrder(received, ready, preparing)))
+                .andExpect(jsonPath("$.content[0].customerId").doesNotExist())
+                .andExpect(jsonPath("$.content[0].items[0].productName").value("Čaj"))
+                .andExpect(jsonPath("$.content[0].items[0].quantity").value(2))
+                .andExpect(jsonPath("$.content[0].items[0].unitPrice").value(100))
+                .andExpect(jsonPath("$.content[0].items[0].lineTotal").value(200));
+
+        Set<String> filteredIds = new HashSet<>();
+        for (int page = 0; page < 2; page++) {
+            var result = mvc.perform(get(historyPath).header("Authorization", bearer(machine))
+                    .param("sessionId", active.getId().toString()).param("status", "CREATED,READY")
+                    .param("size", "1").param("page", Integer.toString(page)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalPages").value(2))
+                    .andExpect(jsonPath("$.content.length()").value(1)).andReturn();
+            filteredIds.add(node(result).path("content").get(0).path("id").asText());
+        }
+        assertThat(filteredIds).containsExactlyInAnyOrder(received, ready);
+
+        active.setStatus(GamingSessionStatus.TERMINATED);
+        active.setEndedAt(Instant.now());
+        sessions.saveAndFlush(active);
+        mvc.perform(get(historyPath).header("Authorization", bearer(machine))
+                .param("sessionId", active.getId().toString())).andExpect(status().isConflict());
+    }
+
+    private GamingSession activeOrderSession(Station station, User owner, User customer) {
+        Instant now = Instant.now();
+        GamingSession session = new GamingSession();
+        session.setResourceId(station.resource().getId());
+        session.setLocationId(station.locationId());
+        session.setCustomerId(customer.getId());
+        session.setStartedBy(owner.getId());
+        session.setStartedAt(now.minusSeconds(60));
+        session.setEndsAt(now.plusSeconds(3600));
+        session.setAccessUntil(session.getEndsAt());
+        session.setLastBilledAt(session.getStartedAt());
+        session.setMeteredLeaseUntil(now.plusSeconds(300));
+        session.setStatus(GamingSessionStatus.ACTIVE);
+        return sessions.saveAndFlush(session);
+    }
+
+    private void updateOrderStatus(String token, String id, String status, int version) throws Exception {
+        mvc.perform(patch("/api/v1/orders/{id}/status", id).header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"status":"%s","version":%d}
+                        """.formatted(status, version))).andExpect(status().isOk());
     }
 
     private String machineToken(UUID stationId, UUID enrollerId) {

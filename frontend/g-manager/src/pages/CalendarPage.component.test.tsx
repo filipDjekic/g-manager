@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
@@ -10,9 +10,9 @@ import { server } from '../test/server'
 import { dateInBusinessZone } from '../reservations/dateTime'
 import { CalendarPage } from './CalendarPage'
 
-function renderPage() {
+function renderPage(url = '/calendar?view=week&date=2026-03-29') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/calendar?view=week&date=2026-03-29"]}><CalendarPage /></MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><CalendarPage /></MemoryRouter></QueryClientProvider>)
 }
 
 describe('CalendarPage', () => {
@@ -49,5 +49,39 @@ describe('CalendarPage', () => {
   it('keeps DST instants on their business calendar date', () => {
     expect(dateInBusinessZone('2026-03-29T00:30:00Z')).toBe('2026-03-29')
     expect(dateInBusinessZone('2026-10-25T01:30:00Z')).toBe('2026-10-25')
+  })
+
+  it('keeps each resource row state when filters reload the daily timeline', async () => {
+    server.use(
+      http.get('/api/v1/reservations/calendar-context', () => HttpResponse.json({
+        timezone: 'Europe/Belgrade', serverTime: '2026-03-29T08:00:00Z', rangeStart: '2026-03-29T00:00:00Z', rangeEnd: '2026-03-30T00:00:00Z',
+        locations: [{id: 'loc-1', name: 'Arena', windows: []}], occupancy: [], employeeBlocks: [], occupiedStations: 0,
+        areas: [{id: 'area-1', name: 'Zona', locationId: 'loc-1', locationName: 'Arena', active: true}],
+        resources: ['PC-01', 'PC-02'].map(code => ({id: code, code, name: code, type: 'GAMING_PC', locationId: 'loc-1', areaId: 'area-1', canManage: true})),
+      })),
+      http.get('/api/v1/reservations/calendar', ({request}) => HttpResponse.json(new URL(request.url).searchParams.get('status') ? [] : [{
+        id: 'reservation-1', resourceId: 'PC-01', resourceCode: 'PC-01', customerName: 'Mila', serviceName: 'Termin',
+        startTime: '2026-03-29T10:00:00Z', endTime: '2026-03-29T11:00:00Z', status: 'CONFIRMED',
+      }])),
+    )
+    const user = userEvent.setup({advanceTimers: vi.advanceTimersByTime})
+    renderPage('/calendar?view=day&date=2026-03-29')
+    expect(await screen.findByRole('button', {name: /PC-01.*Mila/})).toBeVisible()
+    await user.click(screen.getByRole('button', {name: 'Skupi red PC-01'}))
+    expect(screen.getByText('1 rezervacija')).toBeVisible()
+    expect(screen.getByRole('button', {name: 'Skupi red PC-02'})).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByText('Filteri rasporeda', {exact: true}))
+    await user.selectOptions(screen.getByLabelText('Status'), 'PENDING')
+
+    const toggle = await screen.findByRole('button', {name: 'Proširi red PC-01'})
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('1 rezervacija')).not.toBeInTheDocument()
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    const expanded = screen.getByRole('button', {name: 'Skupi red PC-01'})
+    expect(expanded).toHaveFocus()
+    expect(expanded).toHaveAttribute('aria-expanded', 'true')
+    const track = document.getElementById(expanded.getAttribute('aria-controls')!)!
+    expect(within(track).getByText('Nema rezervacija')).toBeVisible()
   })
 })

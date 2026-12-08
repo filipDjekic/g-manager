@@ -14,6 +14,8 @@ public interface IMachineProtocolClient {
  Task<CustomerSession> LoginAsync(string bearer,string email,string password,CancellationToken ct);
  Task LogoutAsync(string bearer,Guid sessionId,CancellationToken ct);
  Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer, Guid sessionId, CancellationToken ct);
+ Task<ClientOrderHistoryPage> OrderHistoryAsync(string bearer, Guid sessionId, ClientOrderHistoryQuery query,
+     CancellationToken ct);
  Task<ClientOrderReceipt> OrderAsync(string bearer, Guid sessionId, IReadOnlyList<ClientOrderItem> items,
      decimal expectedTotal, Guid idempotencyKey, CancellationToken ct);
  Task RecoverSessionAsync(string bearer,Guid sessionId,CancellationToken ct)=>LogoutAsync(bearer,sessionId,ct);
@@ -46,8 +48,29 @@ public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagn
  public Task<CustomerSession> LoginAsync(string bearer,string email,string password,CancellationToken ct)=>Post<CustomerSession>("api/v1/machine/session-login",new{email,password},bearer,ct);
  public Task RecoverSessionAsync(string bearer,Guid sessionId,CancellationToken ct)=>Post<object>("api/v1/machine/session-logout",new{sessionId,reason="CLIENT_RECOVERY"},bearer,ct);
  public Task LogoutAsync(string bearer,Guid sessionId,CancellationToken ct)=>Post<object>("api/v1/machine/session-logout",new{sessionId},bearer,ct);
- public Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer, Guid sessionId, CancellationToken ct) =>
-     Get<IReadOnlyList<ClientOrderProduct>>($"api/v1/machine/order-products?sessionId={sessionId}", bearer, ct);
+ public async Task<IReadOnlyList<ClientOrderProduct>> OrderProductsAsync(string bearer, Guid sessionId, CancellationToken ct)
+ {
+     var products = await Get<IReadOnlyList<ClientOrderProduct>>($"api/v1/machine/order-products?sessionId={sessionId}", bearer, ct);
+     return products.Select(product => product with { ImageUrl = PublicImageUrl(product.ImageUrl) }).ToArray();
+ }
+ public Task<ClientOrderHistoryPage> OrderHistoryAsync(string bearer, Guid sessionId, ClientOrderHistoryQuery query,
+     CancellationToken ct)
+ {
+     string path = FormattableString.Invariant($"api/v1/machine/orders?sessionId={sessionId}&page={query.Page}&size={query.Size}");
+     if (query.Statuses.Count > 0) path += "&status=" + string.Join(",", query.Statuses);
+     return Get<ClientOrderHistoryPage>(path, bearer, ct);
+ }
+
+ string? PublicImageUrl(string? path)
+ {
+     if (http.BaseAddress is not { } backend || path is null || !Uri.TryCreate(backend, path, out var image)
+         || image.Scheme != backend.Scheme || image.Authority != backend.Authority || image.UserInfo.Length != 0)
+         return null;
+     var segments = image.AbsolutePath.Split('/');
+     bool documentPreview = segments is ["", "api", "v1", "documents", var id, "content"]
+         && Guid.TryParseExact(id, "D", out _) && image.Query == "?preview=true";
+     return documentPreview || image.AbsolutePath.StartsWith("/media/", StringComparison.Ordinal) ? image.AbsoluteUri : null;
+ }
  public Task<ClientOrderReceipt> OrderAsync(string bearer, Guid sessionId, IReadOnlyList<ClientOrderItem> items,
      decimal expectedTotal, Guid idempotencyKey, CancellationToken ct) =>
      Send<ClientOrderReceipt>(HttpMethod.Post, "api/v1/machine/orders", new { sessionId, expectedTotal, order = new { items } },
@@ -59,7 +82,7 @@ public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagn
     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
     if(http.Timeout!=Timeout.InfiniteTimeSpan)timeout.CancelAfter(http.Timeout);
     var requestCt=timeout.Token;
-    var operation=MachineApiErrors.Operation(path);
+    var operation=MachineApiErrors.Operation(path,method);
     int? status=null;
     MachineApiException Failure(string code,string message)=>new(new(DateTimeOffset.UtcNow,method.Method,operation.Path,status,operation.Phase,code,message));
     try
