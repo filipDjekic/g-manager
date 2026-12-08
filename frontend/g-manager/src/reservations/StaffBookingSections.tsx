@@ -34,7 +34,7 @@ function resourceStatus(resource: BookingResource, checked: boolean) {
   if (resource.available) return { label: 'Slobodan', tone: 'success' } as const
   const reason = resource.unavailabilityReason
   if (reason === 'Resource is unavailable at this time' || reason === 'Resource has a reservation at this time'
-    || reason === 'Resource has an active gaming session') return { label: 'Zauzet', tone: 'warning' } as const
+    || reason === 'Resource has an active gaming session' || reason === 'Resource is assigned and waiting for login') return { label: 'Zauzet', tone: 'warning' } as const
   return { label: 'Nedostupan', tone: 'danger' } as const
 }
 

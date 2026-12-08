@@ -3,6 +3,7 @@ package com.game_manager.gm.gamingsession;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.game_manager.gm.catalog.*;
@@ -10,6 +11,10 @@ import com.game_manager.gm.common.security.Role;
 import com.game_manager.gm.resource.*;
 import com.game_manager.gm.station.*;
 import com.game_manager.gm.gamingsession.command.*;
+import com.game_manager.gm.machine.MachineIdentityStatus;
+import com.game_manager.gm.machine.StationMachineIdentity;
+import com.game_manager.gm.machine.StationMachineIdentityRepository;
+import com.game_manager.gm.security.JwtService;
 import com.game_manager.gm.user.*;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -40,6 +45,8 @@ class GamingSessionIntegrationTest {
     @Autowired PhysicalResourceRepository resources; @Autowired ApplicationProfileRepository profiles;
     @Autowired GamingStationProfileRepository stations; @Autowired GamingSessionRepository sessions;
     @Autowired StationCommandRepository stationCommands;
+    @Autowired StationMachineIdentityRepository machineIdentities;
+    @Autowired JwtService jwt;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;
     @Autowired org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor scheduler;
     @Autowired JdbcTemplate jdbc; private final ObjectMapper json = new ObjectMapper();
@@ -56,6 +63,101 @@ class GamingSessionIntegrationTest {
 
 
 
+
+    @Test void stationCartCountsOrdersOnceAndRefreshesWhenStaffAct() throws Exception {
+        User owner = user(Role.OWNER), customer = user(Role.CUSTOMER), otherCustomer = user(Role.CUSTOMER);
+        Station station = station();
+        Instant now = Instant.now();
+        UUID stationId = station.resource().getId();
+        GamingSession session = new GamingSession();
+        session.setResourceId(stationId);
+        session.setLocationId(station.locationId());
+        session.setCustomerId(customer.getId());
+        session.setStartedBy(owner.getId());
+        session.setStartedAt(now.minusSeconds(60));
+        session.setEndsAt(now.plusSeconds(3600));
+        session.setAccessUntil(session.getEndsAt());
+        session.setLastBilledAt(session.getStartedAt());
+        session.setMeteredLeaseUntil(now.plusSeconds(300));
+        session.setStatus(GamingSessionStatus.ACTIVE);
+        UUID sessionId = sessions.saveAndFlush(session).getId();
+        String machineToken = machineToken(stationId, owner.getId());
+        String ordersPath = "/api/v1/machine/orders";
+        String countPath = "/api/v1/orders/unclaimed-count";
+        String staffToken = login(owner);
+        String employeeToken = login(user(Role.EMPLOYEE));
+        mvc.perform(get(countPath)).andExpect(status().isUnauthorized());
+        mvc.perform(get(countPath).header("Authorization", bearer(login(customer)))).andExpect(status().isForbidden());
+        expectUnclaimedCount(countPath, staffToken, 0);
+
+        CatalogItem tea = orderProduct("Čaj", 100), water = orderProduct("Voda", 150);
+        String items = """
+                {"items":[{"productId":"%s","quantity":2},{"productId":"%s","quantity":1}]}
+                """.formatted(tea.getId(), water.getId());
+        String request = """
+                {"sessionId":"%s","expectedTotal":350,"order":%s}
+                """.formatted(sessionId, items);
+        UUID idempotencyKey = UUID.randomUUID();
+        String stationOrderId = node(mvc.perform(post(ordersPath).header("Authorization", bearer(machineToken))
+                .header("Idempotency-Key", idempotencyKey).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.totalPrice").value(350)).andReturn()).get("id").asText();
+        mvc.perform(post(ordersPath).header("Authorization", bearer(machineToken))
+                .header("Idempotency-Key", idempotencyKey).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(stationOrderId));
+        assertThat(jdbc.queryForList("select payload from outbox_events where aggregate_id=? and event_type='ORDER_CREATED'",
+                String.class, stationOrderId)).singleElement().satisfies(payload ->
+                assertThat(json.readTree(payload).path("payload").path("details").asText())
+                        .contains("#" + stationOrderId.substring(0, 8), "Stavke: 2", "Količina: 3",
+                                "350.00 RSD", "Status: primljena"));
+        expectUnclaimedCount(countPath, employeeToken, 1);
+
+        String webOrderId = createWebOrder(login(otherCustomer), items);
+        expectUnclaimedCount(countPath, employeeToken, 2);
+        expectUnclaimedCount(countPath, login(user(Role.ADMIN)), 2);
+
+        mvc.perform(patch("/api/v1/orders/{id}/status", stationOrderId).header("Authorization", bearer(staffToken))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"status":"IN_PROGRESS","version":0}
+                        """)).andExpect(status().isOk());
+        expectUnclaimedCount(countPath, employeeToken, 1);
+        mvc.perform(patch("/api/v1/orders/{id}/status", webOrderId).header("Authorization", bearer(staffToken))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"status":"CANCELLED","version":0}
+                        """)).andExpect(status().isOk());
+        expectUnclaimedCount(countPath, employeeToken, 0);
+    }
+
+    private String machineToken(UUID stationId, UUID enrollerId) {
+        StationMachineIdentity identity = new StationMachineIdentity();
+        identity.setStationId(stationId);
+        identity.setPublicKeyBase64("unused-by-token-filter");
+        identity.setPublicKeyFingerprint(UUID.randomUUID().toString());
+        identity.setKeyVersion(1L);
+        identity.setStatus(MachineIdentityStatus.ACTIVE);
+        identity.setEnrolledAt(Instant.now());
+        identity.setEnrolledBy(enrollerId);
+        return jwt.issueMachine(machineIdentities.saveAndFlush(identity).getId(), stationId, 1).value();
+    }
+
+    private void expectUnclaimedCount(String path, String token, int count) throws Exception {
+        mvc.perform(get(path).header("Authorization", bearer(token)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unclaimedCount").value(count));
+    }
+
+    private CatalogItem orderProduct(String name, int price) {
+        CatalogItem product = new CatalogItem();
+        product.setName(name);
+        product.setPrice(BigDecimal.valueOf(price));
+        product.setType(ItemType.PRODUCT);
+        product.setActive(true);
+        return catalog.saveAndFlush(product);
+    }
+
+    private String createWebOrder(String token, String items) throws Exception {
+        return node(mvc.perform(post("/api/v1/orders").header("Authorization", bearer(token))
+                .header("Idempotency-Key", UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON).content(items))
+                .andExpect(status().isCreated()).andReturn()).get("id").asText();
+    }
 
     // Inherited by GamingSessionConcurrencyIT so this regression runs on H2 and MySQL.
     @Test void latestCommandSummariesAreBoundedScopedAndIndependentOfTheDurableCursor() throws Exception {

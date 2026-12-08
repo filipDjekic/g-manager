@@ -39,6 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderManagementService {
     private static final Set<String> ALLOWED_SORTS = Set.of("createdAt", "updatedAt", "status", "totalPrice");
     private final OrderRepository orders;
+    private final OrderService orderService;
     private final UserRepository users;
     private final CatalogRepository catalog;
     private final CurrentUserProvider currentUser;
@@ -88,6 +89,13 @@ public class OrderManagementService {
         var counts = orders.statistics(start(from), end(to), handledBy);
         return new OrderStatisticsResponse(counts.getTotal(), counts.getCompleted(), counts.getInProgress(),
                 counts.getCancelled(), from, to, properties.businessZone().getId());
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('ORDER_READ_ALL')")
+    public long countUnclaimed() {
+        requireStaff();
+        return orderService.countUnclaimed(OrderStatus.CREATED);
     }
 
     @Transactional(readOnly = true)

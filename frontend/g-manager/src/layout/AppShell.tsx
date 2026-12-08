@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { authApi } from '../api/authApi'
+import { orderApi } from '../api/orderApi'
 import { useAuthStore } from '../auth/authStore'
+import { hasCapability } from '../auth/capabilities'
 import { Button, Drawer } from '../components/ui'
 import { useConfirmDialog } from '../components/ui/useConfirmDialog'
 import { useToast } from '../components/ui/toastContext'
@@ -18,15 +21,20 @@ import { NavigationIcon } from './NavigationIcon'
 import { BrandLogo } from './BrandLogo'
 import { AccountDrawer } from './AccountDrawer'
 
-function Navigation({ close, bottom = false }: { close?: () => void; bottom?: boolean }) {
+function Navigation({ close, bottom = false, unclaimedOrders = 0 }: { close?: () => void; bottom?: boolean; unclaimedOrders?: number }) {
   const user = useAuthStore(state => state.user), flags = useFeatureStore(state => state.flags), location = useLocation()
   if (!user) return null
   return <nav className={bottom ? 'customer-bottom-navigation' : 'product-navigation'} aria-label={bottom ? 'Brza navigacija' : 'Glavna navigacija'}>
     {navigationFor(user, flags).map(group => <section className="navigation-group" key={group.label}>
-      <div className="navigation-group-items">{group.items.map(item => <Link key={item.to} to={item.to} title={item.label}
-        aria-label={item.label} aria-current={navigationActive(item.to, location.pathname, location.search, user.role) ? 'page' : undefined}
+      <div className="navigation-group-items">{group.items.map(item => {
+        const showCount = item.to === '/orders' && unclaimedOrders > 0
+        const label = showCount ? `${item.label}, nepreuzete: ${unclaimedOrders}` : item.label
+        return <Link key={item.to} to={item.to} title={label}
+        aria-label={label} aria-current={navigationActive(item.to, location.pathname, location.search, user.role) ? 'page' : undefined}
         className={navigationActive(item.to, location.pathname, location.search, user.role) ? 'active' : undefined} onClick={close}>
-        <NavigationIcon to={item.to.split('?')[0]} /><span>{item.label}</span></Link>)}</div>
+        <NavigationIcon to={item.to.split('?')[0]} /><span className="navigation-label">{item.label}</span>
+        {showCount && <span className="navigation-order-count" aria-hidden="true">{unclaimedOrders}</span>}</Link>
+      })}</div>
     </section>)}
   </nav>
 }
@@ -34,6 +42,18 @@ function Navigation({ close, bottom = false }: { close?: () => void; bottom?: bo
 export function AppShell() {
   const user = useAuthStore(state => state.user), flags = useFeatureStore(state => state.flags), location = useLocation()
   const clearSession = useAuthStore(state => state.clearSession), toast = useToast()
+  const queryClient = useQueryClient()
+  const canReadOrders = !!user && user.role !== 'CUSTOMER' && hasCapability(user, 'ORDER_READ_ALL')
+  const actorId = user?.id, actorRole = user?.role
+  const { data: unclaimedOrders } = useQuery({
+    queryKey: ['orders', 'unclaimed-count', actorId, actorRole],
+    queryFn: ({ signal }) => orderApi.unclaimedCount(signal),
+    enabled: canReadOrders,
+    refetchInterval: 30_000,
+  })
+  const refreshUnclaimedOrders = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['orders', 'unclaimed-count', actorId, actorRole] })
+  }, [queryClient, actorId, actorRole])
   const { confirm, confirmationDialog } = useConfirmDialog()
   const [isLoggingOut, setIsLoggingOut] = useState(false), [menuOpen, setMenuOpen] = useState(false), [accountOpen, setAccountOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('gmanager.sidebar-collapsed') === 'true' } catch { return false } })
@@ -62,17 +82,17 @@ export function AppShell() {
       <Link className="shell-brand shell-brand--mobile" to={home} aria-label="G-Manager početna"><BrandLogo className="brand-mark" /><span>G-MANAGER</span></Link>
       <div className="shell-page-context"><small>{userLabel}</small><strong>{current?.label ?? 'Moj nalog'}</strong></div>
       <div className="shell-search"><CommandPalette /></div>
-      <div className="shell-actions"><NotificationCenter /><Button className="shell-account-button" variant="secondary" onClick={() => setAccountOpen(true)}
+      <div className="shell-actions"><NotificationCenter onUnclaimedOrdersChanged={canReadOrders ? refreshUnclaimedOrders : undefined} /><Button className="shell-account-button" variant="secondary" onClick={() => setAccountOpen(true)}
         aria-label={`Moj nalog: ${user?.name ?? ''}, ${userLabel}`} aria-haspopup="dialog" aria-expanded={accountOpen}>
         <span className="shell-avatar" aria-hidden="true"><AccountAvatar user={user} /></span>
         <span className="shell-user"><strong>{user?.name}</strong><small>Moj nalog</small></span></Button></div>
     </header>
     <aside className="desktop-navigation" aria-label="Bočna navigacija"><div className="sidebar-heading">
       <Link className="shell-brand" to={home} aria-label="G-Manager početna"><BrandLogo className="brand-mark" /><span>G-MANAGER</span></Link>
-    </div><Navigation /><div className="sidebar-footer"><Button className="sidebar-toggle" variant="secondary" aria-expanded={!collapsed}
+    </div><Navigation unclaimedOrders={canReadOrders ? unclaimedOrders : undefined} /><div className="sidebar-footer"><Button className="sidebar-toggle" variant="secondary" aria-expanded={!collapsed}
       aria-label={collapsed ? 'Proširi navigaciju' : 'Sažmi navigaciju'} onClick={toggleSidebar}><span aria-hidden="true">⇔</span><span>Sažmi navigaciju</span></Button></div></aside>
     <Drawer open={menuOpen} title="Navigacija" onClose={() => setMenuOpen(false)}><div id="mobile-navigation" className="mobile-navigation-content">
-      <p className="mobile-user"><strong>{user?.name}</strong><span>{userLabel}</span></p><Navigation close={() => setMenuOpen(false)} />
+      <p className="mobile-user"><strong>{user?.name}</strong><span>{userLabel}</span></p><Navigation close={() => setMenuOpen(false)} unclaimedOrders={canReadOrders ? unclaimedOrders : undefined} />
     </div></Drawer>
     <AccountDrawer user={user} open={accountOpen} onClose={() => setAccountOpen(false)}
       onLogout={logout} loggingOut={isLoggingOut} />

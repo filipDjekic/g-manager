@@ -25,7 +25,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
-import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -81,7 +80,7 @@ public class OrderService {
         order.setGamingSessionId(sessionId);
         order.setStatus(OrderStatus.CREATED);
         BigDecimal total = BigDecimal.ZERO;
-        var itemDescriptions = new ArrayList<String>();
+        int totalQuantity = 0;
         for (OrderItemRequest requestedItem : request.items()) {
             CatalogItem product = catalogService.getActiveById(requestedItem.productId());
             if (product.getType() != ItemType.PRODUCT) {
@@ -96,7 +95,7 @@ public class OrderService {
             item.setLineTotal(lineTotal);
             order.addItem(item);
             total = total.add(lineTotal);
-            itemDescriptions.add("%s × %d".formatted(product.getName(), requestedItem.quantity()));
+            totalQuantity += requestedItem.quantity();
         }
         if (expectedTotal != null && total.compareTo(expectedTotal) != 0) {
             throw new ApplicationException(HttpStatus.CONFLICT, "Cena narudžbine je promenjena. Osvežite ponudu.");
@@ -107,8 +106,9 @@ public class OrderService {
                 .map(UserRepository.DisplayName::getName).orElse(customerId.toString());
         String origin = stationId == null ? customer : customer + " · Stanica: "
                 + resources.resourceNames(Set.of(stationId)).getOrDefault(stationId, stationId.toString());
-        String details = "#%s · %s · %s · Ukupno: %s RSD".formatted(saved.getId().toString().substring(0, 8),
-                origin, String.join(", ", itemDescriptions), total.toPlainString());
+        String details = "#%s · %s · Stavke: %d · Količina: %d · Ukupno: %s RSD · Status: primljena"
+                .formatted(saved.getId().toString().substring(0, 8), origin, request.items().size(),
+                        totalQuantity, total.toPlainString());
         outboxWriter.write(DomainEventType.ORDER_CREATED, "ORDER", saved.getId(),
                 Map.of("status", saved.getStatus().name(), "details", details));
         return OrderResponse.from(saved);

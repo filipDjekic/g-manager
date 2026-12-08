@@ -1,6 +1,8 @@
 package com.game_manager.gm.notification;
 
 import com.game_manager.gm.common.security.RealtimeAccess;
+import com.game_manager.gm.common.security.Permission;
+import com.game_manager.gm.common.security.RolePermissions;
 import com.game_manager.gm.notification.dto.NotificationResponse;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
@@ -46,6 +48,15 @@ public class NotificationRealtimeHub {
         if (subscription == null) return false;
         if (!access.isValid(subscription, null)) { close(emitter); return false; }
         return write(emitter, SseEmitter.event().id(value.id().toString()).name("notification").data(value));
+    }
+
+    public void unclaimedOrdersChanged() {
+        clients.forEach((emitter, subscription) -> {
+            if (RolePermissions.has(subscription.actor().role(), Permission.ORDER_READ_ALL)
+                    && access.isValid(subscription, Permission.ORDER_READ_ALL)) {
+                write(emitter, SseEmitter.event().name("unclaimed-orders-changed").data("{}"));
+            }
+        });
     }
 
     @Scheduled(fixedDelay = 15000)

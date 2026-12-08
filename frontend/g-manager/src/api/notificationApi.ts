@@ -15,6 +15,7 @@ export const notificationApi = {
 export function connectNotificationStream(
   onNotification: (value: AppNotification) => void,
   onState: (state: 'connected' | 'reconnecting' | 'offline') => void,
+  onUnclaimedOrdersChanged?: () => void,
 ) {
   return connectAuthenticatedStream('/notifications/stream',
     () => onState('connected'),
@@ -22,7 +23,7 @@ export function connectNotificationStream(
     (stream, signal) => consumeSse(stream, 'notification', (id, data) => {
       if (id) localStorage.setItem('gmanager.notification.last-event-id', id)
       onNotification(JSON.parse(data) as AppNotification)
-    }, signal),
+    }, signal, onUnclaimedOrdersChanged ? new Map([['unclaimed-orders-changed', onUnclaimedOrdersChanged]]) : undefined),
     (): Record<string, string> => {
       const lastId = localStorage.getItem('gmanager.notification.last-event-id')
       return lastId ? { 'Last-Event-ID': lastId } : {}

@@ -51,6 +51,23 @@ public class GamingReservationLifecycle {
 
     public record Candidate(UUID reservationId, UUID resourceId) {}
 
+    /** Runs under the reservation edit's station locks, in the same transaction as the edit. */
+    void cancelAssignmentsForReschedule(UUID reservationId) {
+        var waiting = jdbc.query("""
+                SELECT id, resource_id FROM gaming_station_assignments
+                WHERE reservation_id=? AND status='WAITING_FOR_LOGIN' FOR UPDATE
+                """, (row, index) -> Map.entry(UUID.fromString(row.getString(1)), UUID.fromString(row.getString(2))),
+                reservationId.toString());
+        if (waiting.isEmpty()) return;
+        reservations.cancelWaitingAssignments(reservationId.toString());
+        for (var assignment : waiting) {
+            audit.write("GAMING_ASSIGNMENT_CANCELLED", "GAMING_ASSIGNMENT", assignment.getKey(), null,
+                    Map.of("status", "CANCELLED"), "Reservation rescheduled", AuditVisibility.MANAGEMENT);
+            outbox.write(DomainEventType.GAMING_ASSIGNMENT_CHANGED, "GAMING_ASSIGNMENT", assignment.getKey(),
+                    Map.of("resourceId", assignment.getValue(), "status", "CANCELLED"));
+        }
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void markNoShow(Candidate candidate) {
         resources.lockResource(candidate.resourceId());

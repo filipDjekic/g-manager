@@ -219,6 +219,19 @@ a { color: var(--color-primary); }
 .navigation-group a.active { color: var(--color-text); border-color: var(--color-selected-border); background: var(--color-selected-bg); box-shadow: inset 3px 0 var(--color-primary); font-weight: var(--font-weight-semibold); }
 .navigation-icon { flex-shrink: 0; width: var(--navigation-icon-size); height: var(--navigation-icon-size); }
 .navigation-group a.active .navigation-icon { color: var(--color-primary); }
+.navigation-order-count {
+  flex: none;
+  margin-inline-start: auto;
+  min-width: 1.25rem;
+  padding: .05rem .35rem;
+  border: 1px solid var(--color-selected-border);
+  border-radius: 999px;
+  color: var(--color-primary);
+  background: var(--color-primary-bg);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .sidebar-footer { display: grid; flex-shrink: 0; gap: var(--space-3); padding: var(--space-4) var(--space-3); border-top: 1px solid var(--color-border); }
 .shell-preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); padding-block-start: var(--space-4); border-top: 1px solid var(--color-border); }
 .sidebar-footer .shell-preferences { padding: 0; border: 0; }
@@ -227,9 +240,11 @@ a { color: var(--color-primary); }
 .sidebar-toggle.ui-button { justify-content: start; width: 100%; }
 .sidebar-toggle svg { flex-shrink: 0; }
 .sidebar-collapsed { --sidebar-width: var(--sidebar-collapsed-width); }
-.sidebar-collapsed .desktop-navigation .shell-brand span, .sidebar-collapsed .desktop-navigation .navigation-group a span, .sidebar-collapsed .desktop-navigation .navigation-group-toggle, .sidebar-collapsed .desktop-navigation .shell-preferences, .sidebar-collapsed .sidebar-toggle span:not([aria-hidden]) { display: none; }
+.sidebar-collapsed .desktop-navigation .shell-brand span, .sidebar-collapsed .desktop-navigation .navigation-label, .sidebar-collapsed .desktop-navigation .navigation-group-toggle, .sidebar-collapsed .desktop-navigation .shell-preferences, .sidebar-collapsed .sidebar-toggle span:not([aria-hidden]) { display: none; }
 .sidebar-collapsed .sidebar-heading { justify-content: center; }
 .sidebar-collapsed .desktop-navigation .navigation-group a { justify-content: center; padding-inline: var(--space-2); }
+.sidebar-collapsed .desktop-navigation a:has(.navigation-order-count) { flex-direction: column; gap: 2px; }
+.sidebar-collapsed .desktop-navigation .navigation-order-count { margin-inline-start: 0; }
 .sidebar-collapsed .sidebar-toggle.ui-button { justify-content: center; }
 .ui-drawer:has(.mobile-navigation-content) { background: var(--color-sidebar); }
 .mobile-navigation-content { display: grid; gap: var(--space-5); }

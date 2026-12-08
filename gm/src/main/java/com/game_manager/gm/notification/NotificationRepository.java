@@ -1,4 +1,5 @@
 package com.game_manager.gm.notification;
+import com.game_manager.gm.common.search.SearchResourceType;
 import java.time.Instant; import java.util.List; import java.util.Optional; import java.util.UUID;
 import org.springframework.data.domain.Pageable; import org.springframework.data.jpa.repository.JpaRepository; import org.springframework.data.jpa.repository.Query; import org.springframework.data.repository.query.Param;
 interface NotificationRepository extends JpaRepository<Notification,UUID> {
@@ -10,6 +11,8 @@ interface NotificationRepository extends JpaRepository<Notification,UUID> {
  int markAllRead(@Param("recipient") UUID recipient, @Param("now") Instant now);
  long countByRecipientIdAndInAppVisibleTrueAndReadAtIsNull(UUID recipientId);
  boolean existsBySourceEventIdAndRecipientIdAndType(UUID eventId, UUID recipientId, NotificationType type);
+ boolean existsByRecipientIdAndTypeAndResourceTypeAndResourceId(
+     UUID recipientId, NotificationType type, SearchResourceType resourceType, UUID resourceId);
  @Query("select min(n.createdAt) from Notification n where n.readAt is null")
  Optional<Instant> oldestUnreadCreatedAt();
  @Query("select n from Notification n where n.recipientId=:recipient and n.inAppVisible=true and (n.createdAt>:created or (n.createdAt=:created and n.id>:id)) order by n.createdAt,n.id")

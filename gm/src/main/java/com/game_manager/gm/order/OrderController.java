@@ -78,6 +78,13 @@ public class OrderController {
     @GetMapping("/{id}")
     public OrderManagementResponse get(@PathVariable UUID id) { return managementService.get(id); }
 
+    @GetMapping("/unclaimed-count")
+    public UnclaimedOrderCount unclaimedCount() {
+        return new UnclaimedOrderCount(managementService.countUnclaimed());
+    }
+
+    public record UnclaimedOrderCount(long unclaimedCount) {}
+
     @PatchMapping("/{id}/status")
     public OrderResponse changeStatus(
             @PathVariable UUID id, @Valid @RequestBody UpdateOrderStatusRequest request) {

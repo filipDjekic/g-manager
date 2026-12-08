@@ -78,6 +78,7 @@ export async function consumeSse(
   eventName: string,
   emit: (id: string | undefined, data: string) => void,
   signal?: AbortSignal,
+  extraEvents?: ReadonlyMap<string, (id: string | undefined, data: string) => void>,
 ) {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
@@ -98,8 +99,9 @@ export async function consumeSse(
         const id = lines.find((line) => line.startsWith('id:'))?.slice(3).trim()
         const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
         const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n')
-        if (event === eventName && data) {
-          try { emit(id, data) }
+        const handler = event === eventName ? emit : event ? extraEvents?.get(event) : undefined
+        if (handler && data) {
+          try { handler(id, data) }
           catch (error) {
             // Callback failures are programming/payload errors, not a reason to retry the network.
             const type = error instanceof Error ? error.name : 'UnknownError'

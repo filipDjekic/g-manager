@@ -78,6 +78,10 @@ public class NotificationService implements OutboxConsumer {
         if (type == NotificationType.ORDER_CREATED) values.putIfAbsent("details", "Kreirana je nova narudžbina.");
         boolean automatic = "true".equals(values.get("automatic"));
         for(Recipient recipient:recipients(type,message.aggregateId(),automatic)) create(message,type,recipient,values);
+        if (type == NotificationType.ORDER_CREATED
+                || type == NotificationType.ORDER_STATUS_CHANGED && "CREATED".equals(values.get("previousStatus"))) {
+            afterCommit(realtime::unclaimedOrdersChanged);
+        }
     }
 
     @Transactional(readOnly=true) public NotificationPageResponse list(){return list(0);}
@@ -156,10 +160,18 @@ public class NotificationService implements OutboxConsumer {
         if(inApp)afterCommit(()->realtime.send(customer,NotificationResponse.from(n)));
     }
     private void create(OutboxMessage message,NotificationType type,Recipient recipient,Map<String,String> values){if(recipient.id()==null||userService.activeEmail(recipient.id()).isEmpty())return;
-        if(notifications.existsBySourceEventIdAndRecipientIdAndType(message.id(),recipient.id(),type))return;
+        // Use the order ID with the existing unique constraint for concurrent creation events.
+        boolean orderCreated = type == NotificationType.ORDER_CREATED;
+        UUID sourceId = orderCreated ? message.aggregateId() : message.id();
+        // Match older order notifications as well, including those whose source is the outbox event ID.
+        boolean alreadyCreated = orderCreated
+                ? notifications.existsByRecipientIdAndTypeAndResourceTypeAndResourceId(
+                        recipient.id(), type, SearchResourceType.ORDER, message.aggregateId())
+                : notifications.existsBySourceEventIdAndRecipientIdAndType(sourceId, recipient.id(), type);
+        if (alreadyCreated) return;
         NotificationPreference pref=preferences.findByRecipientIdAndType(recipient.id(),type).orElse(null);boolean inApp=type.mandatory()||pref==null||pref.isInAppEnabled();boolean email=type.mandatory()||(pref!=null&&pref.isEmailEnabled());if(!inApp&&!email)return;
         NotificationTemplate template=templates.findByTypeAndLocale(type,"sr").orElseThrow(()->new IllegalStateException("Notification template missing: "+type));
-        Notification n=new Notification();n.setSourceEventId(message.id());n.setRecipientId(recipient.id());n.setType(type);n.setPriority(type.mandatory()?NotificationPriority.HIGH:NotificationPriority.NORMAL);
+        Notification n=new Notification();n.setSourceEventId(sourceId);n.setRecipientId(recipient.id());n.setType(type);n.setPriority(type.mandatory()?NotificationPriority.HIGH:NotificationPriority.NORMAL);
         n.setTitle(renderer.render(template.getTitleTemplate(),values));n.setBody(renderer.render(template.getBodyTemplate(),values));n.setResourceType(recipient.resourceType());n.setResourceId(message.aggregateId());n.setDeepLink(recipient.link());n.setInAppVisible(inApp);notifications.saveAndFlush(n);
         if(email&&config.emailEnabled()){NotificationDeliveryAttempt delivery=new NotificationDeliveryAttempt();delivery.setNotification(n);delivery.setChannel("EMAIL");delivery.setStatus(DeliveryStatus.PENDING);delivery.setAvailableAt(clock.instant());deliveries.save(delivery);}
         metrics.counter("gm.notification.created","type",type.name()).increment();if(inApp)afterCommit(()->realtime.send(recipient.id(),NotificationResponse.from(n)));

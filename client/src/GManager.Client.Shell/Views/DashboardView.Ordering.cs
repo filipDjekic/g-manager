@@ -17,16 +17,6 @@ public partial class DashboardView
 
     public Func<LocalRequest, Task<LocalResponse>>? OrderRequestAsync { get; set; }
 
-    async void OpenOrders_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanInteract || sessionId is null || orderBusy) return;
-        DashboardContent.IsEnabled = false;
-        OrderOverlay.Visibility = Visibility.Visible;
-        UpdateOrderCart();
-        CloseOrders.Focus();
-        if (orderProducts.Count == 0 && pendingOrder is null) await LoadOrderProducts();
-    }
-
     async void ReloadOrderProducts_Click(object sender, RoutedEventArgs e) => await LoadOrderProducts();
 
     async Task LoadOrderProducts()
@@ -87,8 +77,10 @@ public partial class DashboardView
             }
             pendingOrder = null;
             orderQuantities.Clear();
-            string confirmation = $"Narudžbina #{receipt.Id.ToString("D")[..8]} je poslata. Ukupno {OrderMoney(receipt.TotalPrice)}.";
-            OrderStatusText.Text = confirmation;
+            var items = request.OrderItems!;
+            int quantity = items.Sum(item => item.Quantity);
+            string confirmation = $"Narudžbina #{receipt.Id.ToString("D")[..8]} je primljena · Stavke: {items.Count} · Količina: {quantity} · Ukupno: {OrderMoney(receipt.TotalPrice)}.";
+            OrderStatusText.Text = "";
             Notify(confirmation);
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException or JsonException)
@@ -147,34 +139,18 @@ public partial class DashboardView
 
     void UpdateOrderControls()
     {
-        bool editable = !orderBusy && pendingOrder is null;
+        bool editable = CanInteract && !orderBusy && pendingOrder is null;
         OrderProductPicker.IsEnabled = OrderCart.IsEnabled = ReloadOrderProducts.IsEnabled = editable;
         AddOrderProduct.IsEnabled = editable && OrderProductPicker.SelectedItem is OrderProductChoice choice
             && orderQuantities.GetValueOrDefault(choice.Product.Id) < MaxOrderQuantity
             && (orderQuantities.ContainsKey(choice.Product.Id) || orderQuantities.Count < MaxOrderLines);
-        SubmitOrder.IsEnabled = !orderBusy && orderQuantities.Count > 0;
+        SubmitOrder.IsEnabled = CanInteract && !orderBusy && orderQuantities.Count > 0;
         SubmitOrder.Content = orderBusy && pendingOrder is not null ? "Slanje…"
             : pendingOrder is null ? "Potvrdi narudžbinu" : "Ponovi istu narudžbinu";
-        CloseOrders.IsEnabled = !orderBusy;
-    }
-
-    void CloseOrders_Click(object sender, RoutedEventArgs e)
-    {
-        if (orderBusy) return;
-        HideOrders();
-        OpenOrders.Focus();
-    }
-
-    public void HideOrders()
-    {
-        if (OrderOverlay.Visibility != Visibility.Visible) return;
-        OrderOverlay.Visibility = Visibility.Collapsed;
-        if (LogoutOverlay.Visibility != Visibility.Visible) DashboardContent.IsEnabled = true;
     }
 
     void ResetOrders()
     {
-        HideOrders();
         orderBusy = false;
         pendingOrder = null;
         orderQuantities.Clear();

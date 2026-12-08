@@ -363,7 +363,7 @@ public class ReservationService {
                 reservation.getVersion(), actions, history, reservation.getServiceId(), reservation.getLocationId(),
                 enriched.locationName(), reservation.getResourceId(), enriched.resourceCode(),
                 enriched.resourceName(), resourceService.requiresResource(reservation.getServiceId()),
-                transitionPolicy.canAssignResource(actor,reservation),canManage,readOnly,canEdit(actor,reservation,canManage),
+                transitionPolicy.canAssignResource(actor,reservation),canManage,readOnly,enriched.canEdit(),
                 enriched.arrivalDeadline(),enriched.waitingForLogin(),clock.instant());
     }
 
@@ -459,7 +459,7 @@ public class ReservationService {
         UUID target=request.resourceId()==null ? value.getResourceId() : request.resourceId();
         requireReservationManagement(actor,value,target);
         requireVersion(value,request.version());
-        if(!canEdit(actor,value,true)) throw new ApplicationException(HttpStatus.CONFLICT,"Only upcoming active reservations can be edited");
+        requireEditable(actor, value);
         Instant start=request.startTime()==null ? value.getStartTime() : request.startTime();
         if(!start.isAfter(clock.instant())) throw new ApplicationException(HttpStatus.BAD_REQUEST,"Reservation must be in the future");
         CatalogItem service = catalogService.getActiveById(value.getServiceId());
@@ -486,11 +486,17 @@ public class ReservationService {
         // Resource mutexes also serialize this check with session start.
         if(reservationRepository.activeSessionCount(id.toString())>0)
             throw new ApplicationException(HttpStatus.CONFLICT,"Reservation has an active gaming session");
+        requireEditable(actor, value);
+        if(!start.isAfter(clock.instant())) throw new ApplicationException(HttpStatus.BAD_REQUEST,"Reservation must be in the future");
         UUID location=selected==null ? value.getLocationId() : resourceService.locationId(selected);
         validateWorkingHours(location,start,end);
         if(target!=null) availabilityPolicy.requireResourceAvailableForUpdate(target,start,end,id);
         Map<String,Object> before=new java.util.LinkedHashMap<>();
         before.put("startTime",value.getStartTime());before.put("endTime",value.getEndTime());before.put("resourceId",value.getResourceId());
+        if (!start.equals(value.getStartTime()) || !end.equals(value.getEndTime())
+                || !java.util.Objects.equals(target, value.getResourceId())) {
+            gamingLifecycle.cancelAssignmentsForReschedule(id);
+        }
         value.setStartTime(start);value.setEndTime(end);value.setResourceId(target);value.setLocationId(location);
         value.setEmployeeId(employeeId);
         if(request.note()!=null) value.setNote(normalizeNote(request.note()));
@@ -535,9 +541,21 @@ public class ReservationService {
                 .filter(action -> !gaming || action != ReservationStatus.COMPLETED).toList();
     }
 
-    private boolean canEdit(AuthenticatedUser actor,Reservation value,boolean canManage) {
-        return actor.role()!=Role.CUSTOMER && canManage && value.getStartTime().isAfter(clock.instant())
-                && (value.getStatus()==ReservationStatus.PENDING || value.getStatus()==ReservationStatus.CONFIRMED);
+    private boolean canEdit(AuthenticatedUser actor, Reservation value, boolean canManage, boolean waitingForLogin) {
+        Instant now = clock.instant();
+        return actor.role()!=Role.CUSTOMER && canManage
+                && (value.getStatus()==ReservationStatus.PENDING || value.getStatus()==ReservationStatus.CONFIRMED)
+                && (value.getStartTime().isAfter(now)
+                    || (waitingForLogin && value.getStatus()==ReservationStatus.CONFIRMED && value.getEndTime().isAfter(now)));
+    }
+
+    private void requireEditable(AuthenticatedUser actor, Reservation value) {
+        Instant now = clock.instant();
+        boolean waiting = value.getStatus() == ReservationStatus.CONFIRMED && !value.getStartTime().isAfter(now)
+                && value.getEndTime().isAfter(now) && resourceService.isManagedGamingStation(value.getResourceId())
+                && !reservationRepository.waitingReservationIds(List.of(value.getId().toString()), now).isEmpty();
+        if (!canEdit(actor, value, true, waiting))
+            throw new ApplicationException(HttpStatus.CONFLICT,"Only upcoming active reservations can be edited");
     }
 
     private boolean canManageReservation(AuthenticatedUser actor,Reservation value,boolean resourceRequired,Set<UUID> assigned) {
@@ -580,12 +598,13 @@ public class ReservationService {
             boolean readOnly=actor.role()==Role.EMPLOYEE&&!canManage;
             var resource = value.getResourceId() == null ? null : resources.get(value.getResourceId());
             boolean gaming = resource != null && resource.type() == com.game_manager.gm.resource.ResourceType.GAMING_PC;
+            boolean waitingForLogin = waiting.contains(value.getId().toString());
             result.put(value.getId(),ReservationResponse.from(value,resource,value.getLocationId()==null?null:locations.get(value.getLocationId()),
                     requirements.get(value.getServiceId()),services.get(value.getServiceId()).name(),
                     readOnly ? "Klijent" : users.get(value.getCustomerId()).getName(),value.getEmployeeId()==null ? null : users.get(value.getEmployeeId()).getName(),
-                    canManage,readOnly,canEdit(actor,value,canManage),
+                    canManage,readOnly,canEdit(actor,value,canManage,waitingForLogin),
                     allowedActions(actor,value,requirements.get(value.getServiceId()),canManage,gaming),
-                    gaming ? gamingLifecycle.arrivalDeadline(value) : null,waiting.contains(value.getId().toString())));
+                    gaming ? gamingLifecycle.arrivalDeadline(value) : null,waitingForLogin));
         }
         return result;
     }

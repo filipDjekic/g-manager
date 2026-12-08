@@ -288,6 +288,70 @@ class GamingTimeIntegrationTest {
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isZero();
  }
 
+ @Test void reschedulesSamePcForwardAndBackwardWithPartialOverlap() throws Exception {
+  var owner = user(Role.OWNER);
+  var pc = station();
+  managed(pc);
+  Instant start = clock.now.plusSeconds(1800);
+  var booking = reserve(owner, user(Role.CUSTOMER), pc, start);
+  String id = booking.get("id").asText();
+  for (Instant newStart : List.of(start.plusSeconds(900), start.minusSeconds(900))) {
+   mvc.perform(get("/api/v1/reservations/{id}/resources", id).header("Authorization", bearer(owner))
+           .param("startTime", newStart.toString()))
+           .andExpect(status().isOk()).andExpect(jsonPath("$.resources[0].available").value(true));
+   var result = mvc.perform(patch("/api/v1/reservations/{id}", id).header("Authorization", bearer(owner))
+           .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                   "version", booking.get("version").asLong(), "startTime", newStart.toString(),
+                   "resourceId", pc.resource().getId()))))
+           .andExpect(status().isOk()).andExpect(jsonPath("$.resourceId").value(pc.resource().getId().toString()))
+           .andExpect(jsonPath("$.startTime").value(newStart.toString()))
+           .andExpect(jsonPath("$.endTime").value(newStart.plusSeconds(3600).toString())).andReturn();
+   booking = json.readTree(result.getResponse().getContentAsByteArray());
+  }
+ }
+
+ @Test void overlappingReservationRejectsRescheduleAndPreservesWaitingAssignment() throws Exception {
+  var owner = user(Role.OWNER);
+  var customer = user(Role.CUSTOMER);
+  var pc = station();
+  managed(pc);
+  Instant start = clock.now.plusSeconds(60);
+  var booking = reserve(owner, customer, pc, start);
+  String id = booking.get("id").asText();
+  reserve(owner, user(Role.CUSTOMER), pc, start.plusSeconds(5400));
+  clock.now = start;
+  refreshHeartbeat(pc);
+  grant(owner, customer, 60, "credit-before-reschedule", 200);
+  command("/api/v1/gaming-billing/assignments", owner, Map.of("customerId", customer.getId(),
+          "resourceId", pc.resource().getId(), "reservationId", id), "assign-before-reschedule", 200);
+  mvc.perform(get("/api/v1/reservations/{id}", id).header("Authorization", bearer(owner)))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.canEdit").value(true));
+
+  Instant conflict = start.plusSeconds(2700);
+  mvc.perform(get("/api/v1/reservations/{id}/resources", id).header("Authorization", bearer(owner))
+          .param("startTime", conflict.toString()))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.resources[0].available").value(false))
+          .andExpect(jsonPath("$.resources[0].unavailabilityReason").value("Resource has a reservation at this time"));
+  String updatePath = "/api/v1/reservations/{id}";
+  long version = booking.get("version").asLong();
+  mvc.perform(patch(updatePath, id).header("Authorization", bearer(owner)).contentType(MediaType.APPLICATION_JSON)
+          .content(json.writeValueAsString(Map.of("version", version, "startTime", conflict.toString()))))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("Resource has a reservation at this time"));
+  String assignmentStatus = "SELECT status FROM gaming_station_assignments WHERE reservation_id=?";
+  assertThat(jdbc.queryForObject(assignmentStatus, String.class, id)).isEqualTo("WAITING_FOR_LOGIN");
+
+  Instant newStart = start.plusSeconds(600);
+  mvc.perform(get("/api/v1/reservations/{id}/resources", id).header("Authorization", bearer(owner))
+          .param("startTime", newStart.toString()))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.resources[0].available").value(true));
+  mvc.perform(patch(updatePath, id).header("Authorization", bearer(owner)).contentType(MediaType.APPLICATION_JSON)
+          .content(json.writeValueAsString(Map.of("version", version, "startTime", newStart.toString()))))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.resourceId").value(pc.resource().getId().toString()))
+          .andExpect(jsonPath("$.startTime").value(newStart.toString())).andExpect(jsonPath("$.waitingForLogin").value(false));
+  assertThat(jdbc.queryForObject(assignmentStatus, String.class, id)).isEqualTo("CANCELLED");
+  assertThat(time.balance(customer.getId())).isEqualTo(3600);
+ }
+
  @Test void lateReservationUsesRemainingTimeAndChargesOnlyOnceAcrossRetries() throws Exception {
   var owner=user(Role.OWNER);var customer=user(Role.CUSTOMER);var pc=station();managed(pc);
   var start=clock.now.plusSeconds(60);

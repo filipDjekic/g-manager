@@ -131,7 +131,7 @@ public class ResourceManagementService {
    if(reason==null&&start!=null){
     try{workingHours.validateWithinWorkingHours(ref.locationId(),start,end);}
     catch(ApplicationException exception){if(exception.getStatus()!=HttpStatus.CONFLICT)throw exception;reason=exception.getMessage();}
-    if(reason==null&&!availability.isResourceAvailable(v.getId(),start,end,excludeId))reason="Resource is unavailable at this time";
+    if(reason==null)reason=availability.resourceConflictReason(v.getId(),start,end,excludeId);
    }
    return new BookingResourceView(ref.id(),ref.serviceId(),ref.code(),ref.name(),ref.type(),ref.locationId(),ref.locationName(),
     reason==null,ref.areaId(),ref.areaName(),reason);

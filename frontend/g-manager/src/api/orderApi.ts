@@ -26,6 +26,8 @@ export const orderApi = {
   list: (params: OrderFilters) =>
     apiClient.get<PageResponse<ManagedOrder>>('/orders', { params }).then(({ data }) => data),
   detail: (id: string) => apiClient.get<ManagedOrder>(`/orders/${id}`).then(({ data }) => data),
+  unclaimedCount: (signal?: AbortSignal) =>
+    apiClient.get<{ unclaimedCount: number }>('/orders/unclaimed-count', { signal }).then(({ data }) => data.unclaimedCount),
   statistics: (params: Pick<OrderFilters, 'from' | 'to' | 'handledBy'>) =>
     apiClient.get<OrderStatistics>('/orders/statistics', { params }).then(({ data }) => data),
   changeStatus: (order: Pick<Order, 'id' | 'version'>, status: OrderStatus) =>

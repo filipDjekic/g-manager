@@ -26,7 +26,7 @@ function iconFor(type: AppNotification['type']) {
   return '/notification-preferences'
 }
 
-export function NotificationCenter() {
+export function NotificationCenter({ onUnclaimedOrdersChanged }: { onUnclaimedOrdersChanged?: () => void }) {
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<AppNotification[]>([])
   const [page, setPage] = useState(0)
@@ -64,17 +64,20 @@ export function NotificationCenter() {
 
   useEffect(() => {
     // Coalesce replay bursts and always fetch authoritative counts and the current page.
-    let timer: number | undefined
+    let timer: number | undefined, ordersTimer: number | undefined
     const disconnect = connectNotificationStream(value => {
       setAnnouncement(`Novo obaveštenje: ${value.title}`)
       window.clearTimeout(timer)
       timer = window.setTimeout(refresh, 150)
     }, state => {
       setConnection(state)
-      if (state === 'connected') refresh()
+      if (state === 'connected') { refresh(); onUnclaimedOrdersChanged?.() }
+    }, () => {
+      window.clearTimeout(ordersTimer)
+      ordersTimer = window.setTimeout(() => onUnclaimedOrdersChanged?.(), 150)
     })
-    return () => { window.clearTimeout(timer); disconnect() }
-  }, [])
+    return () => { window.clearTimeout(timer); window.clearTimeout(ordersTimer); disconnect() }
+  }, [onUnclaimedOrdersChanged])
   useEffect(() => {
     if (connection === 'connected') return
     const timer = window.setInterval(refresh, 30000)

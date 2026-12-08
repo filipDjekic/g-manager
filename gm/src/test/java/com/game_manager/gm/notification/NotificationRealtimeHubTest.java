@@ -14,6 +14,29 @@ import static org.mockito.Mockito.*;
 
 class NotificationRealtimeHubTest {
     @Test
+    void unclaimedOrderChangesReachOnlyCurrentStaffSubscriptions() throws IOException {
+        var access = mock(RealtimeAccess.class);
+        var employee = new AuthenticatedUser(UUID.randomUUID(), "employee@example.test", Role.EMPLOYEE);
+        var admin = new AuthenticatedUser(UUID.randomUUID(), "admin@example.test", Role.ADMIN);
+        var customer = new AuthenticatedUser(UUID.randomUUID(), "customer@example.test", Role.CUSTOMER);
+        Instant expiry = Instant.now().plusSeconds(60);
+        var employeeSubscription = new RealtimeAccess.Subscription(employee, expiry);
+        when(access.capture(null)).thenReturn(employeeSubscription,
+                new RealtimeAccess.Subscription(admin, expiry), new RealtimeAccess.Subscription(customer, expiry));
+        when(access.isValid(employeeSubscription, Permission.ORDER_READ_ALL)).thenReturn(true);
+        var hub = new NotificationRealtimeHub(new SimpleMeterRegistry(), access);
+        try (var construction = mockConstruction(SseEmitter.class)) {
+            var authorized = hub.connect(employee.id(), 60000);
+            var revoked = hub.connect(admin.id(), 60000);
+            var shopper = hub.connect(customer.id(), 60000);
+            hub.unclaimedOrdersChanged();
+            verify(authorized).send(any(SseEmitter.SseEventBuilder.class));
+            verify(revoked, never()).send(any(SseEmitter.SseEventBuilder.class));
+            verify(shopper, never()).send(any(SseEmitter.SseEventBuilder.class));
+        }
+    }
+
+    @Test
     void failedWritesRemoveOnlyTheFailedConnectionAndLetMvcCompleteIt() throws Exception {
         var access = mock(RealtimeAccess.class);
         var actor = new AuthenticatedUser(UUID.randomUUID(), "sse@example.test", Role.CUSTOMER);

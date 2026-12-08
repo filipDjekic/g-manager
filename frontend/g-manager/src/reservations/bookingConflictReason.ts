@@ -27,6 +27,7 @@ export function bookingConflictReason(reason?: string | null) {
     'Employee has a reservation at this time': 'Zaposleni ima rezervaciju u ovom terminu.',
     'Resource has a reservation at this time': 'Resurs je zauzet rezervacijom.',
     'Resource has an active gaming session': 'Resurs je zauzet aktivnom gaming sesijom.',
+    'Resource is assigned and waiting for login': 'Računar je dodeljen i čeka prijavu korisnika.',
     'Resource or location is inactive or not bookable': 'Resurs ili lokacija trenutno nisu dostupni za rezervisanje.',
     'Station is unavailable for booking': 'Stanica trenutno nije dostupna za rezervisanje.',
     'Location is inactive': 'Lokacija nije aktivna.',

@@ -48,6 +48,41 @@ describe('reservation editing with optimistic concurrency', () => {
     await user.click(screen.getByRole('button', { name: 'Odustani' }))
   })
 
+  it('keeps the same PC selected and uses availability for the proposed start', async () => {
+    const conflictingStart = '2028-03-16T10:15:00.000Z'
+    const availableStart = '2028-03-16T09:45:00.000Z'
+    const checkedStarts: Array<string | null> = []
+    let body: unknown
+    server.use(
+      http.get('/api/v1/reservations/reservation-1/resources', ({ request }) => {
+        const start = new URL(request.url).searchParams.get('startTime')
+        checkedStarts.push(start)
+        return HttpResponse.json({ ...options, resourceRequired: true, resources: start === conflictingStart
+          ? [{ ...options.resources[0], available: false, unavailabilityReason: 'Resource has a reservation at this time' }]
+          : options.resources })
+      }),
+      http.patch('/api/v1/reservations/reservation-1', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ ...value, version: 4 })
+      }),
+    )
+    const { onClose } = form()
+    const user = userEvent.setup()
+    const save = screen.getByRole('button', { name: 'Sačuvaj izmene' })
+    const start = screen.getByLabelText('Datum i vreme (Europe/Belgrade)')
+    await waitFor(() => expect(save).toBeEnabled())
+    fireEvent.change(start, { target: { value: '2028-03-16T11:15' } })
+    expect(await screen.findByText('Resurs je zauzet rezervacijom.')).toHaveAttribute('role', 'status')
+    expect(save).toBeDisabled()
+    fireEvent.change(start, { target: { value: '2028-03-16T10:45' } })
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(screen.getByRole('combobox')).toHaveValue('pc-1')
+    await user.click(save)
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(checkedStarts).toEqual([value.startTime, conflictingStart, availableStart])
+    expect(body).toEqual({ version: 3, startTime: availableStart, resourceId: 'pc-1', note: '' })
+  })
+
   it('refreshes the reservation and options after a rejected save and can explicitly retry loading options', async () => {
     let reads = 0
     server.use(http.get('/api/v1/reservations/reservation-1/resources', () => ++reads === 1 ? HttpResponse.error() : HttpResponse.json(options)),

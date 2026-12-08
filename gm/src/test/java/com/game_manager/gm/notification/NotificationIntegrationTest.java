@@ -55,10 +55,13 @@ class NotificationIntegrationTest {
   User customer=user(Role.CUSTOMER), employee=user(Role.EMPLOYEE), admin=user(Role.ADMIN);
   Order order=new Order();order.setCustomerId(customer.getId());order.setStatus(OrderStatus.CREATED);order.setTotalPrice(BigDecimal.TEN);order=orders.saveAndFlush(order);
   NotificationPreference pref=new NotificationPreference();pref.setRecipientId(customer.getId());pref.setType(NotificationType.ORDER_CREATED);pref.setInAppEnabled(true);pref.setEmailEnabled(true);preferences.saveAndFlush(pref);
-  String details="Čaj × 2 · Ukupno: 10.00 RSD";
+  String details="Narudžbina · Stavke: 2 · Količina: 3 · Ukupno: 10.00 RSD · Status: primljena";
   OutboxMessage event=message(DomainEventType.ORDER_CREATED,"ORDER",order.getId(),Map.of("status","CREATED","details",details));
   service.consume(event);service.consume(event);
-  var audience=notifications.findAll().stream().filter(n->n.getSourceEventId().equals(event.id())).toList();
+  service.consume(message(DomainEventType.ORDER_CREATED,"ORDER",order.getId(),Map.of("status","CREATED","details",details)));
+  UUID orderId=order.getId();
+  var audience=notifications.findAll().stream()
+    .filter(n->n.getType()==NotificationType.ORDER_CREATED && orderId.equals(n.getResourceId())).toList();
   assertThat(audience.stream().map(Notification::getRecipientId)).contains(customer.getId(),employee.getId(),admin.getId()).doesNotHaveDuplicates();
   var employeeNotification=audience.stream().filter(n->n.getRecipientId().equals(employee.getId())).findFirst().orElseThrow();
   assertThat(employeeNotification.getBody()).isEqualTo(details);

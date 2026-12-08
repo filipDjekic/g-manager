@@ -241,7 +241,6 @@ public partial class MainWindow : Window
         serviceUnavailable = true;
         Dashboard.UpdateConnection(currentState, false);
         Dashboard.CloseLogout();
-        Dashboard.HideOrders();
         RenderView();
     }
 

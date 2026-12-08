@@ -160,6 +160,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/v1/gaming-billing/time-price").hasAnyRole("OWNER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/gaming-billing/customers/*/time", "/api/v1/gaming-billing/customers/*/time/*").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/gaming-billing/customers/*/time-grants").hasAuthority("GAMING_PAYMENT_RECORD")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/gaming-billing/access")
+                            .hasAnyAuthority("GAMING_SESSION_START", "GAMING_SESSION_EXTEND")
                         .requestMatchers(HttpMethod.POST, "/api/v1/gaming-billing/assignments", "/api/v1/gaming-billing/assignments/*/cancel").hasAuthority("GAMING_SESSION_START")
                         .requestMatchers(HttpMethod.GET, "/api/v1/gaming-billing/report", "/api/v1/gaming-billing/report/*").hasAuthority("GAMING_FINANCE_MANAGE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/gaming-billing/**").hasAuthority("GAMING_SESSION_READ")

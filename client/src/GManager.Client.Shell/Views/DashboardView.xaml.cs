@@ -63,7 +63,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
     public Brush ConnectionBrush { get => connectionBrush; private set => Set(ref connectionBrush, value); }
     public string LocalTime { get => localTime; private set => Set(ref localTime, value); }
     public string LocalDate { get => localDate; private set => Set(ref localDate, value); }
-    public bool CanInteract { get => canInteract; private set => Set(ref canInteract, value); }
+    public bool CanInteract { get => canInteract; private set { if (Set(ref canInteract, value)) UpdateOrderControls(); } }
     public bool HasSession => sessionId is not null;
     public bool ProfileReady { get => profileReady; private set => Set(ref profileReady, value); }
     public int ApplicationColumns { get => applicationColumns; private set => Set(ref applicationColumns, value); }
@@ -91,6 +91,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         ApplicationView.SortDescriptions.Add(new(nameof(ApplicationTile.Name), ListSortDirection.Ascending));
         InitializeComponent();
         DataContext = this;
+        UpdateOrderCart();
         preferences.PropertyChanged += Preferences_Changed;
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await SavePreferencesAsync(); };
         Unloaded += (_, _) => FlushPreferences();
@@ -141,7 +142,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
     public void UpdateCountdown(TimeSpan remaining, bool known)
     {
         remaining = remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining;
-        if (known && remaining == TimeSpan.Zero) { CanInteract = false; CloseLogout(); HideOrders(); }
+        if (known && remaining == TimeSpan.Zero) { CanInteract = false; CloseLogout(); }
         RemainingText = known ? $"{(int)remaining.TotalHours:00}:{remaining.Minutes:00}:{remaining.Seconds:00}" : "-:-:-";
         int level = !known ? 0 : remaining <= TimeSpan.Zero ? 3 : remaining.TotalMinutes < 5 ? 2 : remaining.TotalMinutes <= 15 ? 1 : 0;
         if (timerLevel != level)
@@ -212,7 +213,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
                 _ => "Stanje gaming sesije je promenjeno."
             }, mode != ClientMode.Active);
         lastMode = mode;
-        if (mode != ClientMode.Active) { CloseLogout(); HideOrders(); }
+        if (mode != ClientMode.Active) CloseLogout();
     }
 
     public void EndSession()
@@ -340,7 +341,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         {
             foreach (var (button, page) in new (RadioButton, ScrollViewer)[]
             {
-                (AppsNavigation, ApplicationsPage), (InfoNavigation, InformationPage),
+                (AppsNavigation, ApplicationsPage), (OrdersNavigation, OrdersPage), (InfoNavigation, InformationPage),
                 (SettingsNavigation, SettingsPage), (HelpNavigation, HelpPage)
             })
             {
@@ -355,6 +356,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
             if (animate) InterfaceSound();
         }
         finally { navigating = false; }
+        if (selected == OrdersNavigation && orderProducts.Count == 0) _ = LoadOrderProducts();
     }
 
     void RequestLogout_Click(object sender, RoutedEventArgs e)
@@ -385,12 +387,6 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
 
     void Dashboard_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && OrderOverlay.Visibility == Visibility.Visible)
-        {
-            e.Handled = true;
-            CloseOrders_Click(this, e);
-            return;
-        }
         if (e.Key != Key.Escape || LogoutOverlay.Visibility != Visibility.Visible) return;
         CloseLogout(); e.Handled = true;
     }
@@ -404,7 +400,7 @@ public partial class DashboardView : UserControl, INotifyPropertyChanged
         Resources["DashboardSurface"] = new SolidColorBrush(Preferences.NeonTheme ? Color.FromArgb(235, 18, 21, 28) : Color.FromRgb(18, 21, 28));
         Resources["DashboardBorder"] = new SolidColorBrush(Preferences.NeonTheme ? Color.FromArgb((byte)(65 + intensity * 80), 54, 64, 80) : Color.FromArgb(90, 54, 64, 80));
         if (!Preferences.Animations)
-            foreach (var page in new[] { ApplicationsPage, InformationPage, SettingsPage, HelpPage }) { page.BeginAnimation(OpacityProperty, null); page.Opacity = 1; }
+            foreach (var page in new[] { ApplicationsPage, OrdersPage, InformationPage, SettingsPage, HelpPage }) { page.BeginAnimation(OpacityProperty, null); page.Opacity = 1; }
         UpdateDensity();
     }
 
