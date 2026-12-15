@@ -1,10 +1,16 @@
 # Nastavak implementacije Windows klijenta
 
-## Poslednja celina — nastavak izbora providera posle restarta
+## Poslednja celina — ponovni pokušaj pokretanja servisa pri rollback-u ažuriranja
+
+**IMPLEMENTED.** Oporavak je ranije zapisivao završnu fazu `RolledBack` pre pokretanja vraćenog servisa. Ako pokretanje ne uspe ili nestane napajanje u tom trenutku, sledeći poziv bi preskočio nezavršenu transakciju. Završni zapis sada sledi posle pokretanja prethodnog servisa i upisa lokalnog statusa. Dodata je izolovana regresija koja simulira neuspeh pokretanja posle vraćanja fajlova, proverava da je dnevnik otvoren i ponavlja oporavak.
+
+Izmene ove celine su u `client/packaging/client-management.ps1`, `client/tests/windows-enforcement.Tests.ps1` i ovom dokumentu. **NOT RUN** — prošireni izolovani ugovor. **NOT VERIFIED** — fizički oporavak servisa na Windows 10 Home 19045. Sledeći korak je ručno pokretanje proširene skripte u Windows PowerShell-u 5.1.
+
+## Prethodna celina — nastavak izbora providera posle restarta
 
 **IMPLEMENTED.** Prva instalacija koja je uklonila CSP pravila, ali zahteva restart radi vraćanja AppIDSvc, sada atomski čuva grupu, boot i prethodni startup režim. Ponovljeni Setup u istom boot-u staje. Posle restarta, ako je PowerShell provider dostupan, proverava startup servisa, vlasništvo i stvarno praznu CSP grupu pre pune nove enforcement probe. Aktivna instalacija i samostalna CSP proba zadržavaju prethodni izbor providera.
 
-Izmenjeni fajlovi ove celine su `client/src/GManager.Client.Service/windows-enforcement.ps1`, `client/tests/windows-policy-transaction.Tests.ps1` i ovaj dokument. **NOT RUN** — izolovani scenariji istog boot-a, konflikta i uspešnog nastavka posle restarta. **NOT VERIFIED** — fizički povratak na Windows-u sa oba providera i nezavisna CSP proba na Home 19045 bez modula. Sledeći konkretan korak je ručno pokretanje `client/tests/windows-enforcement.Tests.ps1`, koji uključuje transakcioni ugovor, i pregled prve greške ili završnog rezultata. Pripremljen [redosled A–H](../operations/WINDOWS_CLIENT_MANUAL_RUNBOOK.md) sadrži komande za kasniji fizički prijem.
+**PASSED (ručno, prema rezultatu korisnika).** `client/tests/windows-enforcement.Tests.ps1`, uključujući `windows-policy-transaction.Tests.ps1`, završio je sa izlaznim kodom 0 pre dodavanja regresije za restart servisa. Rezultat pripada izolovanom ugovoru za izbor providera. **NOT VERIFIED** — fizički prelaz između providera i samostalna CSP proba na Home 19045. [Postupak fizičkog prijema A–H](../operations/WINDOWS_CLIENT_MANUAL_RUNBOOK.md).
 
 ## Nastavak od 916f302, 15. decembar 2026.
 

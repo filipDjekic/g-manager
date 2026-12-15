@@ -172,13 +172,17 @@ function Write-Operation {param($Operation,$Result) $script:lastOperation=$Opera
 function Stop-ClientShell {}
 function Stop-ClientService {param([switch]$Force) if($script:failStop){throw 'Simulated service failure'}}
 function Stop-PlayerSessions {param($PlayerSid) $script:loggedOff=$true}
-function Start-ClientService {$script:restarted=$true}
+function Start-ClientService {
+    if($script:failStart){throw 'Simulirani neuspeh pokretanja prethodnog servisa.'}
+    $script:restarted=$true
+}
 function Invoke-ClientPipe {param($Type,[switch]$Admin) return @{Success=$true}}
 function Get-Service {param($Name,$ErrorAction) if($script:hasService){return @{Status='Running'}}}
 function Invoke-Native {param($File,$Arguments)}
 function Invoke-Policy {param($Action) if($script:failPolicy){throw 'Simulated policy failure'};$script:policyAction=$Action}
 $script:failStop=$false;$script:hasService=$false;$script:loggedOff=$false;$script:restarted=$false
 $script:failPolicy=$false
+$script:failStart=$false
 try{
     $package=Join-Path $work 'package';New-Item -ItemType Directory -Path $package|Out-Null
     Set-Content -LiteralPath (Join-Path $package 'version.txt') -Value 'first'
@@ -192,6 +196,11 @@ try{
     Set-Content -LiteralPath (Join-Path $package 'version.txt') -Value 'second'
     Install-ClientFiles $package $configuration
     Check ((Get-Content (Join-Path $script:ClientRoot 'version.txt')) -eq 'second') 'Reinstall/update binary swap'
+    $script:failStart=$true
+    Reject {Resolve-ClientTransaction} 'Neuspešan restart prethodnog servisa mora prekinuti oporavak'
+    Check ((Get-Content (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json).phase -notin @('Complete','RolledBack')) 'Watchdog mora moći da ponovi oporavak'
+    Check ((Get-Content (Join-Path $script:ClientRoot 'version.txt')) -eq 'first') 'Prethodne datoteke su vraćene pre pokušaja pokretanja'
+    $script:failStart=$false
     Resolve-ClientTransaction
     Check ((Get-Content (Join-Path $script:ClientRoot 'version.txt')) -eq 'first') 'Interrupted update rolls back binaries'
     Check $script:restarted 'Rollback restarts previous service'

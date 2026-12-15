@@ -252,9 +252,10 @@ function Resolve-ClientTransaction {
     Remove-ClientTree $candidate
     if($journal.previousConfig){Write-AtomicJson (Join-Path $script:ClientState 'client.json') $journal.previousConfig}
     foreach($entry in $journal.tasks.PSObject.Properties){Register-ScheduledTask -TaskName $entry.Name -Xml $entry.Value -Force|Out-Null}
-    $journal.phase='RolledBack';Write-AtomicJson $path $journal
     if($journal.hadInstallation){Start-ClientService}
     Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='ROLLED_BACK';timestamp=[DateTimeOffset]::UtcNow.ToString('o')}
+    # Commit last so an interrupted or failed service start remains retryable by the watchdog.
+    $journal.phase='RolledBack';Write-AtomicJson $path $journal
 }
 function Assert-Healthy([int]$TimeoutSeconds=240,[switch]$RequireConnected) {
     $until=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
