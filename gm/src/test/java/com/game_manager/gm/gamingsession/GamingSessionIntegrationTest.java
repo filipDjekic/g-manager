@@ -137,6 +137,44 @@ class GamingSessionIntegrationTest {
                         "ADMIN_ACCESS_OPERATION", "ADMIN_ACCESS_REVOKED", "ADMIN_ACCESS_ENDED");
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.game_manager.gm.machine.DevelopmentStations developmentStations;
+
+    @Test void administrativeSimulationEndsWithoutPhysicalLockAndPersistsWindowsStatus() throws Exception {
+        User owner = user(Role.OWNER), recipient = user(Role.ADMIN);
+        UUID stationId = station().resource().getId(), runtime = UUID.randomUUID(), accessId = UUID.randomUUID();
+        String machine = prepareAdministrativeStation(stationId, owner, runtime), ownerToken = login(owner);
+        org.mockito.Mockito.doReturn(true).when(developmentStations).localEnvironment();
+        org.mockito.Mockito.doReturn(true).when(developmentStations).enabled(stationId);
+        var initialLease = administrativeLease(machine, runtime, null);
+        var windows = Map.of("version","10.0","edition","Core","architecture","X64","build",19045,
+                "verification","SIMULATED","recovery","SIMULATED");
+        var heartbeat = Map.of("clientVersion","4.0.0","status","LOCKED","lastCommandSequence",0,
+                "enforcementStatus","DEV_READY","installationStatus","DEVELOPMENT","administrativeRuntimeId",runtime,"windows",windows,
+                "leaseId",initialLease.path("leaseId").asText(),"configurationVersion",initialLease.path("configurationVersion").asLong());
+        mvc.perform(post("/api/v1/machine/heartbeat").header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(heartbeat))).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("SELECT windows_verification FROM station_heartbeats WHERE station_id=?",
+                String.class, stationId.toString())).isEqualTo("SIMULATED");
+        assign(recipient, stationId);
+        String access = "/api/v1/stations/" + stationId + "/administrative-access";
+        mvc.perform(post(access).header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId",accessId,"administratorId",recipient.getId(),
+                        "minutes",15,"reason","Simulacija")))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/machine/administrative-access/login").header("Authorization", bearer(machine))
+                .contentType(MediaType.APPLICATION_JSON).content(administrativeLogin(recipient,accessId,runtime))).andExpect(status().isNoContent());
+        mvc.perform(delete(access + "/" + accessId).header("Authorization", bearer(ownerToken))).andExpect(status().isNoContent());
+        var lease = administrativeLease(machine, runtime, accessId);
+        var ack = Map.of("accessId",accessId,"leaseId",lease.path("leaseId").asText(),
+                "commandSequence",lease.path("administrativeAccess").path("lockSequence").asLong());
+        for (String route : List.of("lock-ack", "simulation-ended"))
+            mvc.perform(post("/api/v1/machine/administrative-access/" + route).header("Authorization", bearer(machine))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(ack)))
+                    .andExpect(route.equals("lock-ack") ? status().isForbidden() : status().isNoContent());
+        assertThat(jdbc.queryForObject("SELECT status FROM station_administrative_access WHERE id=?",
+                String.class, accessId.toString())).isEqualTo("ENDED");
+    }
+
     @Test void administrativeLeaseCannotResumeAfterRuntimeChangeOrExpiry() throws Exception {
         User owner = user(Role.OWNER), recipient = user(Role.ADMIN);
         String ownerToken = login(owner);

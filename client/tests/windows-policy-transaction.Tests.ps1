@@ -1,4 +1,4 @@
-# Invoked by windows-enforcement.Tests.ps1 in the same isolated test process.
+﻿# Invoked by windows-enforcement.Tests.ps1 in the same isolated test process.
 # All OS policy/service/account/task entry points are mocked; only a private temp tree is written.
 Add-Type -AssemblyName System.ServiceProcess
 function Get-GManagerWindowsCapabilities {return (Capabilities)}
@@ -40,6 +40,10 @@ function Test-AppLockerPolicy {
     $exceptions=@($node.SelectNodes('Exceptions/FilePathCondition')|ForEach-Object {$_.Path})
     return @{PolicyDecision=$(if($Path -in $exceptions){'Allowed'}else{'Denied'})}
 }
+function Assert-GManagerRecoveryTask {param($StateDirectory)}
+function Get-GManagerForeignPolicyStamp {param($Group,[switch]$RejectForeignCsp,[switch]$RejectGroupPolicy) return "test"}
+function Confirm-GManagerFinalPolicy {param($Config,$Nonce,[switch]$OtherUser)}
+function New-GManagerCollectionCanaries {param($Config,$Prefix) return 'Test.App'}
 function Invoke-GManagerEnforcementProbe {
     param($Config,$Nonce)
     $script:probeCalls++
@@ -123,6 +127,60 @@ try{
     $script:unsafePath=$true
     Reject {Invoke-GManagerPolicyTransaction -Action Apply -StateDirectory $state -VerifyEnforcement} 'Unsafe paths must fail before policy mutation'
     Check ((ConvertTo-GManagerCanonicalRule $script:localPolicy.OuterXml) -eq (ConvertTo-GManagerCanonicalRule $foreign)) 'Unsafe path failure preserves foreign policy'
+    # Exercise normal provider selection and lifecycle through an in-memory store.
+    $script:factory=(Get-Command New-GManagerPolicyProvider).ScriptBlock
+    $script:cspPresent=$true;$script:psPresent=$false;$script:cspFails=$false
+    $script:selections=@()
+    function Get-GManagerWindowsCapabilities {
+        $data=Capabilities
+        $data.CspAvailable=$script:cspPresent;$data.PowerShellAvailable=$script:psPresent
+        return $data
+    }
+    function New-GManagerPolicyProvider($Selected,$StateDirectory,$Config){
+        $script:selections+=@($Selected)
+        $adapter=& $script:factory 'PowerShell' $StateDirectory $Config
+        if($Selected -eq 'CSP' -and $script:cspFails){
+            $adapter|Add-Member -MemberType ScriptMethod -Name Read -Force -Value {param($effective) throw 'Simuliran prekid CSP čitanja.'}
+        }
+        return $adapter
+    }
+    function Assert-GManagerDesktopRecovery {param($Config,$StateDirectory)}
+    function Get-GManagerStartupInventory {param($Sid) return $script:startupState}
+    $script:startupState='početno';$script:unsafePath=$false
+    foreach($scenario in @('csp','fallback','absent')){
+        $case=Join-Path $transactionRoot $scenario;New-Item -ItemType Directory $case|Out-Null
+        Write-AtomicJson (Join-Path $case 'client.json') $config
+        Write-AtomicJson (Join-Path $case 'allowed-paths.json') @()
+        $script:cspFails=$scenario -eq 'fallback';$script:psPresent=$script:cspFails
+        $script:cspPresent=$scenario -ne 'absent';$script:selections=@()
+        if($scenario -eq 'absent'){
+            Reject {Invoke-GManagerPolicyTransaction Apply $case -VerifyEnforcement} 'No provider cannot produce physical verification'
+            continue
+        }
+        [xml]$script:localPolicy='<AppLockerPolicy Version="1"/>'
+        Invoke-GManagerPolicyTransaction Apply $case -VerifyEnforcement
+        $proof=Get-Content (Join-Path $case 'enforcement-verification.json') -Raw|ConvertFrom-Json
+        $expected=if($script:cspFails){'PowerShell'}else{'CSP'}
+        Check ($proof.provider -eq $expected) 'Provider selected after probe'
+        if($script:cspFails){
+            Check ($script:selections[0] -eq 'CSP' -and $script:selections[-1] -eq 'PowerShell') 'Clean initial CSP failure permits fallback'
+        }
+        Invoke-GManagerPolicyTransaction Desktop $case
+        Check (!$script:localPolicy.SelectSingleNode('/AppLockerPolicy/RuleCollection')) 'Desktop removes only owned rules'
+        Check (!(Get-Content (Join-Path $case 'enforcement-verification.json') -Raw|ConvertFrom-Json).verified) 'No lock proof during desktop'
+        $script:startupState='promena'
+        Invoke-GManagerPolicyTransaction Apply $case -VerifyEnforcement
+        Check (Test-Path (Join-Path $case 'startup-review.json')) 'Startup changes survive relock for review'
+        if($expected -eq 'CSP'){
+            $script:cspFails=$true;$script:psPresent=$true;$script:selections=@()
+            Reject {Invoke-GManagerPolicyTransaction Apply $case -VerifyEnforcement} 'Pinned CSP failure rejects station transition'
+            Check ('PowerShell' -notin $script:selections) 'Never switch a pinned provider on failure'
+            $script:cspFails=$false
+        }
+        Invoke-GManagerPolicyTransaction Remove $case
+        Check ((Get-Content (Join-Path $case 'policy-journal.json') -Raw|ConvertFrom-Json).provider -eq $expected) 'Uninstall retains provider ownership'
+        $script:startupState='početno'
+    }
 }finally{
     $resolved=[IO.Path]::GetFullPath($transactionRoot)
     if(!$resolved.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase) -or (Split-Path $resolved -Leaf) -notlike 'GManager-PolicyContracts-*'){throw 'Unsafe transaction test cleanup'}

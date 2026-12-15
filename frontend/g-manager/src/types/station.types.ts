@@ -39,6 +39,8 @@ export interface EnrollmentToken { tokenId:string;stationId:string;purpose:'INIT
 export interface GamingClientPackage { version:string;status:string;downloadUrl:string;sha256:string;signingSubject?:string;minimumVersion?:string }
 export interface GamingClientPackageAvailability { available:boolean;message:string }
 export interface StationClientManagementStatus {
+  windows?: { version: string; edition?: string; architecture: string; build: number; revision?: number;
+    provider?: string; verification: string; recovery: string; limitation?: string } | null
   clientVersion?:string;lastHeartbeatAt?:string;online:boolean
   installationStatus?:'INSTALLED'|'DEVELOPMENT';updateStatus?:string;maintenanceActive?:boolean;errorCode?:string
 }

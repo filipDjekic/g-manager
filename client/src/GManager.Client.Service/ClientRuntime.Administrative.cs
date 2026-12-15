@@ -16,8 +16,7 @@ public sealed partial class ClientRuntime
     Task<SignedSessionLease> FetchLease(CancellationToken ct)
     {
         lock (stateSync)
-            return environment.Development ? protocol.LeaseAsync(token!, ct)
-                : protocol.AdministrativeLeaseAsync(token!, administrativeRuntimeId, credentialedAccess, ct);
+            return protocol.AdministrativeLeaseAsync(token!, administrativeRuntimeId, credentialedAccess, ct);
     }
 
     bool ApplyAdministrative(SessionLease lease)
@@ -27,18 +26,18 @@ public sealed partial class ClientRuntime
             if (credentialedAccess is not null || State.Administrative is not null) LockLocal("Administratorski pristup je završen.");
             return false;
         }
-        if (environment.Development || access.RuntimeId != administrativeRuntimeId || access.IdentityId != Identity?.IdentityId)
+        if (access.RuntimeId != administrativeRuntimeId || access.IdentityId != Identity?.IdentityId)
             throw new CryptographicException("Administratorska dozvola pripada drugom servisu ili identitetu stanice.");
         if (!locallyLocked || State.Mode == ClientMode.Active) LockLocal("Povratak u zaključanu Windows politiku.");
         if (access.Status == "LOCKING" || trusted.Now() >= lease.ExpiresAt || trusted.Now() >= access.ExpiresAt
-            || !policy.EnforcementVerified || administrativeRecoveryRequired
+            || (!environment.Development && !desktopOpen && !policy.EnforcementVerified) || administrativeRecoveryRequired
             || access.Status == "ACTIVE" && credentialedAccess != access.AccessId)
         {
             LockLocal("Administratorski pristup je zaključan.");
             return true;
         }
         bool active = access.Status == "ACTIVE";
-        if (desktopOpen) administrativeDesktop.Open(lease.ExpiresAt);
+        if (desktopOpen) administrativeDesktop.Arm(lease.ExpiresAt);
         var view = new AdministrativeView(access.StationName, access.AdministratorName, access.Reason, lease.ExpiresAt,
             access.SystemOperations, administrativeDesktop.Configured, administrativeMaintenance, policy.EnforcementVerified,
             environment.Version, access.AvailableVersion, UpdateStatus(), Identity is not null, ErrorCode);
@@ -52,15 +51,15 @@ public sealed partial class ClientRuntime
     {
         if (administrativeRecoveryRequired)
         {
-            LockLocal("Provera zaključavanja namenske Windows sesije.");
+            LockLocal("Provera zaključavanja Windows sesije.");
             if (administrativeRecoveryRequired) return true;
         }
         if (recovery?.Lease.AdministrativeAccess is null) return false;
         // Never reopen or extend a Windows logon from the deadline timer or persisted journal.
         if (State.Administrative is not { } view) return true;
         if (view.LeaseDeadline is not DateTimeOffset deadline || trusted.Now() >= deadline
-            || State.EndsAt is not DateTimeOffset end || trusted.Now() >= end || !policy.EnforcementVerified
-            || State.Mode == ClientMode.AdministrativeSession && !ShellIsAlive())
+            || State.EndsAt is not DateTimeOffset end || trusted.Now() >= end || (!environment.Development && !desktopOpen && !policy.EnforcementVerified) || ServerConnected == false
+            || State.Mode == ClientMode.AdministrativeSession && !ShellIsAlive(administrativeShell))
             LockLocal("Istekla je administratorska dozvola ili Windows zaštita nije potvrđena.");
         else State = State with { Administrative = view with { Warning = ErrorCode, UpdateStatus = UpdateStatus() } };
         return true;
@@ -68,6 +67,7 @@ public sealed partial class ClientRuntime
 
     void CloseAdministration(bool verifyDesktop = false)
     {
+        bool preserveSession = desktopOpen && ShellIsAlive(administrativeShell);
         credentialedAccess = null;
         administrativeShell = default;
         administrativeMaintenance = false;
@@ -75,12 +75,20 @@ public sealed partial class ClientRuntime
         desktopOpen = false;
         try
         {
-            administrativeDesktop.Close();
+            if(administrativeDesktop.Pending)
+            {
+                policy.ReapplyLocked();
+                policy.StopCustomerProcesses();
+                policy.VerifyDesktopClosed();
+            }
+            administrativeDesktop.Close(preserveSession);
             administrativeRecoveryRequired = false;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.Security.Principal.IdentityNotMappedException)
         {
             administrativeRecoveryRequired = true;
+            if (!environment.Development && environment.PlayerSid != null)
+                WindowsSessionPrivacy.LogOffPlayer(environment.PlayerSid);
             ErrorCode = "ADMIN_DESKTOP_LOCK_FAILED";
             events.Write("ADMIN_DESKTOP_LOCK_FAILED", ex.GetType().Name);
         }
@@ -90,17 +98,24 @@ public sealed partial class ClientRuntime
     {
         if (recovery?.Lease is not { AdministrativeAccess: { Status: "LOCKING", LockSequence: long sequence } access } lease
             || commandGap || recovery.AppliedSequence < sequence || !locallyLocked || maintenance
-            || !policy.EnforcementVerified || management.Running || trusted.Now() >= lease.ExpiresAt) return;
+            || (!environment.Development && !policy.LockedVerified) || management.Running || trusted.Now() >= lease.ExpiresAt) return;
 
         lock (stateSync) CloseAdministration(verifyDesktop: true);
-        if (!administrativeRecoveryRequired)
-            await protocol.AdministrativeLockAckAsync(token!, access.AccessId, lease.LeaseId, sequence, ct);
+        if (administrativeRecoveryRequired) return;
+        if (environment.Development)
+            await protocol.EndAdministrativeSimulationAsync(token!, access.AccessId, lease.LeaseId, sequence, ct);
+        else
+        {
+            policy.ReapplyLocked();
+            if (policy.LockedVerified)
+                await protocol.AdministrativeLockAckAsync(token!, access.AccessId, lease.LeaseId, sequence, ct);
+        }
 
     }
 
     async Task<LocalResponse> HandleAdministrative(LocalRequest request, (int Pid,long StartTicks) shell, CancellationToken ct)
     {
-        if (environment.Development || shell.Pid <= 0 || request.SessionId is not Guid accessId || !policy.EnforcementVerified)
+        if (shell.Pid <= 0 || request.SessionId is not Guid accessId || (!environment.Development && !desktopOpen && !policy.EnforcementVerified))
             return new(false, "Administratorski pristup nije potvrđen.", State);
         await EnsureToken(ct);
         if (request.Type == "administrative-login" && State.Mode == ClientMode.AdministrativeLogin && State.SessionId == accessId
@@ -130,8 +145,8 @@ public sealed partial class ClientRuntime
             || !Enum.IsDefined(action) || !Guid.TryParse(request.RequestId, out var requestId)
             || shell != administrativeShell || State.Mode != ClientMode.AdministrativeSession || State.SessionId != accessId)
             return new(false, "Administratorska sesija nije aktivna u ovom Shell-u.", State);
-        if (action == AdministrativeAction.DESKTOP && !administrativeDesktop.Configured)
-            return new(false, "Namenski Windows nalog za održavanje nije podešen.", State);
+        if (action == AdministrativeAction.DESKTOP && (!administrativeDesktop.Configured || desktopOpen))
+            return new(false, "Otvaranje radne površine trenutno nije dostupno.", State);
         if (action == AdministrativeAction.UPDATE && !NewerVersion(State.Administrative?.AvailableVersion))
             return new(false, "Novije odobreno izdanje nije dostupno.", State);
         if (!await protocol.AdministrativeOperationAsync(token!, accessId, administrativeRuntimeId, requestId, action, request.Confirmed, ct))
@@ -158,10 +173,12 @@ public sealed partial class ClientRuntime
             {
                 case AdministrativeAction.DESKTOP:
                     desktopOpen = true;
-                    administrativeDesktop.Open(view.LeaseDeadline!.Value);
+                    administrativeDesktop.Arm(view.LeaseDeadline!.Value);
+                    policy.ReleaseDesktop();
                     administrativeMaintenance = true;
                     break;
                 case AdministrativeAction.MAINTENANCE_START:
+                    if(desktopOpen) CloseDesktop();
                     policy.ReapplyLocked();
                     policy.StopCustomerProcesses();
                     administrativeMaintenance = true;
@@ -173,7 +190,7 @@ public sealed partial class ClientRuntime
                 case AdministrativeAction.SUPPORT_BUNDLE:
                     return StartManagement(action, requestId);
             }
-            State = State with { Administrative = view with { MaintenanceActive = administrativeMaintenance } };
+            State = State with { Administrative = view with { MaintenanceActive = administrativeMaintenance, ProtectionVerified = policy.EnforcementVerified } };
             events.Write("ADMIN_OPERATION", action.ToString());
             return new(true, null, State, AdministrativeResult: management.Result);
         }
@@ -181,21 +198,22 @@ public sealed partial class ClientRuntime
 
     void CloseDesktop()
     {
-        administrativeDesktop.Close();
+        if(desktopOpen) { policy.ReapplyLocked(); policy.StopCustomerProcesses(); policy.VerifyDesktopClosed(); }
+        administrativeDesktop.Close(preserveSession: desktopOpen && ShellIsAlive(administrativeShell));
         desktopOpen = false;
         administrativeMaintenance = false;
     }
 
     LocalResponse StartManagement(AdministrativeAction action, Guid requestId) => management.Start(action, requestId)
-        ? new(true, null, State, AdministrativeResult: "Operacija je pokrenuta…")
+        ? new(true, null, State, AdministrativeResult: environment.Development ? management.Result : "Operacija je pokrenuta…")
         : new(false, "Druga operacija održavanja je već u toku.", State);
 
-    bool ShellIsAlive()
+    static bool ShellIsAlive((int Pid,long StartTicks) shell)
     {
         try
         {
-            using var process = System.Diagnostics.Process.GetProcessById(administrativeShell.Pid);
-            return !process.HasExited && process.StartTime.ToUniversalTime().Ticks == administrativeShell.StartTicks;
+            using var process = System.Diagnostics.Process.GetProcessById(shell.Pid);
+            return !process.HasExited && process.StartTime.ToUniversalTime().Ticks == shell.StartTicks;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

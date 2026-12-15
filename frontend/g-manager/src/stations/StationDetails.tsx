@@ -81,6 +81,12 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
               <div><dt>Gaming Client konekcija</dt><dd><Badge tone={connection.tone}>{connection.label}</Badge></dd></div>
               <div><dt>Poslednji heartbeat</dt><dd>{date(station.lastHeartbeatAt)}{live?.staleHeartbeat && <small>Heartbeat je zastareo</small>}</dd></div>
               <div><dt>Verzija klijenta</dt><dd>{station.clientVersion || 'Nije prijavljena'}</dd></div>
+              {client?.windows && <>
+                <div><dt>Windows</dt><dd>{client.windows.version} {client.windows.edition} · {client.windows.architecture} · build {client.windows.build}{client.windows.revision != null && '.' + client.windows.revision}</dd></div>
+                <div><dt>Windows zaštita</dt><dd>{client.windows.provider ?? 'Bez izabranog providera'} · {client.windows.verification === 'VERIFIED' ? 'Potvrđena probom' : client.windows.verification === 'SIMULATED' ? 'Simulacija' : client.windows.verification === 'DESKTOP' ? 'Administratorska radna površina' : 'Nije potvrđena'}</dd></div>
+                <div><dt>Oporavak</dt><dd>{client.windows.recovery === 'READY' ? 'Zadatak proveren' : client.windows.recovery === 'SIMULATED' ? 'Simulacija' : client.windows.recovery === 'REQUIRED' ? 'Potreban oporavak' : 'Nije potvrđen'}</dd></div>
+                {client.windows.limitation && <div><dt>Ograničenje</dt><dd>{client.windows.limitation}</dd></div>}
+              </>}
               <div><dt>Instalacija klijenta</dt><dd>{client?.installationStatus === 'INSTALLED' ? 'Produkcioni servis' : client?.installationStatus === 'DEVELOPMENT' ? 'Razvojni režim' : 'Nije prijavljena'}</dd></div>
               <div><dt>Ažuriranje klijenta</dt><dd>{client?.updateStatus ? updateLabels[client.updateStatus] ?? client.updateStatus : 'Nije prijavljeno'}</dd></div>
               <div><dt>Lokalno održavanje</dt><dd>{client?.maintenanceActive === true ? 'Aktivno · Windows administrator' : client?.maintenanceActive === false ? 'Nije aktivno' : 'Nije prijavljeno'}{client && !client.online && <small>Poslednje prijavljeno stanje · klijent je offline</small>}</dd></div>

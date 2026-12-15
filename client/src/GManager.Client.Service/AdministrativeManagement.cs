@@ -12,6 +12,11 @@ internal sealed class AdministrativeManagement(ClientEnvironment environment, Op
     public bool Start(AdministrativeAction action, Guid requestId)
     {
         if (Running) return false;
+        if (environment.Development)
+        {
+            Result = "Simulacija razvojne operacije: " + action;
+            return true;
+        }
         string install = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
         string script = action == AdministrativeAction.SUPPORT_BUNDLE ? "support-bundle.ps1" : "gmanagerctl.ps1";
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))

@@ -13,27 +13,27 @@ foreach($file in Get-ChildItem -LiteralPath $client -Filter '*.ps1' -Recurse|Whe
     Check (@($parseErrors).Count -eq 0) ("Windows PowerShell 5.1 syntax: "+$file.Name+': '+($parseErrors -join '; '))
 }
 function Capabilities([string]$Edition='Core',[int]$Build=19045){
-    return [pscustomobject]@{Edition=$Edition;Build=$Build;Revision=4046;BootTime='2026-11-02T00:00:00Z';ProductType=1;Is64Bit=$true;PowerShellMajor=5;MissingCommands=@();ApplicationIdentityAvailable=$true;PolicyReadable=$true;EventLogEnabled=$true;EnforcementVerified=$false}
+    return [pscustomobject]@{Edition=$Edition;Build=$Build;Revision=4046;BootTime='2026-11-02T00:00:00Z';ProductType=1;NativeProcess=$true;CspAvailable=$false;CspError='';PolicyError='';PowerShellAvailable=$true;SelectedProvider='PowerShell';PowerShellMajor=5;MissingCommands=@();MissingLogs=@();ApplicationIdentityAvailable=$true;PolicyReadable=$true;EventLogEnabled=$true;EnforcementVerified=$false}
 }
 foreach($edition in @('Core','CoreSingleLanguage','Professional','ProfessionalN','Enterprise','EnterpriseS','Education','IoTEnterprise')){
-    foreach($build in @(19041,19045,22000,22631,26100)){
+    foreach($build in @(14393,17763,19041,19045,22000,22631,26100)){
         $cap=Capabilities $edition $build;Assert-GManagerWindowsCapabilities $cap
         Check (!$cap.EnforcementVerified) "Edition/build must not imply physical enforcement: $edition/$build"
     }
 }
-foreach($property in @('ApplicationIdentityAvailable','PolicyReadable','EventLogEnabled','Is64Bit')){
+foreach($property in @('ApplicationIdentityAvailable','PowerShellAvailable','EventLogEnabled','NativeProcess')){
     $cap=Capabilities;$cap.$property=$false
     Reject {Assert-GManagerWindowsCapabilities $cap} "Missing $property must fail closed"
 }
-$cap=Capabilities 'Enterprise' 18363;Reject {Assert-GManagerWindowsCapabilities $cap} 'Old Enterprise must fail'
-$cap=Capabilities;$cap.MissingCommands=@('Set-AppLockerPolicy');Reject {Assert-GManagerWindowsCapabilities $cap} 'Missing policy writer must fail'
+$cap=Capabilities 'Enterprise' 10240;Reject {Assert-GManagerWindowsCapabilities $cap} 'Old Enterprise must fail'
+$cap=Capabilities;$cap.PowerShellAvailable=$false;$cap.CspAvailable=$true;Assert-GManagerWindowsCapabilities $cap
 $cap=Capabilities;$cap.ProductType=3;Reject {Assert-GManagerWindowsCapabilities $cap} 'Server is not a supported workstation target'
 $cap=Capabilities;$cap.PowerShellMajor=7;Reject {Assert-GManagerWindowsCapabilities $cap} 'Require native Windows PowerShell'
 $cap=Capabilities
 $config=[pscustomobject]@{Client=[pscustomobject]@{PlayerSid='S-1-5-21-1-2-3-1001';Version='1.2.3';InstallRoot='C:\Program Files\GManager Client'}}
-$evidence=@{verified=$true;schema=1;playerSid=$config.Client.PlayerSid;clientVersion='1.2.3';bootTime=$cap.BootTime;build=$cap.Build;revision=$cap.Revision}
+$evidence=@{verified=$true;schema=3;provider='PowerShell';playerSid=$config.Client.PlayerSid;clientVersion='1.2.3';bootTime=$cap.BootTime;build=$cap.Build;revision=$cap.Revision}
 Assert-GManagerEnforcementEvidence $evidence $cap $config
-foreach($field in @('verified','schema','playerSid','clientVersion','bootTime','build','revision')){
+foreach($field in @('verified','schema','provider','playerSid','clientVersion','bootTime','build','revision')){
     $bad=$evidence.Clone();$bad[$field]=if($field -eq 'verified'){$false}else{'different'}
     Reject {Assert-GManagerEnforcementEvidence $bad $cap $config} "Stale or mismatched $field must not authorize session transitions"
 }
@@ -137,6 +137,7 @@ function Unregister-ScheduledTask {param($TaskName,$Confirm,$ErrorAction) $scrip
 function Get-ScheduledTask {param($TaskName) return @{State=$script:taskState}}
 function Get-ScheduledTaskInfo {param($TaskName) return @{LastRunTime=(Get-Date);LastTaskResult=$script:probeResult}}
 function Start-Sleep {param($Milliseconds,$Seconds)}
+function Grant-GManagerProbeLogon {return $true}
 function Get-WinEvent {
     param($FilterHashtable,$ErrorAction)
     foreach($suffix in $script:eventSuffixes){
@@ -145,19 +146,19 @@ function Get-WinEvent {
         $event=[pscustomobject]@{Value=$value};$event|Add-Member -MemberType ScriptMethod -Name ToXml -Value {$this.Value};$event
     }
 }
-$script:nonce=[guid]::NewGuid().ToString('N');$script:probeResult=0;$script:eventSuffixes=@('.exe','.dll');$script:taskState='Ready';$script:upperEvents=$false
-Invoke-GManagerEnforcementProbe $config $script:nonce
+$script:nonce=[guid]::NewGuid().ToString('N');$script:probeResult=0;$script:eventSuffixes=@('.exe','.dll','.vbs','.msi','.appx');$script:taskState='Ready';$script:upperEvents=$false
+Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx')
 Check ($script:registered -eq $script:removed) 'Successful probe task cleanup'
-$script:upperEvents=$true;Invoke-GManagerEnforcementProbe $config $script:nonce;$script:upperEvents=$false
+$script:upperEvents=$true;Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx');$script:upperEvents=$false
 foreach($result in @(1260,2,1)){
-    $script:probeResult=$result;Reject {Invoke-GManagerEnforcementProbe $config $script:nonce} 'A task start failure is not proof of enforcement'
+    $script:probeResult=$result;Reject {Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx')} 'A task start failure is not proof of enforcement'
     Check ($script:registered -eq $script:removed) 'Failed probe task cleanup'
 }
 $script:probeResult=267009;$script:taskState='Running'
-Reject {Invoke-GManagerEnforcementProbe $config $script:nonce -TimeoutSeconds 0} 'Hung probe times out and fails closed'
+Reject {Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx') -TimeoutSeconds 0} 'Hung probe times out and fails closed'
 $script:taskState='Ready'
 $script:probeResult=0;$script:eventSuffixes=@('.exe')
-Reject {Invoke-GManagerEnforcementProbe $config $script:nonce} 'Missing DLL block event must fail'
+Reject {Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx')} 'Missing DLL block event must fail'
 
 # Exercise the real deployment journal/filesystem implementation in a private temp tree.
 . (Join-Path $client 'packaging\client-management.ps1')

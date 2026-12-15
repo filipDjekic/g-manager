@@ -19,6 +19,7 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     bool? appliedActive;
     bool enforcementVerified;
     public bool EnforcementVerified => !environment.Development && enforcementVerified;
+    public bool LockedVerified { get { lock(osSync) return EnforcementVerified && !active && appliedActive == false; } }
     public bool CheckApplicationIdentity()
     {
         if(environment.Development || !enforcementVerified) return true;
@@ -95,6 +96,7 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         lock(osSync)
         {
             lock(sync) { if(active == value && appliedActive == value) return; }
+            if(value && File.Exists(Path.Combine(environment.StateDirectory,"startup-review.json"))) throw new InvalidOperationException("Potrebna je provera promena pri prijavi igrača.");
             if(value) { PolicyApplication[] applications; lock(sync) applications=allowed.Values.ToArray(); foreach(var app in applications) Validate(app); }
             lock(sync) active=value;
             try { ApplyOsPolicy(CancellationToken.None).GetAwaiter().GetResult(); }
@@ -120,14 +122,36 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         if(!active || appliedActive != true) throw new UnauthorizedAccessException("Windows policy has not authorized this session");
         lock(sync) return allowed.Values.Where(x => x.AutoStart).OrderBy(x => x.LaunchOrder).Select(x => { Validate(x); return new ClientLaunch(x.ExecutablePath,x.Arguments); }).ToList();
     }
+    static HashSet<string> LockedExecutables()
+    {
+        string shell = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","shell","GManager.Client.Shell.exe"));
+        string[] essentials = ["LogonUI.exe","userinit.exe","winlogon.exe","dwm.exe","fontdrvhost.exe","ctfmon.exe","RuntimeBroker.exe","sihost.exe","taskhostw.exe"];
+        return essentials.Select(name=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32",name)).Append(shell).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public void VerifyDesktopClosed()
+    {
+        if (!LockedVerified) throw new InvalidOperationException("Zaključana politika nije potvrđena.");
+        var allowed = LockedExecutables();
+        foreach (int pid in WindowsProcessOwner.PlayerProcesses(environment.PlayerSid!))
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (!allowed.Contains(process.MainModule?.FileName ?? "") && !process.HasExited)
+                    throw new InvalidOperationException("Proces iz administratorske sesije je još aktivan.");
+            }
+            catch (ArgumentException) { /* Process exited after enumeration. */ }
+            catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("Identitet preostalog procesa nije potvrđen.", ex); }
+        }
+    }
+
     public void StopCustomerProcesses()
     {
         if (environment.Development) return;
         // Includes processes left behind by a previous Service instance; never targets another account.
-        string shell = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","shell","GManager.Client.Shell.exe"));
+        var essentialPaths = LockedExecutables();
         string probe = Path.Combine(AppContext.BaseDirectory,"GManager.Client.Service.exe");
-        string[] essentials = ["LogonUI.exe","userinit.exe","winlogon.exe","dwm.exe","fontdrvhost.exe","ctfmon.exe","RuntimeBroker.exe","sihost.exe","taskhostw.exe"];
-        var essentialPaths=essentials.Select(name=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32",name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach(var process in Process.GetProcesses())
         {
             using(process)
@@ -137,7 +161,7 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
                     if (!WindowsProcessOwner.IsPlayer(process, environment.PlayerSid!)) continue;
                     string? executable=process.MainModule?.FileName;
                     if(process.SessionId==0 && string.Equals(executable,probe,StringComparison.OrdinalIgnoreCase)) continue;
-                    if (string.Equals(executable,shell,StringComparison.OrdinalIgnoreCase) || executable is not null && essentialPaths.Contains(executable)) continue;
+                    if (executable is not null && essentialPaths.Contains(executable)) continue;
                     process.Kill();
                     if(!process.WaitForExit(3000)) throw new InvalidOperationException("Customer process could not be stopped");
                 }
@@ -159,19 +183,34 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         ProtectedIdentityStore.AtomicWrite(Path.Combine(environment.StateDirectory,"trusted-applications.json"),JsonSerializer.SerializeToUtf8Bytes(trustedPaths));
         bool requireProbe=!enforcementVerified;
         enforcementVerified=false;
-        var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
-        foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-File",Path.Combine(AppContext.BaseDirectory,"apply-policy.ps1"),"-Action","Apply","-StateDirectory",environment.StateDirectory}) info.ArgumentList.Add(arg);
-        if(requireProbe) info.ArgumentList.Add("-VerifyEnforcement");
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Policy process could not start");
         ct.ThrowIfCancellationRequested();
-        if(!process.WaitForExit(240000)) { process.Kill(); appliedActive=null; throw new InvalidOperationException("Windows policy timed out"); }
-        if(process.ExitCode != 0) { appliedActive=null; throw new InvalidOperationException("G-Manager Windows politika nije primenjena; koristite administratorski recovery."); }
+        RunPolicy("Apply",requireProbe);
         using var verification=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(environment.StateDirectory,"enforcement-verification.json")));
         enforcementVerified=verification.RootElement.GetProperty("verified").GetBoolean();
         if(!enforcementVerified) throw new InvalidOperationException("Windows enforcement has not been verified");
         appliedActive=active;
         return Task.CompletedTask;
         }
+    }
+    internal void ReleaseDesktop()
+    {
+        lock(osSync)
+        {
+            if(environment.Development || !enforcementVerified || active)
+                throw new InvalidOperationException("Zaključana zaštita nije potvrđena.");
+            appliedActive=null;
+            enforcementVerified=false;
+            RunPolicy("Desktop",false);
+        }
+    }
+    void RunPolicy(string action, bool verify)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
+        foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-File",Path.Combine(AppContext.BaseDirectory,"apply-policy.ps1"),"-Action",action,"-StateDirectory",environment.StateDirectory}) info.ArgumentList.Add(arg);
+        if(verify) info.ArgumentList.Add("-VerifyEnforcement");
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Policy process could not start");
+        if(!process.WaitForExit(240000)) { process.Kill(true); appliedActive=null; throw new InvalidOperationException("Windows policy timed out"); }
+        if(process.ExitCode != 0) { appliedActive=null; throw new InvalidOperationException("G-Manager Windows politika nije primenjena; koristite administratorski recovery."); }
     }
     void Validate(PolicyApplication app)
     {

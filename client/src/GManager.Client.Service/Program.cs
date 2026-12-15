@@ -1,6 +1,25 @@
 ﻿using GManager.Client.Protocol;
 using GManager.Client.Service;
 
+if (args.FirstOrDefault() == "--applocker-csp")
+{
+    Environment.ExitCode = CspPolicyTransaction.Run(args);
+    return;
+}
+
+if (args is ["--startup-digest", var playerSid])
+{
+    try { Console.WriteLine(AdministrativeWindowsSession.StartupDigest(playerSid)); }
+    catch { Console.Error.WriteLine("Provera sadržaja korisničkog Startup direktorijuma nije uspela."); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.FirstOrDefault() == "--authorize-probe")
+{
+    Environment.ExitCode = WindowsEnforcementProbe.AuthorizeScriptHost(args);
+    return;
+}
+
 if (args.FirstOrDefault() == "--enforcement-probe")
 {
     Environment.ExitCode = WindowsEnforcementProbe.Run(args);
@@ -63,6 +82,9 @@ if (args.Contains("--development-public-key", StringComparer.OrdinalIgnoreCase))
 var environment = ClientEnvironment.Load(args, out var settings);
 if (args is ["--restore-administrative-desktop"])
 {
+    var policy = new StationPolicyEnforcer(settings, new ProtectedIdentityStore(environment), environment);
+    policy.ReapplyLocked();
+    policy.StopCustomerProcesses();
     new AdministrativeWindowsSession(environment).Close();
     return;
 }

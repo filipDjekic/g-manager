@@ -151,7 +151,31 @@ function Start-ClientService {
 }
 function Invoke-Policy([string]$Action) {
     $scriptPath=Join-Path $script:ClientState 'recovery\apply-policy.ps1'
-    Invoke-Native $script:PowerShell @('-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',$scriptPath,'-Action',$Action,'-StateDirectory',$script:ClientState,'-VerifyEnforcement')
+    if($Action -notin @('Apply','Remove','Suspend')){throw 'Nepoznata operacija politike.'}
+    if([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem){
+        Invoke-Native $script:PowerShell @('-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',$scriptPath,'-Action',$Action,'-StateDirectory',$script:ClientState,'-VerifyEnforcement')
+        return
+    }
+    $task='GManagerClientPolicy-'+[guid]::NewGuid().ToString('N')
+    $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "{0}" -Action {1} -StateDirectory "{2}" -VerifyEnforcement' -f $scriptPath,$Action,$script:ClientState
+    $job=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
+    $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $task -Action $job -User SYSTEM -RunLevel Highest -Settings $settings|Out-Null
+    try{
+        $start=(Get-Date).AddSeconds(-1)
+        Start-ScheduledTask -TaskName $task
+        $limit=[DateTime]::UtcNow.AddMinutes(12)
+        do{
+            Start-Sleep -Milliseconds 300
+            $info=Get-ScheduledTaskInfo -TaskName $task
+            if($info.LastRunTime -ge $start -and (Get-ScheduledTask -TaskName $task).State -eq 'Ready'){
+                if($info.LastTaskResult -eq 0){return}
+                $proof=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'enforcement-verification.json') -Raw -ErrorAction SilentlyContinue|ConvertFrom-Json
+                throw "SYSTEM provera nije uspela ($($info.LastTaskResult)). $($proof | Select-Object -ExpandProperty reason -ErrorAction SilentlyContinue)"
+            }
+        }while([DateTime]::UtcNow -lt $limit)
+        throw 'Isteklo je vreme za SYSTEM operaciju politike.'
+    }finally{Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}
 }
 function Get-Maintenance {
     $path=Join-Path $script:ClientState 'maintenance.json'
@@ -246,7 +270,13 @@ function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery
     Remove-ClientTree $candidate;Remove-ClientTree $previous
     New-ProtectedDirectory $candidate -Readable
     Copy-Item -Path (Join-Path $PackageDirectory '*') -Destination $candidate -Recurse -Force
-    [void](Assert-Package $candidate $Config.Package.SigningSubject $Config.Package.SigningThumbprint)
+    $packageManifest=Assert-Package $candidate $Config.Package.SigningSubject $Config.Package.SigningThumbprint
+    $ownershipPath=Join-Path $script:ClientState 'policy-journal.json'
+    if(Test-Path -LiteralPath $ownershipPath){
+        $ownership=Get-Content -Encoding UTF8 -LiteralPath $ownershipPath -Raw|ConvertFrom-Json
+        if($ownership.PSObject.Properties.Name -contains 'provider' -and $ownership.provider -eq 'CSP' -and
+            ($packageManifest.PSObject.Properties.Name -notcontains 'policyProviders' -or 'CSP' -notin $packageManifest.policyProviders)){throw 'Izabrani paket ne može da oporavi instaliranu CSP politiku.'}
+    }
     $tasks=@{}
     foreach($name in @('GManagerClientShell','GManagerClientUpdate')){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){$tasks[$name]=Export-ScheduledTask -TaskName $name}}
     $journal=@{phase='Prepared';hadInstallation=(Test-Path -LiteralPath $script:ClientRoot);previousConfig=$null;tasks=$tasks}

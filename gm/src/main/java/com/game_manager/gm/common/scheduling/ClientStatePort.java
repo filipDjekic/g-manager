@@ -11,7 +11,12 @@ import java.util.UUID;
 public interface ClientStatePort {
     record State(UUID sessionId, String status, Instant lastLockAckAt) {}
     record Heartbeat(String clientVersion, Instant lastSeenAt, String installationStatus,
-            String updateStatus, Boolean maintenanceActive, String clientErrorCode) {}
+            String updateStatus, Boolean maintenanceActive, String clientErrorCode, WindowsDiagnostics windows) {
+        public Heartbeat(String clientVersion, Instant lastSeenAt, String installationStatus, String updateStatus,
+                Boolean maintenanceActive, String clientErrorCode) {
+            this(clientVersion,lastSeenAt,installationStatus,updateStatus,maintenanceActive,clientErrorCode,null);
+        }
+    }
     record History(Instant occurredAt, String action, String resultingStatus, Long commandSequence, String details) {}
     Map<UUID, State> states(Collection<UUID> stationIds);
     Optional<Heartbeat> heartbeat(UUID stationId);

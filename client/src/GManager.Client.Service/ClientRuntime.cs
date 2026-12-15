@@ -13,6 +13,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     public ClientViewState State { get; private set; } = ClientViewState.Locked();
     // UI telemetry only. Never used for lease validity, authorization or Windows enforcement.
     int serverConnection;
+    (int Pid,long StartTicks) gamingShell;
     public bool? ServerConnected => Volatile.Read(ref serverConnection) switch { 1 => true, -1 => false, _ => null };
     void ObserveServerConnection(bool connected) => Volatile.Write(ref serverConnection, connected ? 1 : -1);
     public StoredIdentity? Identity { get; private set; } = store.Load();
@@ -40,7 +41,8 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
                 // Never trust the unsigned projection in a persisted snapshot.
                 cryptographicPhase=CryptographicFailurePhase.SessionLeaseVerification;
                 var verified = leases.Verify(recovery.Envelope,Identity.StationId);
-                recovery = recovery with { Lease=verified,LocallyLocked=true };
+                recovery = recovery with { Lease=verified,LocallyLocked=true,
+                    BlockedSessionId=!environment.Development && verified.Directive=="ACTIVE" ? verified.SessionId : recovery.BlockedSessionId };
                 trusted = new(recovery.TrustedUtcFloor,timeProvider);
             }
             var cachedPolicy = store.LoadPolicy<SignedStationPolicy>();
@@ -66,6 +68,9 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     }
     void TickCore()
     {
+        if (!environment.Development && gamingShell.Pid > 0 && !locallyLocked &&
+            (ServerConnected == false || !ShellIsAlive(gamingShell)))
+            LockLocal("Izgubljena je veza sa serverom ili Shell više nije aktivan.");
         bool enabled=false;
         if(!environment.Development && File.Exists(MaintenancePath))
         {
@@ -230,6 +235,9 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
         {
             await gate.WaitAsync(ct);
             try {
+                if(request.Type=="prepare-update" && (desktopOpen || administrativeRecoveryRequired ||
+                    recovery?.Lease.AdministrativeAccess is { Status: "ACTIVE" or "ASSIGNED" }))
+                    return new(false,"Administratorski pristup mora biti završen pre ažuriranja.",State);
                 if(request.Type=="prepare-update" && !maintenance && recovery is not null && !LeaseDeadlinePolicy.MustLock(recovery.Lease,trusted.Now())) return new(false,"Aktivna gaming sesija mora biti završena pre ažuriranja.",State);
                 if(request.Type=="prepare-update" && !environment.Development) {
                     if(Identity is null)return new(false,"Stanica nije registrovana.",State);
@@ -313,6 +321,8 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
                 lock(stateSync)
                 {
                     if(result.SessionId!=lease.SessionId || commandGap || recovery.AppliedSequence<lease.CommandCursor || recovery.BlockedSessionId==lease.SessionId || trusted.Now()>=result.EndsAt || LeaseDeadlinePolicy.MustLock(lease,trusted.Now()) || maintenance) return new(false,"Sesija više nije aktivna.",State);
+                    if(!environment.Development && shell.Pid <= 0) return new(false,"Identitet Shell-a nije potvrđen.",State);
+                    gamingShell=shell;
                     policy.SetSessionActive(true);
                     if(LeaseDeadlinePolicy.MustLock(lease,trusted.Now())) { locallyLocked=false; LockLocal("Login deadline"); return new(false,"Sesija je istekla.",State); }
                     locallyLocked=false; recovery=recovery with { LocallyLocked=false };
@@ -414,8 +424,10 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     }
     async Task AckPendingLock(CancellationToken ct)
     {
-        if(environment.Development || maintenance || !policy.EnforcementVerified || recovery?.PendingLockSequence is not long sequence || recovery.PendingLockSessionId is not Guid sessionId || !recovery.LocallyLocked) return;
+        if(environment.Development || maintenance || desktopOpen || administrativeRecoveryRequired || !policy.LockedVerified || recovery?.PendingLockSequence is not long sequence || recovery.PendingLockSessionId is not Guid sessionId || !recovery.LocallyLocked) return;
         if(recovery.Lease.Directive=="ACTIVE" && recovery.Lease.SessionId!=sessionId) { lock(stateSync) recovery=recovery with { PendingLockSequence=null,PendingLockSessionId=null }; return; }
+        policy.ReapplyLocked();
+        if (!policy.LockedVerified) return;
         await protocol.LockAckAsync(token!,sessionId,sequence,recovery.Lease.LeaseId,"Client locally locked",ct);
         lock(stateSync) recovery=recovery with { PendingLockSequence=null,PendingLockSessionId=null };
     }
@@ -455,6 +467,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
         policy.SetSessionActive(false);
         policy.StopCustomerProcesses(); // Close a process that raced the policy transition.
         if(State.Mode!=ClientMode.Locked) events.Write("LOCAL_LOCK",reason);
+        gamingShell=default;
         bool customerWasActive=State.Mode==ClientMode.Active;
         Guid? endedSession=State.SessionId;
         State=ClientViewState.Locked("Zaključano · "+reason);
@@ -484,7 +497,47 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     }
     Heartbeat Heartbeat()=>new(environment.Version,maintenance?"MAINTENANCE":State.Mode==ClientMode.Active?"SESSION_ACTIVE":"LOCKED",recovery?.AppliedSequence??0,
         environment.Development?DevelopmentEnforcementStatus():maintenance || administrativeRecoveryRequired || !policy.EnforcementVerified?"UNKNOWN":State.Mode==ClientMode.Active?"UNLOCKED":"LOCKED",recovery?.Lease.SessionId,recovery?.Lease.LeaseId,policy.CurrentVersion,
-        environment.Development?"DEVELOPMENT":"INSTALLED",UpdateStatus(),maintenance,ErrorCode,UpdateRequestId(),environment.Development?null:administrativeRuntimeId);
+        environment.Development?"DEVELOPMENT":"INSTALLED",UpdateStatus(),maintenance,ErrorCode,UpdateRequestId(),administrativeRuntimeId,WindowsStatus());
+    WindowsDiagnostics WindowsStatus()
+    {
+        var os = Environment.OSVersion.Version;
+        var architecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString();
+        if (environment.Development)
+            return new(os.ToString(), null, architecture, os.Build, null, null, "SIMULATED", "SIMULATED", null);
+        try
+        {
+            using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(environment.StateDirectory, "windows-capabilities.json")));
+            var root = json.RootElement;
+            string? Field(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            var missing = new List<string>();
+            foreach (string name in new[] { "MissingCommands", "MissingLogs" })
+                if (root.TryGetProperty(name, out var items) && items.ValueKind == JsonValueKind.Array)
+                    missing.AddRange(items.EnumerateArray().Select(x => x.GetString() ?? ""));
+            if (root.TryGetProperty("ApplicationIdentityAvailable", out var appId) && appId.ValueKind == JsonValueKind.False)
+                missing.Add("AppIDSvc");
+            bool verified = !maintenance && !desktopOpen && !administrativeRecoveryRequired && policy.EnforcementVerified
+                && root.TryGetProperty("EnforcementVerified", out var proof) && proof.ValueKind == JsonValueKind.True;
+            var reason = string.Join(", ", missing);
+            if (!verified && !desktopOpen && reason.Length == 0)
+            {
+                var path = Path.Combine(environment.StateDirectory, "enforcement-verification.json");
+                if (File.Exists(path))
+                {
+                    using var result = JsonDocument.Parse(File.ReadAllBytes(path));
+                    if (result.RootElement.TryGetProperty("reason", out var failure)) reason = failure.GetString() ?? "";
+                }
+            }
+            return new(Field("WindowsVersion") ?? os.ToString(), Field("Edition"), architecture, os.Build,
+                root.TryGetProperty("Revision", out var revision) && revision.TryGetInt32(out int n) ? n : null,
+                Field("SelectedProvider"), desktopOpen ? "DESKTOP" : verified ? "VERIFIED" : "UNVERIFIED",
+                administrativeRecoveryRequired ? "REQUIRED" : Field("RecoveryStatus") ?? "UNVERIFIED",
+                reason.Length == 0 ? ErrorCode : reason[..Math.Min(500, reason.Length)]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            return new(os.ToString(), null, architecture, os.Build, null, null, "UNVERIFIED", "UNVERIFIED", "Dijagnostika Windows zaštite nije dostupna.");
+        }
+    }
     void PersistUpdateDirective(ClientUpdateDirective? value)
     {
         if(value is not null && (value.Id==Guid.Empty || !Version.TryParse(value.Version,out _) || value.NotBefore>=value.ExpiresAt))

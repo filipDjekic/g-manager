@@ -1,45 +1,32 @@
-# Windows Client: Home/Pro acceptance
+# Windows 10 i Windows 11 — fizički prijem klijenta
 
-Status ove promene: implementacija i izolovane automatizovane provere postoje; fizički Home/Pro enforcement, potpisani release i gaming acceptance **nisu potvrđeni**.
+Sva polja matrice imaju status **NOT VERIFIED**. Izolovani testovi koriste memorijski WMI store, zamene za Windows komande i testni backend. Za promenu statusa evidentirajte izdanje, build i reviziju, arhitekturu, verziju potpisanog paketa, izabrani provider, datume, događaje i rezultate oporavka.
 
-## Zahtevi i granica podrške
+| Izdanje | Windows 10 x64 | Windows 10 ARM64 | Windows 11 x64 | Windows 11 ARM64 |
+|---|---|---|---|---|
+| Home / Core | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| Pro | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| Enterprise | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| Education | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| Enterprise LTSC | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| N / KN dostupne varijante svakog izdanja | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 
-Primarni cilj je Windows 10 22H2, build 19045, Home/Pro. Minimalni OS prag ostaje Windows 10 2004 / 19041; Enterprise/Education i postojeća Windows 11 izdanja koriste isti postupak. Microsoft navodi enforcement na svim izdanjima Windows 10 2004+ uz KB5024351 i na Windows 11: [zahtevi za AppLocker](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/applocker/requirements-to-use-applocker). Kumulativni update može zameniti KB; installer zato ne koristi naziv izdanja ili `Get-HotFix` kao dokaz.
+N/KN i LTSC testirajte na mediju koji Microsoft stvarno isporučuje za kombinaciju izdanja i arhitekture. x86 je dodatni kandidat samo na Windows 10. Self-contained izdanje i nativna libsodium zavisnost imaju win-x86 varijantu; zahtevaju se nativni Windows PowerShell 5.1, sve potrebne komande i iste funkcionalne probe. x86 je **NOT VERIFIED**.
 
-Obavezne lokalne mogućnosti:
+Donja granica za pokušaj na Windows 10 je 14393 (1607), uz Microsoftove uslove za odgovarajuće Enterprise/LTSC izdanje. Za Windows 11 je početni build 22000. Odvojeno evidentirajte Windows 10 Home 22H2/19045 bez AppLocker modula, LTSC 1607/1809/2021 i Windows 11 LTSC 2024. Dostupnost aktuelnog .NET 10 zavisi i od servisnog kanala i životnog ciklusa sistema. [Microsoftovi zahtevi za .NET na Windows-u](https://learn.microsoft.com/en-us/dotnet/core/install/windows) i [zahtevi za AppLocker](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/applocker/requirements-to-use-applocker).
 
-- 64-bitni Windows PowerShell 5.1 i odgovarajući `win-x64` / `win-arm64` paket; .NET runtime je self-contained.
-- Ugrađeni `Get-AppLockerPolicy`, `Set-AppLockerPolicy`, `Test-AppLockerPolicy`, `Get-AppLockerFileInformation`, LocalAccounts i ScheduledTasks cmdlet-i.
-- Čitljiva lokalna i efektivna AppLocker politika; stvarno sprovođenje Exe/Dll i aktivne Exe/Script/Msi/Dll/Appx kolekcije. GPO/MDM/WDAC konflikti ne smeju onemogućiti Shell ili oslabiti enforcement.
-- AppIDSvc koji može biti pokrenut i podešen na Automatic, uključen `Microsoft-Windows-AppLocker/EXE and DLL` log i korelisani 8004 block događaji.
-- Omogućen zaseban lokalni standardni nalog igrača, bez Administrators SID-a u tokenu, i zaseban administrator. Task Scheduler mora dozvoljavati S4U batch logon tog standardnog naloga; lozinka se ne čuva u Client-u.
-- Validan potpisani paket, pouzdani signing/policy javni ključevi, normalna TLS validacija i zaštićene lokalne putanje aplikacija/DLL-ova.
+## Izbor i granice providera
 
-Sistem bez obaveznih komponenti se odbija, uključujući Home sa AppIDSvc ali bez AppLocker PowerShell modula. Nema implementiranog ekvivalentnog SRP/Registry/WDAC fallback-a. Kopiranje Enterprise DLL-ova ili isključivanje TLS/potpisnih provera nije podržan postupak.
+Na novoj instalaciji pet dostupnih WMI klasa predlaže CSP. LocalSystem upisuje XML pet kolekcija u grupu sa nasumičnim identifikatorom. Provider proverava svaku kolekciju čitanjem i ima poseban dnevnik za prekinut upis. Ako inicijalni pokušaj propadne, tek posle potvrđenog povratka instalacija može probati raspoloživi PowerShell provider sa istim proverama. Postojeća instalacija i oporavak koriste provider iz dnevnika. PowerShell modulu su potrebni čitanje lokalne i efektivne politike, postavljanje politike i test odluke.
 
-Read-only provera razvojnog računara tokom ove izmene: Windows 10 Home (`Core`), 19045.7807, AppIDSvc prisutan, AppLocker EXE/DLL log dostupan; sva četiri AppLocker cmdlet-a nedostaju. Ova konkretna konfiguracija **ne prolazi** compatibility gate. Na tom računaru nije primenjivana Windows politika niti pokretana instalacija.
+Microsoft navodi Pro, Enterprise, Education i IoT za odgovarajuće CSP čvorove. Primena preko WMI Bridge-a na konkretnom samostalnom računaru zahteva stvarnu proveru. Microsoft za čvorove Policy navodi automatsko ponašanje pri restartu. Zabeležite svaki zahtev za restart i promenu boot vremena tokom više prelaza. Konfiguracija koja za gaming ili desktop prelaz zahteva restart ne ispunjava uslove prijema. [AppLocker CSP](https://learn.microsoft.com/en-us/windows/client-management/mdm/applocker-csp) i [WMI Bridge EXE kolekcija](https://learn.microsoft.com/en-us/windows/win32/dmwmibridgeprov/mdm-applocker-applicationlaunchrestrictions01-exe03).
 
-## Matrica dokaza
+## Postupak na izolovanom sistemu
 
-Za svaki red sačuvati tačan build/UBR, izdanje, arhitekturu, Client verziju/potpis, datum, konfiguraciju igara i rezultate koraka ispod.
-
-| Sistem | Izolovana capability/policy simulacija | Stvarna instalacija, enforcement i igre |
-| --- | --- | --- |
-| Windows 10 Home / CoreSingleLanguage, 19045 | Pokrivena | Nije izvršeno; lokalni Home capability gate je odbijen |
-| Windows 10 Pro / Pro N, 19045 | Pokrivena | Nije izvršeno |
-| Windows 10 Enterprise / Education, 19045 | Pokrivena | Nije izvršeno |
-| Windows 10 Enterprise/LTSC, 19041+ | Pokrivena | Nije izvršeno |
-| Windows 11 Home / Pro / Enterprise / Education | Pokriveni capability uslovi | Nije izvršeno |
-| Nedostajuće komponente, AuditOnly, izmenjena/odsutna efektivna pravila | Negativni testovi prolaze | Negativni VM acceptance obavezan |
-
-`dotnet test client/GManager.Client.slnx -c Release` uključuje PowerShell suite bez Pester zavisnosti. Samostalno: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File client/tests/windows-enforcement.Tests.ps1`. Windows API-ji su u testovima mockovani; testovi pišu samo u privatne privremene direktorijume. Ovo ne potvrđuje kernel enforcement, Appx aktivaciju, NTFS na gaming instalaciji ili fizički LOCK_ACK.
-
-## Fizički postupak na namenskoj stanici
-
-1. Napraviti VM snapshot / backup stanice, zasebne admin/player naloge i validan backend profil sa konkretnim launcherom, igrom i helperima. Sačuvati originalnu lokalnu AppLocker politiku i AppIDSvc startup. Dodati sopstveno bezazleno pravilo drugog vlasnika da bi se proverilo očuvanje tuđih politika. Ne koristiti produkcionog igrača za ove probe.
-2. Napraviti novi potpisani ZIP kroz `client/packaging/publish.ps1`; proveriti Authenticode i CMS/file manifest. Raspakovati i pokrenuti `GManager-Setup.cmd` kao administrator. Uneti odobrene javne ključeve/server i jednokratni enrollment token. Pogrešan TLS chain, signer, hash, token ili policy ključ moraju biti odbijeni; bez prebacivanja na HTTP ili preskakanja validacije.
-3. Sistem sa nedostajućim cmdlet-om/AppIDSvc-om, onemogućenim event log-om, zabranjenim S4U logon-om ili efektivnim AuditOnly pravilima mora prijaviti konkretnu grešku. Enrollment ne sme početi kada preflight nije prošao. Greška posle binary/policy write-a mora ostaviti rollback/recovery journal, bez `INSTALL_COMPLETE`.
-4. Na sposobnom sistemu installer mora završiti stvarnu S4U probu. U `enforcement-verification.json` zahtevati `verified=true`, odgovarajući boot/SID/build/verziju; u AppLocker log-u proveriti dva 8004 događaja za isti probe nonce i player SID, jedan EXE i jedan DLL. Task start error, file-not-found i AuditOnly događaji 8003 nisu uspeh. Privremeni probe task/fajlovi i EXE izuzeci moraju nestati; `Test-AppLockerPolicy` za Service EXE i `whoami.exe` pod player SID-om mora biti Denied.
+1. Sačuvajte VM snapshot ili punu rezervnu kopiju i izvezite vlastite i nezavisne politike. Pripremite standardni nalog igrača, postojeću administratorsku autorizaciju i aktivan nalog za proveru očuvanog pristupa.
+2. Proverite Authenticode, otisak sertifikata, CMS manifest i SHA-256 novog paketa. Zabeležite AppIDSvc, lokalna i domenska pravila, MDM, dostupnost potrebnih Windows komandi, status AppLocker i Task Scheduler dnevnika i boot vreme.
+3. Na izdvojenom sistemu bez klijenta iz potpisanog paketa pokrenite **Test-CspCompatibility.ps1 -PlayerAccount Igrac -SigningThumbprint $otisak** uz odobrenje administratora. Rezultat je **%ProgramData%/GManager/CspProbe/probe-result.json**. Proverite i uspešnu primenu i rollback. Ako dođe do prekida, pokrenite isti potpisani alat sa **-Rollback** i uporedite sve nezavisne politike sa izvozom.
+4. Pokrenite Setup. U potpisanim binarnim datotekama i lokalnom dokazu proverite dozvoljeni EXE/DLL, zabranu EXE/DLL, VBS, MSI, Appx i interpretera, tačan SID, vreme i događaje 8004, 8007 i 8022. Proverite i pozitivan rezultat za drugi nalog i uklanjanje privremenog domaćina skripte. Svaki neodređen ishod blokira prijem.
 5. Restartovati Windows. Proveriti Automatic LocalSystem Service, recovery task i Shell task pri player logon-u, sa Limited principal-om. Pre gaming prijave igrač ne sme pokrenuti igru, Explorer, Task Manager, CMD, Windows PowerShell, `pwsh`, WSH, `mshta`, `rundll32`, `msiexec` ili Store/Calculator packaged app. Ponoviti dostupne x86 i x64 hostove. Kopirani/renamovani EXE u Downloads, USB, temp ili drugom user-writable direktorijumu mora biti blokiran; isto važi za `.cmd`, `.ps1`, `.vbs`, `.js`, `.msi` i DLL payload.
 6. Otvoriti sesiju kroz postojeći staff/backend tok i prijaviti kupca u Shell. Proveriti countdown, dozvoljeni launcher, konkretnu igru, helper i anti-cheat. Drugi launcher child, preuzeti EXE i neodobren DLL moraju ostati blokirani. Writable/reparse/UNC/ADS putanja ili pogrešan hash/publisher moraju odbiti konfiguraciju/prijavu. Launcher nije opšta dozvola svim njegovim igrama.
 7. Produžiti sesiju, zatim sačekati istek: igre/helpers se zaustavljaju, preostalo vreme postaje nula, OS izvršavanje se blokira i fizički LOCK_ACK odlazi tek posle uspešne politike. Prekinuti backend mrežu kraće i duže od potpisanog grace-a; session end uvek mora imati prednost. Restartovati backend i proveriti cursor/pending ACK usaglašavanje. Pomeranje sata unazad ne sme produžiti lease.
@@ -48,30 +35,12 @@ Za svaki red sačuvati tačan build/UBR, izdanje, arhitekturu, Client verziju/po
 10. Testirati Update Client sa potpisanim novijim paketom i odlaganje tokom aktivne sesije. Simulirati grešku health-a i prekid napajanja pre/posle zamene `candidate/previous` i oba policy write-a. Prethodni fajlovi i konfiguracija moraju biti vraćeni, identitet očuvan, a oporavljena stanica zaključana. Testirati `repair -Recovery` bez backenda.
 11. Uninstall bez purge-a mora ukloniti samo G-Manager pravila, task-ove, fajlove i evidentirane trust/startup izmene; tuđe lokalno pravilo i GPO/MDM moraju ostati. Uporediti rule GUID-eve i collection modes sa baseline-om. Ako zaštićeni AppIDSvc odbije SCM promenu, zahtevati journal `serviceRestoreNeedsReboot=true`, odgovarajuću poruku i proveriti originalni startup posle reboot-a; ne zaustavljati ga prisilno. Reinstall mora koristiti isti `identity.dpapi`. Zasebno testirati potvrđeni purge i novi enrollment. Izmena owned pravila od drugog administratora mora izazvati konflikt, bez brisanja te izmene.
 
-## Poznata ograničenja
+## Administratorska prijava, simulacija i ponovno zaključavanje
 
-Home/Pro bez neophodne policy infrastrukture ne mogu pouzdano raditi sa ovom implementacijom i instalacija se prekida. Uspešan build ili naziv Windows izdanja ne menjaju taj rezultat. Nisu implementirani TPM identity store, WDAC adapter ili zamena za odsutan AppLocker modul.
+- Dodelite stanicu kroz web, prijavite se G-Manager administratorskim nalogom u istom Shell-u, otvorite dashboard i zatim desktop. Proverite Explorer, Start, Task Manager, terminale i aplikacije u okviru standardnih Windows prava. Potvrdite isti Windows SID i odsustvo obračuna gaming minuta.
+- Završite pristup, zatim ponovite sa istekom, opozivom, gubitkom mreže i prekidom servisa. Pre fizičkog LOCK_ACK proverite novu zabranu, preostale procese i potpisanu dozvolu. Na namenskoj stanici dodajte bezazlenu Startup stavku ili korisnički zakazani zadatak. Potvrdite blokadu narednog gaming pristupa i sačuvane podatke za pregled.
+- U razvojnom režimu proverite istu dodelu, prijavu, dashboard, opoziv i istek. Očekujte simulirani status u web prikazu i završetak bez fizičkog LOCK_ACK. Posebno proverite da razvojni poziv za završetak ne može da završi produkcioni pristup.
 
-Protokol autorizuje konkretne EXE fajlove; ne podržava player Appx igre niti proizvoljne skripte, MSI instalere ili opšte command/runtime hostove kao igre. Takvi hostovi se odbijaju i kada imaju validan potpis. Game direktorijumi/DLL zavisnosti moraju biti zaštićeni od player upisa; potrebne dodatne DLL lokacije, launcher update-i i anti-cheat ponašanje zahtevaju ovaj acceptance postupak. Lokalni administrator ostaje izvan player granice zaštite.
+## Prijem
 
-Home/Pro podršku označiti potvrđenom tek posle uspešnog potpisanog izdanja i svih fizičkih koraka na konkretnom ciljnom izdanju/build-u.
-
-Microsoft posebno opisuje zaštitu AppIDSvc servisa i ograničenje vraćanja na Manual preko `sc.exe`: [Application Identity konfiguracija](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/applocker/configure-the-application-identity-service). G-Manager pri uninstall-u može vratiti sopstvenu startup Registry vrednost za sledeći boot; to nije zamena za nedostajuću AppLocker policy infrastrukturu. Ovaj slučaj takođe zahteva fizičku proveru.
-
-## Fajlovi ove izmene
-
-| Oblast | Izmenjeni ili dodati fajlovi |
-| --- | --- |
-| Setup, release i upravljanje | `client/packaging/GManager-Setup.ps1`, `client/packaging/GManager-Management.ps1`, `client/packaging/client-management.ps1`, `client/packaging/gmanagerctl.ps1`, `client/packaging/publish.ps1`, `client/packaging/uninstall-service.ps1` |
-| Service i enforcement | `client/src/GManager.Client.Service/ClientRuntime.cs`, `StationPolicyEnforcer.cs`, `Program.cs`, `GManager.Client.Service.csproj`, `apply-policy.ps1`; novi `ApplicationExecutionPolicy.cs`, `WindowsEnforcementProbe.cs`, `windows-enforcement.ps1` u istom direktorijumu |
-| Testovi | `client/tests/GManager.Client.Tests/WindowsCompatibilityTests.cs`, `client/tests/windows-enforcement.Tests.ps1`, `client/tests/windows-policy-transaction.Tests.ps1` |
-| Dokumentacija | `docs/development/TESTING.md`, `docs/operations/WINDOWS_CLIENT.md`, `docs/operations/GAMING_CLIENT_PRODUCTION_ROLLOUT.md`, `docs/operations/WINDOWS_CLIENT_ACCEPTANCE.md` |
-
-`install-service.ps1` i `update-client.ps1` zadržavaju postojeće entry point-e i koriste izmenjeni zajednički deployment/health/recovery mehanizam. WPF korisnički tok, backend API, TLS validacija, enrollment i postojeći DPAPI identiteti nisu menjani.
-## Fizička provera administratorske sesije
-
-- Izvršite dodelu, prijavu i opoziv na izolovanoj stanici sa potpisanim produkcionim paketom. Tokom aktivnog pristupa pokušajte da dodelite stanicu igraču i proverite da backend odbija dodelu.
-- Iz dashboarda otvorite Windows prijavu, izaberite namenski nalog i potvrdite da Windows zasebno traži njegove akreditive i UAC. Proverite da AppLocker i dalje blokira nedozvoljene aplikacije iz naloga igrača.
-- Ponovite odjavu, istek i opoziv dok je namenski desktop otvoren. Proverite odjavu namenskog naloga, njegov onemogućen status i povratak zaštićenog Shell-a na sledećoj prijavi igrača. Web sme da oslobodi stanicu tek posle potvrde klijenta.
-- Ponovite prekid mreže, ubijanje Service procesa i restart Windows-a dok je desktop otvoren. Proverite rok potpisane dozvole, izvršavanje recovery zadatka i odbijanje nastavka stare administratorske sesije.
-- Pokrenite dijagnostiku, proverite lokaciju support paketa i isprobajte restart, popravku i uspešno i neuspešno ažuriranje. Proverite potpis paketa, rollback i evidenciju u web i lokalnom operativnom dnevniku.
+Arhivirajte dokaze iz svih faza, uključujući stvarno pokretanje svake odobrene igre, rollback i ponovno zaključavanje. Potvrda se odnosi samo na testiranu kombinaciju. Za Windows 10 Home 19045 sa razvojnog laptopa potvrđeno je samo odsustvo modula prema priloženim podacima; fizički CSP je **NOT VERIFIED**.

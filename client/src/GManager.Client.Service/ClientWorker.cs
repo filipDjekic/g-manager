@@ -15,13 +15,17 @@ public sealed class ClientWorker(ClientRuntime runtime, ClientEnvironment enviro
     [DllImport("kernel32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);
 
-    static (int Pid, long StartTicks) InstalledShell(NamedPipeServerStream pipe)
+    (int Pid, long StartTicks) InstalledShell(NamedPipeServerStream pipe)
     {
         if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out uint pid) || pid == 0 || pid > int.MaxValue) return default;
         try
         {
             using var process = System.Diagnostics.Process.GetProcessById((int)pid);
-            string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","shell","GManager.Client.Shell.exe"));
+            var output = new DirectoryInfo(AppContext.BaseDirectory);
+            string path = environment.Development
+                ? Path.GetFullPath(Path.Combine(output.FullName, "..", "..", "..", "..", "GManager.Client.Shell",
+                    "bin", output.Parent!.Name, output.Name, "GManager.Client.Shell.exe"))
+                : Path.GetFullPath(Path.Combine(output.FullName, "..", "shell", "GManager.Client.Shell.exe"));
             return string.Equals(path,process.MainModule?.FileName,StringComparison.OrdinalIgnoreCase)
                 ? ((int)pid, process.StartTime.ToUniversalTime().Ticks) : default;
         }
@@ -77,8 +81,8 @@ public sealed class ClientWorker(ClientRuntime runtime, ClientEnvironment enviro
                         "Pregled narudžbina je dostupan u aktivnoj gaming sesiji.", ClientViewState.Locked())).AsMemory(),timeout.Token);
                     continue;
                 }
-                var shell = !admin && playerCaller && !environment.Development
-                    && request.Type is "status" or "administrative-login" or "administrative-operation" ? InstalledShell(pipe) : default;
+                var shell = !admin && playerCaller
+                    && request.Type is "status" or "login" or "administrative-login" or "administrative-operation" ? InstalledShell(pipe) : default;
                 var response=authorized ? await runtime.Handle(request,admin,timeout.Token,shell) : new LocalResponse(false,"Potrebna je administratorska autorizacija kroz UAC.",runtime.State);
                 response=response with { State=response.State with { ServerConnected=runtime.ServerConnected } };
                 if(request.Type=="status" && !playerCaller && !admin) response=response with { State=response.State with { CustomerName=null,SessionId=null,Heading=response.State.Mode==ClientMode.Active?"Aktivna gaming sesija":response.State.Heading } };

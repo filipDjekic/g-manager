@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using GManager.Client.Domain;
@@ -10,8 +10,6 @@ public partial class MainWindow
     string? administrativeResult;
     bool administrativePanelOpen;
 
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool LockWorkStation();
 
     async void Administrative_Click(object sender, RoutedEventArgs e)
     {
@@ -21,9 +19,9 @@ public partial class MainWindow
 
         string? confirmation = action switch
         {
-            AdministrativeAction.DESKTOP => "Windows će zaključati ovaj ekran. Na ekranu za prijavu izaberite drugog korisnika i prijavite se namenskim Windows nalogom za održavanje. Sačuvajte rad pre isteka dozvole.",
+            AdministrativeAction.DESKTOP => "Otvoriće se Windows radna površina pod standardnim nalogom igrača. Sačuvajte rad pre isteka dozvole.",
             AdministrativeAction.MAINTENANCE_START => "Aktivirati održavanje ove stanice?",
-            AdministrativeAction.MAINTENANCE_END => "Završiti održavanje i odjaviti namenski Windows nalog? Sačuvajte otvorene datoteke.",
+            AdministrativeAction.MAINTENANCE_END => "Završiti održavanje i odjaviti Windows sesiju igrača? Sačuvajte otvorene datoteke.",
             AdministrativeAction.RESTART => "Završiti administratorsku sesiju i ponovo pokrenuti Client?",
             AdministrativeAction.UPDATE => "Završiti administratorsku sesiju i instalirati odobreno izdanje?",
             AdministrativeAction.REPAIR => "Završiti administratorsku sesiju i pokrenuti popravku instalacije?",
@@ -48,8 +46,11 @@ public partial class MainWindow
             if (!response.Success || response.State.Mode != ClientMode.AdministrativeSession) return;
             if (action == AdministrativeAction.MINIMIZE) WindowState = WindowState.Minimized;
             if (action == AdministrativeAction.PANEL) { administrativePanelOpen = true; RenderAdministration(); }
-            if (action == AdministrativeAction.DESKTOP && !LockWorkStation())
-                AdministrativeNotice.Text = "Windows nije potvrdio prelaz. Koristite Ctrl+Alt+Del i Promeni korisnika ili završite održavanje.";
+            if (action == AdministrativeAction.DESKTOP)
+            {
+                using var explorer = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute=false });
+                WindowState=WindowState.Minimized;
+            }
         }
         catch
         {

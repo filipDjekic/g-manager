@@ -28,12 +28,12 @@ public class MachineClientStateAdapter implements ClientStatePort {
     @Override
     public Optional<Heartbeat> heartbeat(UUID stationId) {
         return heartbeats.findById(stationId).map(value -> new Heartbeat(value.getClientVersion(), value.getLastSeenAt(),
-                value.getInstallationStatus(), value.getUpdateStatus(), value.getMaintenanceActive(), value.getClientErrorCode()));
+                value.getInstallationStatus(), value.getUpdateStatus(), value.getMaintenanceActive(), value.getClientErrorCode(),value.getWindows()));
     }
     @Override public Map<UUID,Heartbeat> heartbeats(Collection<UUID> ids) {
         return ids.isEmpty()?Map.of():heartbeats.findAllById(ids).stream().collect(Collectors.toMap(
                 StationHeartbeat::getStationId,value->new Heartbeat(value.getClientVersion(),value.getLastSeenAt(),
-                        value.getInstallationStatus(),value.getUpdateStatus(),value.getMaintenanceActive(),value.getClientErrorCode())));
+                        value.getInstallationStatus(),value.getUpdateStatus(),value.getMaintenanceActive(),value.getClientErrorCode(),value.getWindows())));
     }
 
     @Override

@@ -22,6 +22,11 @@ try {
             $path=Join-Path $script:ClientState $name
             if(Test-Path -LiteralPath $path -ErrorAction SilentlyContinue){try{Get-Content -Encoding UTF8 -LiteralPath $path -Raw -ErrorAction Stop|Write-Output}catch{Write-Output 'Za enforcement dijagnostiku koristite zaseban administratorski nalog.'}}
         }
+        $ownership=Join-Path $script:ClientState 'policy-journal.json'
+        if(Test-Path -LiteralPath $ownership -ErrorAction SilentlyContinue){
+            Get-Content -Encoding UTF8 -LiteralPath $ownership -Raw|ConvertFrom-Json|Select-Object provider,group,phase,serviceRestoreNeedsReboot|Format-List
+        }
+        if(Test-Path -LiteralPath (Join-Path $script:ClientState 'startup-review.json') -ErrorAction SilentlyContinue){Write-Output 'Promenjene su korisničke postavke prijave. Potreban je pregled pre sledeće sesije.'}
         try{[void](Invoke-ClientPipe 'status');Write-Output 'Lokalna komunikacija: dostupna'}catch{Write-Output 'Lokalna komunikacija: nije dostupna'}
         return
     }
@@ -45,13 +50,14 @@ try {
             $stale=$true
             if(Test-Path -LiteralPath $healthPath){$health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json;$stale=[DateTimeOffset]::Parse($health.timestamp) -lt [DateTimeOffset]::UtcNow.AddSeconds(-30)}
             $desktopJournal=Join-Path $script:ClientState 'administrative-desktop.json'
-            if($config.Client.MaintenanceSid -and (Test-Path -LiteralPath $desktopJournal)){
+            if(Test-Path -LiteralPath $desktopJournal){
                 $expired=$true
                 try{$desktop=Get-Content -Encoding UTF8 -LiteralPath $desktopJournal -Raw|ConvertFrom-Json;$expired=[DateTimeOffset]::Parse($desktop.deadline) -le [DateTimeOffset]::UtcNow}catch{}
                 if($expired -or $stale -or (Get-Service GManagerClient).Status -ne 'Running'){
                     Stop-ClientService -Force
                     $runtime=Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe'
                     Assert-Signature $runtime $config.Package.SigningSubject $config.Package.SigningThumbprint
+                    Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
                     Invoke-Native $runtime @('--restore-administrative-desktop')
                     $stale=$true
                 }

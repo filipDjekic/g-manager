@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('win-x64','win-arm64')][string]$Runtime='win-x64',
+    [ValidateSet('win-x64','win-arm64','win-x86')][string]$Runtime='win-x64',
     [Parameter(Mandatory=$true)][string]$CertificateThumbprint,
     [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string]$Version,
     [string]$TimestampServer='http://timestamp.digicert.com'
@@ -18,7 +18,7 @@ try{
     $settings.Client.Version=$Version
     $settings.Client|Add-Member -MemberType NoteProperty -Name Mode -Value 'Production' -Force
     $settings|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $stage 'service\appsettings.json') -Encoding UTF8
-    foreach($name in @('GManager-Setup.ps1','GManager-SetupWizard.ps1','GManager-Setup.cmd','GManager-Management.ps1','install-service.ps1','uninstall-service.ps1','update-client.ps1','support-bundle.ps1','pilot-diagnostics.ps1','gmanagerctl.ps1','gmanagerctl.cmd','client-management.ps1')){
+    foreach($name in @('GManager-Setup.ps1','GManager-SetupWizard.ps1','GManager-Setup.cmd','GManager-Management.ps1','install-service.ps1','uninstall-service.ps1','update-client.ps1','support-bundle.ps1','pilot-diagnostics.ps1','Test-CspCompatibility.ps1','gmanagerctl.ps1','gmanagerctl.cmd','client-management.ps1')){
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
     }
     if(Get-ChildItem -LiteralPath $stage -Recurse -File|Where-Object {$_.Extension -in @('.pfx','.p12','.key','.pem')}){throw 'Privatni klju? ili sertifikat nije dozvoljen u paketu.'}
@@ -30,7 +30,7 @@ try{
     }
     $files=@(Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object {@{path=$_.FullName.Substring($stage.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}})
     $release=Join-Path $stage 'release.json'
-    @{version=$Version;mode='Production';runtime=$Runtime;minimumWindowsBuild=19041;primaryWindowsBuild=19045;enforcementProtocol=1;files=$files}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $release -Encoding UTF8
+    @{version=$Version;mode='Production';runtime=$Runtime;minimumWindowsBuild=14393;primaryWindowsBuild=19045;enforcementProtocol=1;policyProviders=@('CSP','PowerShell');files=$files}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $release -Encoding UTF8
     Add-Type -AssemblyName System.Security
     $cms=[Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($release)),$true)
     $signer=[Security.Cryptography.Pkcs.CmsSigner]::new($certificate)

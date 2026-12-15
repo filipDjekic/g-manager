@@ -30,10 +30,10 @@ public class StationClientManagementService {
                 value.clientVersion(), value.lastSeenAt(),
                 value.lastSeenAt().plusSeconds(station.getOfflineGraceSeconds()).isAfter(clock.instant()),
                 value.installationStatus(), value.updateStatus(), value.maintenanceActive(),
-                value.clientErrorCode())).orElseGet(() -> new ClientManagementStatus(
-                station.getClientVersion(), station.getLastHeartbeatAt(), false, null, null, null, null));
+                value.clientErrorCode(), value.windows())).orElseGet(() -> new ClientManagementStatus(
+                station.getClientVersion(), station.getLastHeartbeatAt(), false, null, null, null, null, null));
     }
 
     public record ClientManagementStatus(String clientVersion, Instant lastHeartbeatAt, boolean online,
-            String installationStatus, String updateStatus, Boolean maintenanceActive, String errorCode) {}
+            String installationStatus, String updateStatus, Boolean maintenanceActive, String errorCode, com.game_manager.gm.common.scheduling.WindowsDiagnostics windows) {}
 }

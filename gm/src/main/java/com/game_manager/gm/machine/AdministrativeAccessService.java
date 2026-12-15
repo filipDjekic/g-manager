@@ -129,7 +129,7 @@ public class AdministrativeAccessService {
         User recipient = users.findById(request.administratorId()).orElseThrow(this::forbidden);
         if (!eligibleTarget(actor, recipient) || !scope.canAdministerStation(actor(recipient), stationId)) throw forbidden();
         if (store.occupied(stationId) || gamingOccupied(stationId)) throw conflict("Stanica je već dodeljena ili zauzeta.");
-        if (!readyClient(stationId)) throw conflict("Potreban je povezan produkcioni klijent sa podrškom za administratorski pristup.");
+        if (!readyClient(stationId)) throw conflict("Potreban je povezan klijent sa podrškom za administratorski pristup.");
         readiness.requireReadyForSession(stationId);
         Instant now = clock.instant();
         jdbc.update("""
@@ -222,17 +222,17 @@ public class AdministrativeAccessService {
         return true;
     }
 
-    public void confirmLock(LockConfirmation request) {
+    public void finish(LockConfirmation request, boolean simulated) {
         MachinePrincipal machine = machines.require();
         resources.lockResource(machine.stationId());
         Access entry = requireAccess(machine.stationId(), request.accessId());
         if (!Objects.equals(entry.lockSequence(), request.commandSequence()) || !Objects.equals(entry.lockLeaseId(), request.leaseId())
-                || !machine.identityId().equals(entry.identityId()) || development.enabled(machine.stationId())) throw forbidden();
+                || !machine.identityId().equals(entry.identityId()) || simulated != development.enabled(machine.stationId())) throw forbidden();
         if (entry.status() == ENDED) return;
         if (entry.status() != LOCKING) throw forbidden();
-        enforcement.administrativeLockAck(machine, request.leaseId(), request.commandSequence());
+        if (!simulated) enforcement.administrativeLockAck(machine, request.leaseId(), request.commandSequence());
         jdbc.update("UPDATE station_administrative_access SET status='ENDED',ended_at=? WHERE id=?", timestamp(clock.instant()), id(entry.id()));
-        audit(grantor(entry), entry, "ADMIN_ACCESS_ENDED", null);
+        audit(grantor(entry), entry, "ADMIN_ACCESS_ENDED", simulated ? "SIMULACIJA" : null);
     }
 
     @Scheduled(fixedDelay = 5000)
@@ -261,8 +261,8 @@ public class AdministrativeAccessService {
 
     private boolean readyClient(UUID stationId) {
         var profile = profiles.findByResourceId(stationId).orElse(null);
-        return profile != null && profile.isClientEnabled() && !development.enabled(stationId)
-                && heartbeats.findById(stationId).filter(h -> "INSTALLED".equals(h.getInstallationStatus())
+        return profile != null && profile.isClientEnabled()
+                && heartbeats.findById(stationId).filter(h -> (development.enabled(stationId) ? "DEVELOPMENT" : "INSTALLED").equals(h.getInstallationStatus())
                     && h.getAdministrativeRuntimeId() != null && h.getLastSeenAt().plusSeconds(25).isAfter(clock.instant())).isPresent();
     }
 

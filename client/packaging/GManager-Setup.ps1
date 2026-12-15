@@ -35,8 +35,8 @@ try {
     Assert-Signature $capabilityModule $SigningSubject $SigningThumbprint
     . $capabilityModule
     $capabilities=Get-GManagerWindowsCapabilities
-    Write-Host "Windows $($capabilities.Edition), build $($capabilities.Build).$($capabilities.Revision)"
-    Assert-GManagerWindowsCapabilities $capabilities
+    Write-Host "Windows $($capabilities.WindowsVersion), $($capabilities.Edition), $($capabilities.Architecture), build $($capabilities.Build).$($capabilities.Revision). AppLocker CSP/WMI: $($capabilities.CspAvailable). AppLocker PowerShell: $($capabilities.PowerShellAvailable). AppIDSvc: $($capabilities.ApplicationIdentityStatus)."
+    Assert-GManagerWindowsCapabilities $capabilities -Preflight
     if(!$PlayerAccount){$PlayerAccount=Read-Host 'Postojeći standardni lokalni Windows nalog igrača'}
     $player=Get-LocalUser -Name $PlayerAccount
     if(!$player.Enabled){throw 'Windows nalog igrača mora biti aktivan.'}
@@ -71,7 +71,8 @@ try {
         }
     }
     $architecture=(Get-CimInstance Win32_Processor|Select-Object -First 1).Architecture
-    if(![Environment]::Is64BitProcess -or ($manifest.runtime -eq 'win-x64' -and $architecture -ne 9) -or ($manifest.runtime -eq 'win-arm64' -and $architecture -ne 12) -or $manifest.runtime -notin @('win-x64','win-arm64')){throw 'Arhitektura paketa ne odgovara Windows-u. Koristite 64-bitni PowerShell i odgovarajući win-x64/win-arm64 release.'}
+    $runtimes=@{0='win-x86';9='win-x64';12='win-arm64'}
+    if(!$capabilities.NativeProcess -or $manifest.runtime -ne $runtimes[[int]$architecture]){throw 'Potrebni su Windows PowerShell i paket koji odgovaraju arhitekturi Windows-a.'}
     New-ProtectedDirectory (Split-Path $script:ClientState -Parent)
     New-ProtectedDirectory $script:ClientState
     Write-AtomicJson (Join-Path $script:ClientState 'windows-capabilities.json') $capabilities
@@ -100,11 +101,11 @@ try {
     [void](Get-HttpsJson ([uri]::new($backend,'api/v1/stations/client-package').AbsoluteUri))
     Trust-PackagePublisher $PackageDirectory $SigningSubject $SigningThumbprint
     Resolve-ClientTransaction
-    $config=@{Client=@{Mode='Production';Version=$manifest.version;PlayerSid=$player.SID.Value;PlayerAccount=$PlayerAccount;InstallRoot=$script:ClientRoot};Backend=@{BaseUrl=$backend.AbsoluteUri};Policy=@{SigningKeyId=$PolicySigningKeyId;SigningPublicKey=$PolicySigningPublicKey};Package=@{SigningSubject=$SigningSubject;SigningThumbprint=$SigningThumbprint};Logging=@{LogLevel=@{Default='Warning'}}}
+    $config=@{Client=@{Mode='Production';Version=$manifest.version;PlayerSid=$player.SID.Value;PlayerAccount=$PlayerAccount;VerificationSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;InstallRoot=$script:ClientRoot};Backend=@{BaseUrl=$backend.AbsoluteUri};Policy=@{SigningKeyId=$PolicySigningKeyId;SigningPublicKey=$PolicySigningPublicKey};Package=@{SigningSubject=$SigningSubject;SigningThumbprint=$SigningThumbprint};Logging=@{LogLevel=@{Default='Warning'}}}
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')){
         $previous=Read-ClientConfig
         if($previous.Client.PlayerSid -ne $player.SID.Value -or $previous.Backend.BaseUrl -ne $backend.AbsoluteUri){throw 'Promena naloga ili servera zahteva zasebnu administratorsku migraciju identiteta.'}
-        if($previous.Client.MaintenanceSid){
+        if($previous.Client.PSObject.Properties.Name -contains 'MaintenanceSid' -and $previous.Client.MaintenanceSid){
             if($maintenanceSid -and $maintenanceSid -ne $previous.Client.MaintenanceSid){throw 'Promena namenskog naloga zahteva završetak održavanja i migraciju iz lokalnog administratorskog naloga.'}
             $maintenanceSid=$previous.Client.MaintenanceSid
         }
@@ -121,6 +122,11 @@ try {
     Invoke-Native 'sc.exe' @('config','GManagerClient','obj=','LocalSystem','start=','auto')
     Invoke-Native 'sc.exe' @('failure','GManagerClient','reset=','86400','actions=','restart/5000/restart/15000/restart/60000')
     Invoke-Native 'sc.exe' @('sdset','GManagerClient','D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;BU)')
+    Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
+    Invoke-Policy 'Apply'
+    $verified=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $script:ClientState 'enforcement-verification.json')|ConvertFrom-Json
+    if(!$verified.verified -or $verified.provider -notin @('PowerShell','CSP')){throw 'Fizička enforcement proba pod nalogom igrača nije potvrđena.'}
+    Write-Host "Provider: $($verified.provider). Potvrđene kolekcije: $($verified.collections -join ', ')."
     if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi'))){
         Write-Host 'G-MANAGER · Station Enrollment'
         $secret=$EnrollmentToken;if(!$secret){$secret=Read-Host 'Jednokratni enrollment token' -AsSecureString}
@@ -131,8 +137,6 @@ try {
             try{$process.StandardInput.WriteLine([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr));$process.StandardInput.Close();if(!$process.WaitForExit(30000)){$process.Kill();throw 'Enrollment nije završen na vreme.'};if($process.ExitCode -ne 0){throw 'Enrollment nije uspeo; proverite server, token i signing konfiguraciju.'}}finally{$process.Dispose()}
         }finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);$secret.Dispose()}
     }
-    Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
-    Invoke-Policy 'Apply'
     $shellAction=New-ScheduledTaskAction -Execute (Join-Path $script:ClientRoot 'shell\GManager.Client.Shell.exe')
     $shellTrigger=New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\$PlayerAccount"
     $shellPrincipal=New-ScheduledTaskPrincipal -UserId $player.SID.Value -LogonType Interactive -RunLevel Limited

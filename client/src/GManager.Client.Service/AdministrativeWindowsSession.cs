@@ -11,19 +11,32 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
     const uint AccountDisabled = 2;
     const int NoToken = 1008;
     string Journal => Path.Combine(environment.StateDirectory, "administrative-desktop.json");
-    public bool Configured => !environment.Development && environment.MaintenanceSid is not null;
-
-    public void Open(DateTimeOffset deadline)
+    public bool Configured => !environment.Development && environment.PlayerSid != null;
+    public bool Pending => File.Exists(Journal);
+    public void Arm(DateTimeOffset deadline)
     {
-        var (_, name, flags) = Account();
-        ProtectedIdentityStore.AtomicWrite(Journal, JsonSerializer.SerializeToUtf8Bytes(new { deadline }));
-        SetUserInfo(name, 1017, checked((uint)deadline.ToUnixTimeSeconds()));
-        if ((flags & AccountDisabled) != 0) SetUserInfo(name, 1008, flags & ~AccountDisabled);
+        if (!Configured || File.Exists(Path.Combine(environment.StateDirectory,"startup-review.json")))
+            throw new InvalidOperationException("Potrebna je provera trajnih postavki naloga igrača.");
+        ProtectedIdentityStore.AtomicWrite(Journal, JsonSerializer.SerializeToUtf8Bytes(new { deadline, playerSid=environment.PlayerSid }));
     }
-
-    public void Close()
+    public void Close(bool preserveSession = false)
     {
-        if (!Configured) return;
+        if (!Configured || !Pending) return;
+        using var record=JsonDocument.Parse(File.ReadAllBytes(Journal));
+        if(record.RootElement.TryGetProperty("playerSid",out var player))
+        {
+            if(player.GetString()!=environment.PlayerSid) throw new InvalidOperationException("SID u dnevniku održavanja je promenjen.");
+            if (!preserveSession || File.Exists(Path.Combine(environment.StateDirectory, "startup-review.json")))
+            {
+                var playerId = new SecurityIdentifier(environment.PlayerSid!);
+                foreach (int session in Sessions(playerId))
+                    if (!WTSLogoffSession(IntPtr.Zero, session, true)) throw Failure("Odjava naloga igrača nije potvrđena.");
+                if (Sessions(playerId).Count != 0) throw new InvalidOperationException("Windows sesija igrača je i dalje otvorena.");
+            }
+            File.Delete(Journal);
+            return;
+        }
+        // Complete the cleanup of an already-open session from an older installation.
         var (sid, name, flags) = Account();
         if ((flags & AccountDisabled) == 0) SetUserInfo(name, 1008, flags | AccountDisabled);
         foreach (int session in Sessions(sid))
@@ -34,7 +47,7 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
 
     (SecurityIdentifier Sid, string Name, uint Flags) Account()
     {
-        if (!Configured) throw new InvalidOperationException("Namenski Windows nalog za održavanje nije podešen.");
+        if (environment.MaintenanceSid is null) throw new InvalidOperationException("Namenski Windows nalog za održavanje nije podešen.");
         var sid = new SecurityIdentifier(environment.MaintenanceSid!);
         var account = ((NTAccount)sid.Translate(typeof(NTAccount))).Value.Split('\\');
         if (sid.Value == environment.PlayerSid || sid.Value.EndsWith("-500", StringComparison.Ordinal)
@@ -50,6 +63,60 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
         }
         finally { NetApiBufferFree(data); }
     }
+
+    // Resolve and read Startup under the player's token. SYSTEM never follows a player-controlled path.
+    internal static string StartupDigest(string playerSid)
+    {
+        using var caller = WindowsIdentity.GetCurrent();
+        if (!caller.IsSystem) throw new UnauthorizedAccessException();
+        var sid = new SecurityIdentifier(playerSid);
+        int session = Sessions(sid).Single();
+        if (!WTSQueryUserToken((uint)session, out var userToken)) throw Failure("Nedostaje token naloga igrača.");
+        using (userToken)
+        using (var user = new WindowsIdentity(userToken.DangerousGetHandle()))
+        {
+            if (user.User != sid) throw new UnauthorizedAccessException();
+            return WindowsIdentity.RunImpersonated(userToken, () =>
+            {
+                Guid id = new("B97D20BB-F46A-4C97-BA10-5E3608430854"); // FOLDERID_Startup
+                int hr = SHGetKnownFolderPath(ref id, 0x4000, userToken, out var data);
+                string path;
+                try { Marshal.ThrowExceptionForHR(hr); path = Marshal.PtrToStringUni(data)!; }
+                finally { Marshal.FreeCoTaskMem(data); }
+                if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
+                    new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed)
+                    throw new InvalidDataException("Startup direktorijum nije na lokalnom disku.");
+                // Walk top-down, detecting redirection before entering any child directory.
+                var root = new DirectoryInfo(path);
+                var parents = new Stack<DirectoryInfo>();
+                for (var parent = root; parent != null; parent = parent.Parent) parents.Push(parent);
+                foreach (var parent in parents)
+                {
+                    FileAttributes attrs;
+                    try { attrs = File.GetAttributes(parent.FullName); }
+                    catch (DirectoryNotFoundException) { return "ABSENT"; }
+                    catch (FileNotFoundException) { return "ABSENT"; }
+                    if ((attrs & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Preusmeren Startup direktorijum.");
+                }
+                using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                int count = 0;
+                long bytes = 0;
+                foreach (var entry in root.EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+                {
+                    if (++count > 512 || entry is not FileInfo file || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidDataException("Sadržaj Startup direktorijuma zahteva lokalnu proveru.");
+                    using var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.Read);
+                    bytes += stream.Length;
+                    if (bytes > 64 * 1024 * 1024) throw new InvalidDataException("Startup direktorijum zahteva lokalnu proveru.");
+                    hash.AppendData(System.Text.Encoding.UTF8.GetBytes(entry.Name + "\0"));
+                    hash.AppendData(System.Security.Cryptography.SHA256.HashData(stream));
+                }
+                return Convert.ToHexString(hash.GetHashAndReset());
+            });
+        }
+    }
+    [DllImport("shell32.dll", ExactSpelling=true)]
+    static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, SafeAccessTokenHandle token, out IntPtr path);
 
     static List<int> Sessions(SecurityIdentifier sid)
     {

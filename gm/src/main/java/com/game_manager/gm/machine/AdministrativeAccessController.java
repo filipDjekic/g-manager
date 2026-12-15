@@ -40,7 +40,11 @@ public class AdministrativeAccessController {
     @PostMapping("/api/v1/machine/administrative-access/operation")
     public boolean operate(@Valid @RequestBody Operation operation) { return access.operate(operation); }
 
+    @PostMapping("/api/v1/machine/administrative-access/simulation-ended")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void endSimulation(@Valid @RequestBody LockConfirmation confirmation) { access.finish(confirmation, true); }
+
     @PostMapping("/api/v1/machine/administrative-access/lock-ack")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void lockAck(@Valid @RequestBody LockConfirmation confirmation) { access.confirmLock(confirmation); }
+    public void lockAck(@Valid @RequestBody LockConfirmation confirmation) { access.finish(confirmation, false); }
 }
