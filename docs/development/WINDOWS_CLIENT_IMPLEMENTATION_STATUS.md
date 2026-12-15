@@ -4,7 +4,9 @@
 
 **IMPLEMENTED.** Oporavak je ranije zapisivao završnu fazu `RolledBack` pre pokretanja vraćenog servisa. Ako pokretanje ne uspe ili nestane napajanje u tom trenutku, sledeći poziv bi preskočio nezavršenu transakciju. Završni zapis sada sledi posle pokretanja prethodnog servisa i upisa lokalnog statusa. Dodata je izolovana regresija koja simulira neuspeh pokretanja posle vraćanja fajlova, proverava da je dnevnik otvoren i ponavlja oporavak.
 
-Izmene ove celine su u `client/packaging/client-management.ps1`, `client/tests/windows-enforcement.Tests.ps1` i ovom dokumentu. **NOT RUN** — prošireni izolovani ugovor. **NOT VERIFIED** — fizički oporavak servisa na Windows 10 Home 19045. Sledeći korak je ručno pokretanje proširene skripte u Windows PowerShell-u 5.1.
+Izmene ove celine su u `client/packaging/client-management.ps1` i `client/tests/windows-enforcement.Tests.ps1`. **PASSED (ručno, prema rezultatu korisnika)** — prošireni `windows-enforcement.Tests.ps1`, uključujući regresiju za ponovni pokušaj pokretanja servisa, završio je sa izlaznim kodom 0.
+
+Prema trenutnoj evidenciji preostaju verifikacija izdanja i fizički prijem. **NOT RUN** — puni Release build i kompletna .NET suite za ovu reviziju. **NOT VERIFIED** — stvarno CSP sprovođenje, rollback i oporavak servisa na Windows 10 Home 19045. Sledeći korak je faza A, zatim faze B–H iz [hronološkog spiska komandi za jedan laptop](../operations/WINDOWS_CLIENT_MANUAL_RUNBOOK.md). Samostalni PowerShell ugovor iz faze A već je potvrđen za ovo stanje koda.
 
 ## Prethodna celina — nastavak izbora providera posle restarta
 
