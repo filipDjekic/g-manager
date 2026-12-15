@@ -5,8 +5,11 @@ $mutex=[Threading.Mutex]::new($false,'Global\GManager.Client.Deployment')
 if(!(Enter-ClientMutex $mutex)){throw 'Druga administratorska operacija je u toku.'}
 try{
     $journalPath=Join-Path $script:ClientState 'uninstall.json'
-    if($Resume){
+    if(Test-Path -LiteralPath $journalPath){
         $plan=Get-Content -Encoding UTF8 -LiteralPath $journalPath -Raw|ConvertFrom-Json
+        if($plan.phase -in @('Restoring','PolicyRemoved')){$Resume=$true}
+    }
+    if($Resume){
         if($plan.phase -eq 'Complete'){return}
         $PurgeData=[bool]$plan.purgeData
     }else{
@@ -18,13 +21,15 @@ try{
         Write-AtomicJson $journalPath $plan
     }
     Write-Operation 'UNINSTALL_BEGIN' 'LOCAL_ADMIN'
-    $config=Read-ClientConfig
-    # This authorization and recovery path do not depend on the backend or Service.
-    Stop-ClientService -Force
-    Stop-PlayerSessions $config.Client.PlayerSid
-    Suspend-LocalSession
-    Stop-ClientShell
-    Invoke-Policy 'Remove'
+    if($plan.phase -eq 'Restoring'){
+        $config=Read-ClientConfig
+        Stop-ClientService -Force
+        Stop-PlayerSessions $config.Client.PlayerSid
+        Suspend-LocalSession
+        Stop-ClientShell
+        Invoke-Policy 'Remove'
+        $plan.phase='PolicyRemoved';Write-AtomicJson $journalPath $plan
+    }
     foreach($name in @('GManagerClientShell','GManagerClientUpdate','GManagerClientMaintenanceExpiry')){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
     if(Get-Service GManagerClient -ErrorAction SilentlyContinue){Invoke-Native 'sc.exe' @('delete','GManagerClient')}
     $deadline=[DateTime]::UtcNow.AddSeconds(15)
@@ -37,16 +42,16 @@ try{
     Remove-ClientTree (Join-Path $script:ClientState 'repair-source')
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'maintenance.json')){Remove-Item -LiteralPath (Join-Path $script:ClientState 'maintenance.json') -Force}
     Remove-OwnedCa
-    $plan.phase='Complete';Write-AtomicJson $journalPath $plan
-    Write-Operation 'UNINSTALL_COMPLETE' 'WINDOWS_POLICY_RESTORED'
-    Unregister-ScheduledTask -TaskName 'GManagerClientRecovery' -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-OwnedPublisher
     if($PurgeData){
         # Only our recorded files are removed. Audit and policy ownership journal remain for review/recovery.
         foreach($name in @('identity.dpapi','snapshot.json','station-policy.json','client.json','health.json','allowed-paths.json','trusted-applications.json','dll-paths.json','windows-capabilities.json','enforcement-verification.json','deployment.json','update-status.json')){
             $path=Join-Path $script:ClientState $name;Assert-NoReparse $path;if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}
         }
     }
+    Remove-OwnedPublisher
+    $plan.phase='Complete';Write-AtomicJson $journalPath $plan
+    Unregister-ScheduledTask -TaskName 'GManagerClientRecovery' -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Operation 'UNINSTALL_COMPLETE' 'WINDOWS_POLICY_RESTORED'
     Write-Host 'G-Manager servis, zadaci, instalacija i sopstvena Windows pravila su uklonjeni. Backend podaci stanice nisu menjani.'
     $policyJournalPath=Join-Path $script:ClientState 'policy-journal.json'
     if(Test-Path -LiteralPath $policyJournalPath){

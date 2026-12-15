@@ -26,7 +26,7 @@ public partial class MainWindow
             AdministrativeAction.UPDATE => "Završiti administratorsku sesiju i instalirati odobreno izdanje?",
             AdministrativeAction.REPAIR => "Završiti administratorsku sesiju i pokrenuti popravku instalacije?",
             AdministrativeAction.SUPPORT_BUNDLE => "Sačuvati dijagnostički paket u zaštićenoj fascikli stanice?",
-            AdministrativeAction.END or AdministrativeAction.LOCK => "Završiti pristup i zaključati stanicu? Namenski Windows nalog će biti odjavljen.",
+            AdministrativeAction.END or AdministrativeAction.LOCK => "Završiti pristup i zaključati stanicu? Sačuvajte otvorene datoteke.",
             _ => null
         };
         if (confirmation is not null && MessageBox.Show(this, confirmation, "Potvrda administratorske akcije",

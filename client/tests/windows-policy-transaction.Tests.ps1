@@ -147,6 +147,37 @@ try{
     function Assert-GManagerDesktopRecovery {param($Config,$StateDirectory)}
     function Get-GManagerStartupInventory {param($Sid) return $script:startupState}
     $script:startupState='početno';$script:unsafePath=$false
+    $retryCase=Join-Path $transactionRoot 'retry-after-boot'
+    New-Item -ItemType Directory $retryCase|Out-Null
+    $group=[guid]::NewGuid().ToString()
+    $receipt=@{group=$group;retryAfterBoot=(Capabilities).BootTime;originalStart=$script:appIdStart;originalDelayed=$script:delayed}
+    Write-AtomicJson (Join-Path $retryCase 'policy-journal.json') @{group=$group;provider='CSP';phase='Removed';owned=@();pending=@();appIdService=$null}
+    Write-AtomicJson (Join-Path $retryCase 'client.json') $config
+    Write-AtomicJson (Join-Path $retryCase 'csp-ownership.json') @{Group=$group;Current='<AppLockerPolicy Version="1"/>';Pending=$null}
+    Write-AtomicJson (Join-Path $retryCase 'csp-install-rollback.json') $receipt
+    $script:psPresent=$true;$script:selections=@()
+    Reject {Invoke-GManagerPolicyTransaction Apply $retryCase -VerifyEnforcement} 'Potreban je novi boot pre nastavka'
+    Check ($script:selections.Count -eq 0) 'Isti boot ne sme pokrenuti provider'
+    $receipt.retryAfterBoot='prethodni boot'
+    Write-AtomicJson (Join-Path $retryCase 'csp-install-rollback.json') $receipt
+    [xml]$script:localPolicy=$foreign
+    Reject {Invoke-GManagerPolicyTransaction Apply $retryCase -VerifyEnforcement} 'Promenjena grupa blokira fallback'
+    Check ('PowerShell' -notin $script:selections) 'Sačuvaj konflikt za pregled'
+    [xml]$script:localPolicy='<AppLockerPolicy Version="1"/>'
+    Invoke-GManagerPolicyTransaction Apply $retryCase -VerifyEnforcement
+    $retryProof=Get-Content -Raw (Join-Path $retryCase 'enforcement-verification.json')|ConvertFrom-Json
+    Check ($retryProof.verified -and $retryProof.provider -eq 'PowerShell') 'Posle restarta potrebna je nova provera drugog providera'
+    $probeCase=Join-Path $transactionRoot 'CspProbe'
+    New-Item -ItemType Directory $probeCase|Out-Null
+    $run=[guid]::NewGuid()
+    $runState=@{runId=$run.ToString();applyRequested=$true;restoring=$false}
+    Write-AtomicJson (Join-Path $probeCase 'probe-result.json') $runState
+    $writes=$script:policyWrites
+    Reject {Invoke-GManagerPolicyTransaction Apply $probeCase -ProbeRunId ([guid]::NewGuid())} 'Zakasneli zahtev prethodne probe mora biti odbijen'
+    $runState.restoring=$true
+    Write-AtomicJson (Join-Path $probeCase 'probe-result.json') $runState
+    Reject {Invoke-GManagerPolicyTransaction Apply $probeCase -ProbeRunId $run} 'Početak vraćanja zatvara probu za nove upise'
+    Check ($script:policyWrites -eq $writes -and !(Test-Path (Join-Path $probeCase 'policy-journal.json'))) 'Odbijen zahtev ne menja politiku ni vlasništvo'
     foreach($scenario in @('csp','fallback','absent')){
         $case=Join-Path $transactionRoot $scenario;New-Item -ItemType Directory $case|Out-Null
         Write-AtomicJson (Join-Path $case 'client.json') $config

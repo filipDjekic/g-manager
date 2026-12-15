@@ -1,6 +1,35 @@
 # Nastavak implementacije Windows klijenta
 
+## Poslednja celina — nastavak izbora providera posle restarta
+
+**IMPLEMENTED.** Prva instalacija koja je uklonila CSP pravila, ali zahteva restart radi vraćanja AppIDSvc, sada atomski čuva grupu, boot i prethodni startup režim. Ponovljeni Setup u istom boot-u staje. Posle restarta, ako je PowerShell provider dostupan, proverava startup servisa, vlasništvo i stvarno praznu CSP grupu pre pune nove enforcement probe. Aktivna instalacija i samostalna CSP proba zadržavaju prethodni izbor providera.
+
+Izmenjeni fajlovi ove celine su `client/src/GManager.Client.Service/windows-enforcement.ps1`, `client/tests/windows-policy-transaction.Tests.ps1` i ovaj dokument. **NOT RUN** — izolovani scenariji istog boot-a, konflikta i uspešnog nastavka posle restarta. **NOT VERIFIED** — fizički povratak na Windows-u sa oba providera i nezavisna CSP proba na Home 19045 bez modula. Sledeći konkretan korak je ručno pokretanje `client/tests/windows-enforcement.Tests.ps1`, koji uključuje transakcioni ugovor, i pregled prve greške ili završnog rezultata. Pripremljen [redosled A–H](../operations/WINDOWS_CLIENT_MANUAL_RUNBOOK.md) sadrži komande za kasniji fizički prijem.
+
+## Nastavak od 916f302, 15. decembar 2026.
+
+Početno radno stablo bilo je čisto. Za ovaj nastavak dozvoljen je samo statički pregled. Raniji rezultati niže pripadaju prethodnim verzijama.
+
+- **IMPLEMENTED** — Administratorski DTO ima zasebno OpenAPI ime. Machine filter čuva korisnika kojeg je prethodni JWT filter autentifikovao. Pravilo `MACHINE_PROTOCOL` i provere station ID-a, verzije i opoziva ostaju na serveru. Migracioni ugovor sada obuhvata 57 migracija, sedam posle V50, tabelu V56 i nullable kolone V57.
+- Izmenjeni su `AdministrativeAccessService.java`, `MachineAuthenticationFilter.java`, `OpenApiContractIntegrationTest.java` i `GamingTimeMigrationContract.java`. Regresija 401/403 pokrivena je postojećim `GamingSessionIntegrationTest`.
+- **NOT RUN** — Ciljani Maven testovi, uključujući migracioni ugovor na H2 i MySQL-u. Iz dostupnog sažetka nije moguće pripisati preostala ponavljanja grešaka drugim testovima. Potrebni su Surefire/Failsafe izveštaji.
+- Sledeći korak je dovršavanje CSP transporta, provere i ponovnog pokretanja probe. Sve fizičke kombinacije ostaju **NOT VERIFIED**.
+
+### WMI i samostalna proba
+
+- **IMPLEMENTED** — Pet WMI klasa koristi mapiranje iz referentnog adaptera. Upis jednom kodira XML, čitanje prihvata sirov i kodiran oblik. Poređenje prihvata promenu redosleda pravila i putanja izuzetaka, uz proveru svih vrednosti i duplikata. `AppLockerCspProvider.cs` i `CspPolicyTests.cs`.
+- **IMPLEMENTED** — `Test-CspCompatibility.ps1`, `windows-enforcement.ps1`, `apply-policy.ps1` i `client-management.ps1` povezuju SYSTEM zahtev sa tekućom probom. Za novi manifest priprema se novi zaštićeni staging, prethodna evidencija se arhivira, a nedovršen rollback ima prednost. Izveštaj razdvaja klase, upis, izvršavanje, uklanjanje, restart i razlog greške pri proveri ili vraćanju. Vraćanje upoređuje i otisak spoljnih politika i prethodno dozvoljeno pokretanje pod nalogom igrača.
+- **NOT RUN** — CspPolicyTests i izolovani PowerShell ugovor. **NOT VERIFIED** — fizički WMI readback, događaji svih pet kolekcija, prvi/prekinuti/ponovljeni pokušaj i promena paketa. Posle izolovanih testova potrebne su faze B–D na izdvojenom sistemu.
+
+### Sesije i oporavak
+
+- **IMPLEMENTED** — `ClientRuntime.cs` i `ClientRuntime.Administrative.cs` pre fizičkog ACK-a zahtevaju i pregled preostalih procesa. Rok za desktop je raniji od dva potpisana roka. Neuspešno ili predugo otvaranje pokreće zaključavanje. `MainWindow.xaml.cs` sprečava minimiziranje zaključanog prikaza. `MainWindow.Administrative.cs` opisuje završetak pristupa pod istim nalogom.
+- **IMPLEMENTED** — `GManager-Setup.ps1`, `gmanagerctl.ps1`, `client-management.ps1`, `update-client.ps1` i `uninstall-service.ps1` pokrivaju rad recovery zadatka na bateriji, nečitljiv health, prekinuto uklanjanje i očuvanje poverenja kad rollback instalacije zakaže. `publish.ps1` ima ispravljenu poruku pri detekciji privatnog ključa.
+- Statički pregledani su i WindowsEnforcementProbe, Program, ClientWorker, AdministrativeManagement, AdministrativeWindowsSession, WindowsProcessOwner, StationPolicyEnforcer, postojeća putanja heartbeat → V57 → detalji stanice i produkcioni i razvojni IPC. **NOT RUN** — Client suite, SQL integracije i frontend testovi. **NOT VERIFIED** — gaming, narudžbine i obračun, administratorski desktop, offline oporavak i stvarna deinstalacija. Slede testovi i fizički prijem iz operativnog postupka.
+
 ## Polazno stanje 13. decembra 2026.
+
+Sledeći odeljci su istorija ranijeg rada.
 
 Osnova je commit `2929bd0` na grani `main`. Indeks je prazan. Radno stablo već sadrži CSP/WMI adapter i dnevnik u `AppLockerCspProvider.cs`, izbor providera i probe u `windows-enforcement.ps1`, izmene instalera, Shell-a i servisa, skriptu `Test-CspCompatibility.ps1` i izolovane testove. Ove izmene su osnova nastavka.
 

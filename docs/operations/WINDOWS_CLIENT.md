@@ -1,5 +1,7 @@
 # Upravljanje G-Manager Windows Client-om
 
+Za ručne komande od restore-a do deinstalacije, sa stvarnom CSP probom i lokalnim serverom na jednom laptopu, koristite [postupak A–H](WINDOWS_CLIENT_MANUAL_RUNBOOK.md).
+
 ## Grafička instalacija i upravljani update — FAZA 4
 
 Preuzmite produkcioni paket iz web aplikacije, proverite očekivanog izdavača i raspakujte ZIP. Iz zasebnog administratorskog Windows naloga pokrenite `GManager-Setup.cmd` preko **Run as administrator**. Potpisani WPF wizard traži HTTPS origin, proverava TLS/publisher i javni policy pin, zatim standardni nalog igrača i jednokratni enrollment kod. Kod ostaje SecureString unutar procesa; ne stavljati ga u CLI, URL ili log. Privatni policy/signing ključ se ne kopira na stanicu.
@@ -37,7 +39,7 @@ Za pripremu razvojnih izvršnih datoteka, na Windows-u sa .NET 10 SDK, iz korena
 dotnet build client/GManager.Client.slnx -c Debug
 ```
 
-To je komanda za kasnije izvršavanje; development launcher sam ne pokreće build. Default launcher putanje očekuju Debug output za Service i Shell i `runtime-capabilities.json`. Za Release ili drugi izlaz koristiti eksplicitne `-ServiceExecutable`/`-ShellExecutable` parametre.
+Development launcher pri pokretanju dodatno priprema oba Debug projekta iz tekućeg checkout-a i proverava njihov `runtime-capabilities.json`.
 
 Konfiguracija instalirane verzije je u ACL-zaštićenom `%ProgramData%\GManager\Client\client.json`; proizvoljni environment/CLI parametri je ne nadjačavaju. Development koristi `%LOCALAPPDATA%\GManager\Development`, zaseban pipe i DPAPI CurrentUser. Production identity koristi DPAPI LocalMachine i zaštićene ACL-ove. Backend BaseUrl je origin sa završnom `/`, npr. `https://gmanager.example/`; Protocol sam dodaje `api/v1/machine/...`, pa mu ne dodavati `/api/v1/`.
 
@@ -47,14 +49,14 @@ Komande ispod pokreću se iz CMD-a. Zamenite vrednosti servera, javnog policy kl
 
 **Razvojni laptop - bez administratora**
 
-Potrebne su nove, prethodno pripremljene Service/Shell izvršne datoteke iz ovog izvornog koda. Skripta ne radi build. Stari binarni fajlovi bez `runtime-capabilities.json` se odbijaju. Framework-dependent razvojni izlaz zahteva odgovarajući .NET 10 Desktop Runtime; objavljeni self-contained izlaz ga sadrži.
+Potrebni su .NET 10 SDK, Desktop Runtime i pripremljen lokalni backend. Launcher izvodi javni ključ iz lokalnog backend ključa i proverava konfiguraciju pre pokretanja procesa.
 
 ```cmd
 cd /d C:\putanja\g-manager
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "client\packaging\start-development.ps1" -BackendUrl "https://localhost:8443/" -PolicySigningPublicKey "%POLICY_PUBLIC_KEY%" -PolicySigningKeyId "%POLICY_KEY_ID%"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "client\packaging\start-development.ps1" -BackendUrl "https://localhost:8443/"
 ```
 
-Opcije `-ServiceExecutable "C:\izlaz\service\GManager.Client.Service.exe" -ShellExecutable "C:\izlaz\shell\GManager.Client.Shell.exe"` biraju drugi već pripremljeni izlaz. Za lokalni backend dozvoljen je i loopback HTTP, npr. `http://localhost:8080/`. HTTPS zahteva normalno važeći sertifikat. Skripta traži jednokratni token samo kada razvojni identitet još ne postoji, pokreće Service skriveno i Shell u običnom prozoru; zatvaranje Shell-a zaustavlja taj razvojni Service.
+Za lokalni backend dozvoljen je i loopback HTTP, npr. `http://localhost:8080/`. HTTPS zahteva važeći sertifikat. Skripta traži jednokratni token kada razvojni identitet još ne postoji, pokreće Service skriveno i Shell u običnom prozoru. Zatvaranje Shell-a zaustavlja razvojni Service.
 
 Razvojni podaci su u `%LOCALAPPDATA%\GManager\Development`, zaštićeni DPAPI CurrentUser. Koristite zasebnu test stanicu i njen enrollment token iz postojećeg administratorskog interfejsa. Posle pripreme konfiguracije dozvoljeno je i ručno pokretanje oba EXE-a sa `--development`. Nema servisa, UAC zahteva, AppLocker/WDAC/Chrome/Registry/NTFS promena, Windows zaključavanja ili zatvaranja tuđih procesa. Istek zaključava samo Client prikaz. Razvojni Client ne šalje fizički LOCK_ACK. Instalirani produkcioni servis onemogućava razvojni režim i Service-a i Shell-a.
 

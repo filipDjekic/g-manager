@@ -37,18 +37,26 @@ try {
     $mutex=[Threading.Mutex]::new($false,'Global\GManager.Client.Deployment')
     if(!(Enter-ClientMutex $mutex)){if($Command -eq 'watchdog'){return};throw 'Druga administratorska operacija je u toku.'}
     try{
+        $uninstall=Join-Path $script:ClientState 'uninstall.json'
+        if($Command -eq 'watchdog' -and (Test-Path -LiteralPath $uninstall) -and
+            (Get-Content -Encoding UTF8 -LiteralPath $uninstall -Raw|ConvertFrom-Json).phase -in @('Restoring','PolicyRemoved')){
+            & (Join-Path $PSScriptRoot 'uninstall-service.ps1') -Resume;return
+        }
         $config=Read-ClientConfig
         if($config.Client.Mode -ne 'Production'){throw 'Produkcioni CLI odbija development konfiguraciju.'}
         $leasePath=Join-Path $script:ClientState 'maintenance.json'
         if($Command -eq 'watchdog'){
             Resolve-ClientTransaction
-            $uninstall=Join-Path $script:ClientState 'uninstall.json'
-            if((Test-Path -LiteralPath $uninstall) -and (Get-Content -Encoding UTF8 -LiteralPath $uninstall -Raw|ConvertFrom-Json).phase -eq 'Restoring'){
-                & (Join-Path $PSScriptRoot 'uninstall-service.ps1') -Resume;return
-            }
             $healthPath=Join-Path $script:ClientState 'health.json'
             $stale=$true
-            if(Test-Path -LiteralPath $healthPath){$health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json;$stale=[DateTimeOffset]::Parse($health.timestamp) -lt [DateTimeOffset]::UtcNow.AddSeconds(-30)}
+            if(Test-Path -LiteralPath $healthPath){
+                try{
+                    $health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json
+                    $age=[DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($health.timestamp)
+                    $stale=$age.TotalSeconds -lt 0 -or $age.TotalSeconds -gt 30
+                }catch{$stale=$true}
+            }
+            if((Get-Service GManagerClient).Status -ne 'Running'){$stale=$true}
             $desktopJournal=Join-Path $script:ClientState 'administrative-desktop.json'
             if(Test-Path -LiteralPath $desktopJournal){
                 $expired=$true

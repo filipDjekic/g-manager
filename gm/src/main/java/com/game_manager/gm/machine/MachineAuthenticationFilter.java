@@ -40,7 +40,10 @@ public class MachineAuthenticationFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
-        if (header != null && header.startsWith("Bearer ")) authenticate(header.substring(7), request, response);
+        // The preceding user JWT filter may already have authenticated a staff/customer token.
+        // Preserve that principal so the MACHINE_PROTOCOL authorization rule can deny access.
+        if (header != null && header.startsWith("Bearer ") && SecurityContextHolder.getContext().getAuthentication() == null)
+            authenticate(header.substring(7), request, response);
         chain.doFilter(request, response);
     }
 

@@ -49,6 +49,7 @@ try{
     Assert-Healthy
     # Recovery tooling is outside the binary swap and remains usable during a power-loss rollback.
     Save-RecoveryTools $script:ClientRoot $config.Package.SigningSubject $config.Package.SigningThumbprint
+    Register-RecoveryTasks
     Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='CURRENT';requestId=$(if($request){$request.id}else{$null});timestamp=[DateTimeOffset]::UtcNow.ToString('o')}
     Write-Operation 'UPDATE_COMPLETE' $manifest.version
     $journal=Get-Content -LiteralPath (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json;$journal.phase='Complete';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal

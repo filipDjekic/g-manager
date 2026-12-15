@@ -40,6 +40,12 @@ public partial class MainWindow : Window
         if (development && installed is not null) throw new InvalidOperationException("Development Shell nije dozvoljen na produkcionoj stanici.");
         if (development) { WindowStyle = WindowStyle.SingleBorderWindow; WindowState = WindowState.Normal; ResizeMode = ResizeMode.CanResize; Topmost = false; Width = 900; Height = 780; Title = "G-Manager · Development"; }
         Closing += (_, e) => { if (!development && !maintenance) e.Cancel = true; };
+        StateChanged += (_, _) =>
+        {
+            if (!development && !maintenance && WindowState == WindowState.Minimized &&
+                (currentState.Mode != ClientMode.AdministrativeSession || sessionExpired || !serviceAvailable))
+                WindowState = WindowState.Maximized;
+        };
         ClientVersion.Text = (development ? "DEVELOPMENT (simulirano) ? v" : "v") + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
         Deactivated += (_, _) => MaskPassword();
         Dashboard.LaunchRequested += Dashboard_LaunchRequested;

@@ -1,93 +1,173 @@
-﻿param([string]$PlayerAccount,[string]$SigningThumbprint,[switch]$Rollback)
+﻿param([string]$PlayerAccount,[string]$SigningThumbprint,[switch]$Rollback,[guid]$RunId=[guid]::Empty)
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot 'client-management.ps1')
+$signature=Get-AuthenticodeSignature -LiteralPath $PSCommandPath
+if($signature.Status -ne 'Valid'){throw 'Potpis probne skripte nije potvrđen.'}
+$system=[Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
+if(!($system -and $Rollback) -and ($SigningThumbprint -notmatch '^[a-fA-F0-9]{40}$' -or $signature.SignerCertificate.Thumbprint -ine $SigningThumbprint)){
+    throw 'Navedite potvrđen otisak izdavača potpisane probe.'
+}
+$subject=$signature.SignerCertificate.Subject
+$pin=$signature.SignerCertificate.Thumbprint
+$module=Join-Path $PSScriptRoot 'client-management.ps1'
+$dependency=Get-AuthenticodeSignature -LiteralPath $module
+if($dependency.Status -ne 'Valid' -or $dependency.SignerCertificate.Thumbprint -ine $pin){throw 'Potpis modula za upravljanje nije potvrđen.'}
+. $module
 Assert-Administrator
-$script:ClientState=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'GManager\CspProbe'
-$staging=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GManager CSP Probe'
+$enforcement=Join-Path $PSScriptRoot 'service\windows-enforcement.ps1'
+Assert-Signature $enforcement $subject $pin
+. $enforcement
+$parent=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'GManager'
+$script:ClientState=Join-Path $parent 'CspProbe'
 $taskName='GManagerCspProbeRollback'
 $report=Join-Path $script:ClientState 'probe-result.json'
-function Restore-Probe {
-    $journalPath=Join-Path $script:ClientState 'policy-journal.json'
-    $before=Get-Content -Encoding UTF8 -LiteralPath $journalPath -Raw|ConvertFrom-Json
-    if($before.provider -ne 'CSP' -or !([guid]::Parse($before.group) -ne [guid]::Empty)){throw 'Vlasništvo probne CSP grupe nije potvrđeno.'}
-    Invoke-Policy Remove
-    $journal=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'policy-journal.json') -Raw|ConvertFrom-Json
-    if($journal.provider -ne 'CSP' -or $journal.phase -ne 'Removed'){throw 'Uklanjanje probne grupe nije potvrđeno.'}
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+function Read-ProbeFile([string]$Name){
+    $path=Join-Path $script:ClientState $Name
+    if(Test-Path -LiteralPath $path){Get-Content -Raw -Encoding UTF8 -LiteralPath $path|ConvertFrom-Json}
 }
-# Serialize setup, repair, uninstall and the VM watchdog. A reboot releases the mutex.
+function New-ProbeResult {
+    [ordered]@{runId=[guid]::NewGuid().ToString();startedAt=[DateTimeOffset]::UtcNow.ToString('o');version=$null
+        classes=$null;policyApplied=$false;applyRequested=$false;restoring=$false;verified=$false;evidence=$null;removed=$false;rollback=$false
+        restartRequired=$null;reason=$null;rollbackReason=$null}
+}
+function Restore-Probe($Result){
+    try{
+        $Result.restoring=$true
+        Write-AtomicJson $report $Result
+        # Drain an already-running SYSTEM apply, even if it has not created the journal yet.
+        if($Result.applyRequested){
+            $policyLock=[Threading.Mutex]::new($false,'Global\GManager.Client.Policy')
+            try{
+                if(!(Enter-ClientMutex $policyLock 900000)){throw 'SYSTEM primena još traje. Ponovite rollback.'}
+                $policyLock.ReleaseMutex()
+            }finally{$policyLock.Dispose()}
+        }
+        $before=Read-ProbeFile 'policy-journal.json'
+        $ownership=Read-ProbeFile 'csp-ownership.json'
+        if($ownership -and (!$before -or $ownership.Group -ne $before.group)){throw 'Nedostaje odgovarajući glavni dnevnik CSP grupe.'}
+        if($before){
+            if($before.provider -ne 'CSP' -or [guid]$before.group -eq [guid]::Empty){throw 'Vlasništvo probne CSP grupe nije potvrđeno.'}
+            Invoke-Policy Remove
+            $after=Read-ProbeFile 'policy-journal.json'
+            if($after.phase -ne 'Removed' -or $after.group -ne $before.group){throw 'Uklanjanje probne politike nije potvrđeno.'}
+            $Result.removed=$true
+            $Result.restartRequired=[bool]$after.serviceRestoreNeedsReboot
+        }
+        $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if($task){
+            $config=Read-ClientConfig
+            $tool=Join-Path $config.Client.InstallRoot 'Test-CspCompatibility.ps1'
+            $argsExpected='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+$tool+'" -Rollback'
+            if(@($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $script:PowerShell -or
+                $task.Actions[0].Arguments -notin @($argsExpected,($argsExpected+' -RunId '+$Result.runId)) -or
+                $task.Principal.UserId -notin @('SYSTEM','NT AUTHORITY\SYSTEM','S-1-5-18')){throw 'Zadatak za oporavak ne odgovara probnoj instalaciji.'}
+        }
+        Remove-OwnedPublisher
+        if($task){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        $Result.rollback=$true
+        $Result.rollbackReason=$null
+    }catch{
+        $Result.rollback=$false
+        $Result.rollbackReason=$_.Exception.Message
+        throw
+    }finally{Write-AtomicJson $report $Result}
+}
+function Save-ProbeEvidence($Result){
+    $caps=Read-ProbeFile 'windows-capabilities.json'
+    if($caps -and $caps.PSObject.Properties.Name -contains 'CspClasses'){$Result.classes=$caps.CspClasses}
+    if(Read-ProbeFile 'probe-applied.json'){$Result.policyApplied=$true}
+    $proof=Read-ProbeFile 'enforcement-verification.json'
+    if($proof -and $proof.verified -and $proof.provider -eq 'CSP'){
+        $Result.evidence=$proof
+        $Result.verified=$true
+    }
+    Write-AtomicJson $report $Result
+}
+
 $deployment=[Threading.Mutex]::new($false,'Global\GManager.Client.Deployment')
 $held=Enter-ClientMutex $deployment 900000
 if(!$held){$deployment.Dispose();throw 'Druga operacija nad instalacijom je aktivna.'}
 try{
-if($Rollback){
-    if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json'))){
-        Remove-OwnedPublisher
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-        Write-Output 'Proba je prekinuta pre pokušaja upisa politike.'
+    if(Get-Service GManagerClient -ErrorAction SilentlyContinue){throw 'Nezavisna proba zahteva izdvojen računar bez instaliranog produkcionog Client-a.'}
+    if(!(Test-Path -LiteralPath $parent)){
+        if($Rollback){throw 'Na računaru nema probnog direktorijuma.'}
+        New-ProtectedDirectory $parent
+    }
+    Assert-GManagerProtectedPath $parent -Directory
+    if(Test-Path -LiteralPath $script:ClientState){
+        Assert-GManagerProtectedPath $script:ClientState -Directory
+        foreach($item in Get-ChildItem -LiteralPath $script:ClientState -Recurse -Force){Assert-GManagerProtectedPath $item.FullName}
+    }
+    $previous=Read-ProbeFile 'probe-result.json'
+    if($Rollback){
+        if(!(Test-Path -LiteralPath $script:ClientState)){throw 'Na računaru nema probnog direktorijuma.'}
+        if($RunId -ne [guid]::Empty -and (!$previous -or $previous.runId -ne $RunId.ToString())){return}
+        $result=New-ProbeResult
+        if($previous){foreach($prop in $previous.PSObject.Properties){$result[$prop.Name]=$prop.Value}}
+        if(!$result.reason -and !$result.verified){$result.reason='Prekinuta proba. Pokrenut je oporavak.'}
+        try{Save-ProbeEvidence $result}finally{Restore-Probe $result}
+        Write-Output "Potvrđen je rollback. Rezultat je u $report."
         return
     }
-    Restore-Probe
-    if(Test-Path -LiteralPath $report){$result=Get-Content -Raw -Encoding UTF8 -LiteralPath $report|ConvertFrom-Json;$result.rollback=$true;Write-AtomicJson $report $result}
-    Remove-OwnedPublisher
-    Write-Output 'Potvrđeno je uklanjanje probne politike.'
-    return
-}
-if(Get-Service GManagerClient -ErrorAction SilentlyContinue){throw 'Za nezavisnu probu potreban je testni računar bez instaliranog produkcionog Client-a.'}
-if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){throw 'Prethodna proba čeka oporavak. Pokrenite -Rollback.'}
-$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
-$user=Get-LocalUser -Name $PlayerAccount
-if(!$user.Enabled -or $user.SID.Value -eq $identity.User.Value -or $user.SID.Value -in @((Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value)){throw 'Izaberite aktivan standardni lokalni nalog za probu.'}
-$signature=Get-AuthenticodeSignature -LiteralPath $PSCommandPath
-if($signature.Status -ne 'Valid' -or $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$' -or $signature.SignerCertificate.Thumbprint -ine $SigningThumbprint){throw 'Potpis probne skripte ne odgovara odobrenom izdavaču.'}
-$subject=$signature.SignerCertificate.Subject
-$manifest=Assert-Package $PSScriptRoot $subject $SigningThumbprint
-. (Join-Path $PSScriptRoot 'service\windows-enforcement.ps1')
-if(Test-Path -LiteralPath $staging){
-    Assert-GManagerProtectedPath $staging -Directory
-    foreach($entry in Get-ChildItem -LiteralPath $staging -Recurse -Force){Assert-GManagerProtectedPath $entry.FullName}
-    [void](Assert-Package $staging $subject $SigningThumbprint)
-    if((Get-FileHash (Join-Path $staging 'release.json')).Hash -ne (Get-FileHash (Join-Path $PSScriptRoot 'release.json')).Hash){throw 'Sačuvani probni paket pripada drugom izdanju.'}
-}else{
-    New-ProtectedDirectory $staging -Readable
-    Copy-Item -Path (Join-Path $PSScriptRoot '*') -Destination $staging -Recurse
-    [void](Assert-Package $staging $subject $SigningThumbprint)
-}
-
-# Never schedule SYSTEM against an existing user-writable tree.
-$parent=Split-Path $script:ClientState -Parent
-if(!(Test-Path -LiteralPath $parent)){New-ProtectedDirectory $parent}
-Assert-GManagerProtectedPath $parent -Directory
-if(!(Test-Path -LiteralPath $script:ClientState)){New-ProtectedDirectory $script:ClientState}
-Assert-GManagerProtectedPath $script:ClientState -Directory
-foreach($item in Get-ChildItem -LiteralPath $script:ClientState -Force -Recurse){Assert-GManagerProtectedPath $item.FullName}
-$probeConfig=@{Client=@{Mode='Production';Version=$manifest.version;InstallRoot=$staging;PlayerSid=$user.SID.Value;VerificationSid=$identity.User.Value}}
-Write-AtomicJson (Join-Path $script:ClientState 'client.json') $probeConfig
-Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
-Save-RecoveryTools $staging $subject $SigningThumbprint
-$arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+(Join-Path $staging 'Test-CspCompatibility.ps1')+'" -Rollback'
-$action=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
-$trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 5)
-$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-try{
-    Trust-PackagePublisher $staging $subject $SigningThumbprint
-    Register-ScheduledTask -TaskName $taskName -User SYSTEM -RunLevel Highest -Action $action -Trigger @($trigger,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings|Out-Null
-    Invoke-Policy Apply
-    $proof=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'enforcement-verification.json') -Raw|ConvertFrom-Json
-    if(!$proof.verified -or $proof.provider -ne 'CSP'){throw 'Nema stvarnog dokaza CSP zaštite.'}
-    Write-AtomicJson $report @{verified=$true;rollback=$false;evidence=$proof}
-} catch {
-    Write-AtomicJson $report @{verified=$false;rollback=$false;reason=$_.Exception.Message}
-    throw
-} finally {
-    $attempted=Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json')
-    if($attempted){Restore-Probe}
-    else{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}
-    if(Test-Path -LiteralPath $report){
-        $result=Get-Content -Encoding UTF8 -LiteralPath $report -Raw|ConvertFrom-Json
-        $result.rollback=$attempted;Write-AtomicJson $report $result
+    $oldJournal=Read-ProbeFile 'policy-journal.json'
+    $publisher=Read-ProbeFile 'publisher.json'
+    if((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -or
+        ($oldJournal -and ($oldJournal.phase -ne 'Removed' -or !$previous -or !$previous.rollback)) -or
+        ((Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-ownership.json')) -and !$oldJournal) -or
+        ($publisher -and $publisher.phase -ne 'Removed')){
+        throw 'Prethodna proba čeka oporavak. Pokrenite potpisanu probu sa -Rollback i otiskom izdavača.'
     }
-    Remove-OwnedPublisher
-}
-Write-Output "Proba je završena. Rezultat i potvrda vraćanja su u $report."
+    if(Test-Path -LiteralPath $script:ClientState){
+        $archive=Join-Path $parent ('CspProbe-history-'+[guid]::NewGuid().ToString('N'))
+        [IO.Directory]::Move($script:ClientState,$archive)
+    }
+    New-ProtectedDirectory $script:ClientState
+    $result=New-ProbeResult
+    Write-AtomicJson $report $result
+    try{
+        $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+        $user=Get-LocalUser -Name $PlayerAccount
+        if(!$user.Enabled -or $user.SID.Value -eq $identity.User.Value -or $user.SID.Value -in @((Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value)){throw 'Izaberite aktivan standardni lokalni nalog za probu.'}
+        $manifest=Assert-Package $PSScriptRoot $subject $pin
+        $digest=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'release.json')).Hash
+        $stageRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GManager CSP Probe Packages'
+        if(!(Test-Path -LiteralPath $stageRoot)){New-ProtectedDirectory $stageRoot -Readable}
+        Assert-GManagerProtectedPath $stageRoot -Directory
+        $staging=Join-Path $stageRoot $digest
+        if(!(Test-Path -LiteralPath $staging)){
+            $candidate=Join-Path $stageRoot ([guid]::NewGuid().ToString('N'))
+            New-ProtectedDirectory $candidate -Readable
+            Copy-Item -Path (Join-Path $PSScriptRoot '*') -Destination $candidate -Recurse
+            [void](Assert-Package $candidate $subject $pin)
+            if((Get-FileHash -LiteralPath (Join-Path $candidate 'release.json')).Hash -ne $digest){throw 'Paket je promenjen tokom kopiranja.'}
+            [IO.Directory]::Move($candidate,$staging)
+        }
+        Assert-GManagerProtectedPath $staging -Directory
+        $ancestors=@{}
+        foreach($entry in Get-ChildItem -LiteralPath $staging -Recurse -Force){Assert-GManagerProtectedPath $entry.FullName -AncestorCache $ancestors}
+        [void](Assert-Package $staging $subject $pin)
+        if((Get-FileHash -LiteralPath (Join-Path $staging 'release.json')).Hash -ne $digest){throw 'Sačuvani probni paket ne odgovara izabranom manifestu.'}
+        $result.version=$manifest.version
+        Write-AtomicJson $report $result
+        $probeConfig=@{Client=@{Mode='Production';Version=$manifest.version;InstallRoot=$staging;PlayerSid=$user.SID.Value;VerificationSid=$identity.User.Value}}
+        Write-AtomicJson (Join-Path $script:ClientState 'client.json') $probeConfig
+        Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
+        Save-RecoveryTools $staging $subject $pin
+        $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+(Join-Path $staging 'Test-CspCompatibility.ps1')+'" -Rollback -RunId '+$result.runId
+        $action=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
+        $trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 5)
+        $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskName $taskName -User SYSTEM -RunLevel Highest -Action $action -Trigger @($trigger,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings|Out-Null
+        Trust-PackagePublisher $staging $subject $pin
+        $result.applyRequested=$true
+        Write-AtomicJson $report $result
+        Invoke-Policy Apply
+        Save-ProbeEvidence $result
+        if(!$result.verified -or !$result.policyApplied){throw 'Nema potvrde upisa i stvarnog sprovođenja CSP politike.'}
+    }catch{
+        $result.reason=$_.Exception.Message
+        throw
+    }finally{
+        try{Save-ProbeEvidence $result}finally{Restore-Probe $result}
+    }
+    Write-Output "Proba je završena. Rezultat i potvrda vraćanja su u $report."
 }finally{$deployment.ReleaseMutex();$deployment.Dispose()}

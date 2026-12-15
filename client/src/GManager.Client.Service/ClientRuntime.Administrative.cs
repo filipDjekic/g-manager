@@ -37,8 +37,9 @@ public sealed partial class ClientRuntime
             return true;
         }
         bool active = access.Status == "ACTIVE";
-        if (desktopOpen) administrativeDesktop.Arm(lease.ExpiresAt);
-        var view = new AdministrativeView(access.StationName, access.AdministratorName, access.Reason, lease.ExpiresAt,
+        var deadline = lease.ExpiresAt < access.ExpiresAt ? lease.ExpiresAt : access.ExpiresAt;
+        if (desktopOpen) administrativeDesktop.Arm(deadline);
+        var view = new AdministrativeView(access.StationName, access.AdministratorName, access.Reason, deadline,
             access.SystemOperations, administrativeDesktop.Configured, administrativeMaintenance, policy.EnforcementVerified,
             environment.Version, access.AvailableVersion, UpdateStatus(), Identity is not null, ErrorCode);
         State = new(active ? ClientMode.AdministrativeSession : ClientMode.AdministrativeLogin, "Online",
@@ -107,8 +108,8 @@ public sealed partial class ClientRuntime
         else
         {
             policy.ReapplyLocked();
-            if (policy.LockedVerified)
-                await protocol.AdministrativeLockAckAsync(token!, access.AccessId, lease.LeaseId, sequence, ct);
+            policy.VerifyDesktopClosed();
+            await protocol.AdministrativeLockAckAsync(token!, access.AccessId, lease.LeaseId, sequence, ct);
         }
 
     }
@@ -172,9 +173,20 @@ public sealed partial class ClientRuntime
             switch (action)
             {
                 case AdministrativeAction.DESKTOP:
-                    desktopOpen = true;
                     administrativeDesktop.Arm(view.LeaseDeadline!.Value);
-                    policy.ReleaseDesktop();
+                    try
+                    {
+                        policy.ReleaseDesktop();
+                        if (trusted.Now() >= view.LeaseDeadline.Value)
+                            throw new InvalidOperationException("Dozvola je istekla tokom otvaranja Windows radne površine.");
+                        desktopOpen = true;
+                    }
+                    catch
+                    {
+                        administrativeRecoveryRequired = true;
+                        LockLocal("Otvaranje Windows radne površine nije potvrđeno.");
+                        throw;
+                    }
                     administrativeMaintenance = true;
                     break;
                 case AdministrativeAction.MAINTENANCE_START:

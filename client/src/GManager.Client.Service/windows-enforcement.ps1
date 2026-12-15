@@ -62,12 +62,16 @@ function Get-GManagerWindowsCapabilities {
     $policyReadable=$false;$policyError=$null
     try{[xml]$local=Get-AppLockerPolicy -Local -Xml;[xml]$effective=Get-AppLockerPolicy -Effective -Xml;$policyReadable=$null -ne $local.AppLockerPolicy -and $null -ne $effective.AppLockerPolicy}catch{$policyError=$_.Exception.Message}
     $psAvailable=$policyReadable -and (Get-Command Set-AppLockerPolicy -ErrorAction SilentlyContinue) -and (Get-Command Test-AppLockerPolicy -ErrorAction SilentlyContinue)
-    $cspAvailable=$true;$cspError=$null
-    try{
-        foreach($class in @('ApplicationLaunchRestrictions01_EXE03','DLL03','Script03','MSI03','ApplicationLaunchRestrictions01_StoreApps03')){
-            $null=Get-CimClass -Namespace 'root\cimv2\mdm\dmmap' -ClassName ('MDM_AppLocker_'+$class) -ErrorAction Stop
-        }
-    }catch{$cspAvailable=$false;$cspError=$_.Exception.Message}
+    $cspAvailable=$true;$cspClasses=[ordered]@{};$cspErrors=@()
+    foreach($suffix in @('ApplicationLaunchRestrictions01_EXE03','DLL03','Script03','MSI03','ApplicationLaunchRestrictions01_StoreApps03')){
+        $class='MDM_AppLocker_'+$suffix
+        try{
+            $definition=Get-CimClass -Namespace 'root\cimv2\mdm\dmmap' -ClassName $class -ErrorAction Stop
+            if(!$definition){throw 'WMI klasa nije pronađena.'}
+            $cspClasses[$class]=$true
+        }catch{$cspClasses[$class]=$false;$cspAvailable=$false;$cspErrors+="$class - $($_.Exception.Message)"}
+    }
+    $cspError=$cspErrors -join ' / '
     $probeTaskLogDisabled=$false
     $missingLogs=@(foreach($channel in @('Microsoft-Windows-AppLocker/EXE and DLL','Microsoft-Windows-AppLocker/MSI and Script','Microsoft-Windows-AppLocker/Packaged app-Execution','Microsoft-Windows-TaskScheduler/Operational')){
         try{
@@ -76,7 +80,7 @@ function Get-GManagerWindowsCapabilities {
             }
         }catch{$channel}
     })
-    [pscustomobject]@{WindowsVersion=$os.Version;Architecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();NativeProcess=([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq [Runtime.InteropServices.RuntimeInformation]::OSArchitecture);Edition=[string]$version.EditionID;CspAvailable=$cspAvailable;CspError=$cspError;PowerShellAvailable=[bool]$psAvailable;SelectedProvider=$null;ApplicationIdentityStatus=[string](Get-Service AppIDSvc -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Status);Build=[int]$os.BuildNumber;Revision=[int]$version.UBR;BootTime=([DateTimeOffset]$os.LastBootUpTime).ToUniversalTime().ToString('o');ProductType=[int]$os.ProductType;Is64Bit=[Environment]::Is64BitProcess;PowerShellMajor=$PSVersionTable.PSVersion.Major;MissingCommands=$missing;ApplicationIdentityAvailable=($null -ne (Get-Service AppIDSvc -ErrorAction SilentlyContinue));PolicyReadable=$policyReadable;PolicyError=$policyError;EventLogEnabled=($missingLogs.Count -eq 0);MissingLogs=$missingLogs;ProbeTaskLogDisabled=$probeTaskLogDisabled;EnforcementVerified=$false}
+    [pscustomobject]@{WindowsVersion=$os.Version;Architecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();NativeProcess=([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq [Runtime.InteropServices.RuntimeInformation]::OSArchitecture);Edition=[string]$version.EditionID;CspAvailable=$cspAvailable;CspClasses=$cspClasses;CspError=$cspError;PowerShellAvailable=[bool]$psAvailable;SelectedProvider=$null;ApplicationIdentityStatus=[string](Get-Service AppIDSvc -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Status);Build=[int]$os.BuildNumber;Revision=[int]$version.UBR;BootTime=([DateTimeOffset]$os.LastBootUpTime).ToUniversalTime().ToString('o');ProductType=[int]$os.ProductType;Is64Bit=[Environment]::Is64BitProcess;PowerShellMajor=$PSVersionTable.PSVersion.Major;MissingCommands=$missing;ApplicationIdentityAvailable=($null -ne (Get-Service AppIDSvc -ErrorAction SilentlyContinue));PolicyReadable=$policyReadable;PolicyError=$policyError;EventLogEnabled=($missingLogs.Count -eq 0);MissingLogs=$missingLogs;ProbeTaskLogDisabled=$probeTaskLogDisabled;EnforcementVerified=$false}
 }
 function Assert-GManagerEnforcementEvidence($Evidence,$Capabilities,$Config) {
     if(!$Evidence.verified -or $Evidence.schema -ne 3 -or $Evidence.provider -ne $Capabilities.SelectedProvider -or $Evidence.playerSid -ne $Config.Client.PlayerSid -or $Evidence.clientVersion -ne $Config.Client.Version -or $Evidence.bootTime -ne $Capabilities.BootTime -or $Evidence.build -ne $Capabilities.Build -or $Evidence.revision -ne $Capabilities.Revision){throw 'Nedostaje važeća stvarna enforcement proba za ovaj boot, Windows build, nalog i verziju Client-a. Potreban je repair/recovery.'}
@@ -159,7 +163,7 @@ function Remove-GManagerOwnedRules([xml]$Policy,$Journal) {
     foreach($id in @($Journal.owned)+@($Journal.pending)){
         $node=$Policy.SelectSingleNode("/AppLockerPolicy/RuleCollection/*[@Id='$id']")
         if($node){
-            if(!$Journal.ruleXml.ContainsKey($id) -or (ConvertTo-GManagerCanonicalRule $node.OuterXml) -ne (ConvertTo-GManagerCanonicalRule $Journal.ruleXml[$id])){throw 'G-Manager pravilo je promenjeno; administrator mora razrešiti konflikt.'}
+            if(!$Journal.ruleXml.ContainsKey($id) -or (ConvertTo-GManagerCanonicalRule $node.OuterXml) -cne (ConvertTo-GManagerCanonicalRule $Journal.ruleXml[$id])){throw 'G-Manager pravilo je promenjeno; administrator mora razrešiti konflikt.'}
             $affected[$node.ParentNode.Type]=$true
             [void]$node.ParentNode.RemoveChild($node)
         }
@@ -213,7 +217,7 @@ function Add-GManagerRestrictions([xml]$Policy,[string]$Sid,[string[]]$Executabl
 function Assert-GManagerEffectivePolicy([xml]$Effective,$Rules) {
     foreach($id in $Rules.Keys){
         $node=$Effective.SelectSingleNode("/AppLockerPolicy/RuleCollection/*[@Id='$id']")
-        if(!$node -or $node.ParentNode.EnforcementMode -ne 'Enabled' -or (ConvertTo-GManagerCanonicalRule $node.OuterXml) -ne (ConvertTo-GManagerCanonicalRule $Rules[$id])){throw 'Efektivna Windows politika ne sadrži aktivno, neizmenjeno G-Manager pravilo. Proverite GPO/MDM konflikte i Windows ažuriranja.'}
+        if(!$node -or $node.ParentNode.EnforcementMode -ne 'Enabled' -or (ConvertTo-GManagerCanonicalRule $node.OuterXml) -cne (ConvertTo-GManagerCanonicalRule $Rules[$id])){throw 'Efektivna Windows politika ne sadrži aktivno, neizmenjeno G-Manager pravilo. Proverite GPO/MDM konflikte i Windows ažuriranja.'}
     }
 }
 function New-GManagerCollectionCanaries($Config,[string]$Prefix){
@@ -257,8 +261,15 @@ function Test-GManagerBlockEvent([string]$Log,[int]$Id,[datetime]$Since,[string]
     $events=@(Get-WinEvent -FilterHashtable @{LogName=('Microsoft-Windows-AppLocker/'+$Log);Id=$Id;StartTime=$Since} -ErrorAction SilentlyContinue)
     foreach($event in $events){
         [xml]$xml=$event.ToXml()
-        $user=$xml.SelectNodes("//*[local-name()='TargetUser' or local-name()='UserId' or local-name()='UserSid'] | //@UserID")
-        if(@($user|Where-Object {$_.InnerText -eq $Sid}).Count -and $xml.OuterXml.IndexOf($Target,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}
+        $user=$xml.SelectNodes("//*[local-name()='TargetUser' or local-name()='UserId' or local-name()='UserSid' or @Name='TargetUser' or @Name='UserId' or @Name='UserSid']")
+        if(!$user.Count){$user=$xml.SelectNodes("//*[local-name()='Security']/@UserID")}
+        if(!@($user|Where-Object {$_.InnerText -eq $Sid}).Count){continue}
+        $fields=$xml.SelectNodes("//*[local-name()='UserData' or local-name()='EventData']//*[not(*)]")
+        foreach($field in $fields){
+            $value=$field.InnerText
+            if($value -ieq $Target -or $value.EndsWith(('\'+$Target),[StringComparison]::OrdinalIgnoreCase) -or
+                ($Id -eq 8022 -and $value.StartsWith(($Target+'_'),[StringComparison]::OrdinalIgnoreCase))){return $true}
+        }
     }
     return $false
 }
@@ -374,7 +385,7 @@ function Assert-GManagerDesktopRecovery($Config,[string]$StateDirectory){
 function Assert-GManagerRecoveryTask([string]$StateDirectory){
     $task=Get-ScheduledTask -TaskName GManagerClientRecovery -ErrorAction Stop
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+(Join-Path $StateDirectory 'recovery\gmanagerctl.ps1')+'" watchdog'
-    if($task.State -eq 'Disabled' -or !$task.Settings.Enabled -or $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -or $task.Actions[0].Arguments -ne $arguments -or !@($task.Triggers|Where-Object {$_.Enabled -and $_.Repetition.Interval -eq 'PT1M'}).Count){throw 'Nezavisni SYSTEM oporavak nije spreman.'}
+    if($task.State -eq 'Disabled' -or !$task.Settings.Enabled -or $task.Settings.DisallowStartIfOnBatteries -or $task.Settings.StopIfGoingOnBatteries -or $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -or $task.Actions[0].Arguments -ne $arguments -or !@($task.Triggers|Where-Object {$_.Enabled -and $_.Repetition -and $_.Repetition.Interval -eq 'PT1M'}).Count){throw 'Nezavisni SYSTEM oporavak nije spreman.'}
 }
 function Confirm-GManagerFinalPolicy($Config,[string]$Nonce,[switch]$OtherUser,[switch]$Desktop) {
     # The service helper was temporarily allowed during the full test. It must now be denied.
@@ -456,14 +467,54 @@ function Remove-GManagerProbeArtifacts($Config,[string]$Nonce) {
         if(Test-Path -LiteralPath $path){Assert-GManagerProtectedPath $path;Remove-Item -LiteralPath $path -Force}
     }
 }
+function Write-GManagerPolicyJson([string]$Path,$Value) {
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $Value -Depth 30))
+    $stream=[IO.FileStream]::new($Path+'.tmp',[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough)
+    try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+    if(Test-Path -LiteralPath $Path){[IO.File]::Replace($Path+'.tmp',$Path,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($Path+'.tmp',$Path)}
+}
 function Invoke-GManagerPolicyTransaction {
-    param([string]$Action,[string]$StateDirectory,[switch]$VerifyEnforcement)
+    param([string]$Action,[string]$StateDirectory,[switch]$VerifyEnforcement,[guid]$ProbeRunId=[guid]::Empty)
     $lock=[Threading.Mutex]::new($false,'Global\GManager.Client.Policy')
     $held=$false
     try{
         try{$held=$lock.WaitOne(180000)}catch [Threading.AbandonedMutexException]{$held=$true}
         if(!$held){throw 'Druga promena politike je u toku.'}
+        if($Action -eq 'Apply' -and (Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
+            $run=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $StateDirectory 'probe-result.json')|ConvertFrom-Json
+            if($ProbeRunId -eq [guid]::Empty -or $run.runId -ne $ProbeRunId.ToString() -or !$run.applyRequested -or $run.restoring){
+                throw 'Zahtev pripada prethodnoj ili završenoj probi.'
+            }
+        }
         $journalPath=Join-Path $StateDirectory 'policy-journal.json'
+        $receiptPath=Join-Path $StateDirectory 'csp-install-rollback.json'
+        if($Action -eq 'Apply' -and $VerifyEnforcement -and (Split-Path $StateDirectory -Leaf) -ne 'CspProbe' -and
+            (Test-Path -LiteralPath $receiptPath) -and (Test-Path -LiteralPath $journalPath)){
+            $receipt=Get-Content -Raw -Encoding UTF8 -LiteralPath $receiptPath|ConvertFrom-Json
+            $current=Get-Content -Raw -Encoding UTF8 -LiteralPath $journalPath|ConvertFrom-Json
+            if($receipt.PSObject.Properties.Name -contains 'retryAfterBoot' -and $current.provider -eq 'CSP' -and
+                $current.group -eq $receipt.group -and $current.phase -eq 'Removed'){
+                $caps=Get-GManagerWindowsCapabilities
+                if($caps.BootTime -eq $receipt.retryAfterBoot){throw 'Pre nastavka instalacije potreban je restart Windows-a.'}
+                if($caps.PowerShellAvailable){
+                    $ownership=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'csp-ownership.json')|ConvertFrom-Json
+                    if($ownership.Group -ne $receipt.group -or $null -ne $ownership.Pending){throw 'CSP dnevnik ne potvrđuje završenu transakciju ove grupe.'}
+                    $serviceSettings=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AppIDSvc'
+                    $delayed=if($serviceSettings.PSObject.Properties.Name -contains 'DelayedAutoStart'){[int]$serviceSettings.DelayedAutoStart}else{0}
+                    if([int]$serviceSettings.Start -ne $receipt.originalStart -or $delayed -ne $receipt.originalDelayed){
+                        throw 'Početna startup konfiguracija AppIDSvc nije potvrđena posle restarta.'
+                    }
+                    $config=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'client.json')|ConvertFrom-Json
+                    $adapter=New-GManagerPolicyProvider 'CSP' $StateDirectory $config
+                    $observed=$adapter.Read($false)
+                    if($observed.SelectNodes('/AppLockerPolicy/*').Count -or @($current.owned).Count -or @($current.pending).Count -or $current.appIdService){
+                        throw 'Pre promene providera potrebno je potvrditi praznu CSP grupu i završen rollback.'
+                    }
+                    Invoke-GManagerPolicyWrite Apply $StateDirectory -VerifyEnforcement -PowerShellRetry
+                    return
+                }
+            }
+        }
         $firstInstall=$Action -eq 'Apply' -and $VerifyEnforcement -and !(Test-Path -LiteralPath $journalPath)
         try{Invoke-GManagerPolicyWrite $Action $StateDirectory -VerifyEnforcement:$VerifyEnforcement}
         catch{
@@ -475,6 +526,15 @@ function Invoke-GManagerPolicyTransaction {
             # No collection may be written before that journal is persisted.
             if(Test-Path -LiteralPath (Join-Path $StateDirectory 'csp-ownership.json')){
                 Invoke-GManagerPolicyWrite Remove $StateDirectory
+                $restored=Get-Content -Raw -Encoding UTF8 -LiteralPath $journalPath|ConvertFrom-Json
+                if($restored.phase -ne 'Removed'){throw 'Vraćanje CSP politike nije potvrđeno.'}
+                if($restored.serviceRestoreNeedsReboot){
+                    $restored|Add-Member -NotePropertyName retryAfterBoot -NotePropertyValue (Get-GManagerWindowsCapabilities).BootTime
+                    $restored|Add-Member -NotePropertyName originalStart -NotePropertyValue $entry.appIdService.start
+                    $restored|Add-Member -NotePropertyName originalDelayed -NotePropertyValue $entry.appIdService.delayedAutoStart
+                    Write-GManagerPolicyJson $receiptPath $restored
+                    throw "CSP nije dostupan ($($failure.Exception.Message)). Restartujte Windows pre nastavka instalacije."
+                }
             }elseif($entry.phase -ne 'Prepared' -or $entry.appIdService){throw}
             Copy-Item -LiteralPath $journalPath -Destination (Join-Path $StateDirectory 'csp-install-rollback.json') -Force
             try{Invoke-GManagerPolicyWrite Apply $StateDirectory -VerifyEnforcement -PowerShellRetry}
@@ -488,12 +548,6 @@ function Invoke-GManagerPolicyWrite {
     $acquired=$false
     try{$acquired=$mutex.WaitOne(180000)}catch [Threading.AbandonedMutexException]{$acquired=$true}
     if(!$acquired){$mutex.Dispose();throw 'Druga promena politike je u toku.'}
-    function Write-GManagerPolicyJson([string]$Path,$Value) {
-        $bytes=[Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $Value -Depth 30))
-        $stream=[IO.FileStream]::new($Path+'.tmp',[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough)
-        try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
-        if(Test-Path -LiteralPath $Path){[IO.File]::Replace($Path+'.tmp',$Path,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($Path+'.tmp',$Path)}
-    }
     function Write-PolicyEvent([string]$Result) {
         @{timestamp=[DateTimeOffset]::UtcNow.ToString('o');eventCode=('POLICY_'+$Action.ToUpperInvariant());state=$Result;actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}|ConvertTo-Json -Compress|Add-Content -LiteralPath (Join-Path $StateDirectory 'policy-events.jsonl') -Encoding UTF8
     }
@@ -523,6 +577,7 @@ function Invoke-GManagerPolicyWrite {
         Write-GManagerPolicyJson (Join-Path $StateDirectory 'windows-capabilities.json') $capabilities
         if($Action -in @('Apply','Suspend')){
             Assert-GManagerWindowsCapabilities $capabilities
+            if($selected -eq 'CSP' -and !$capabilities.CspAvailable){throw "Nedostaju CSP WMI klase. $($capabilities.CspError)"}
             if($selected -eq 'PowerShell' -and !$capabilities.PowerShellAvailable){throw "Izabrani PowerShell provider nije dostupan. $($capabilities.PolicyError)"}
         }
         $provider=New-GManagerPolicyProvider $selected $StateDirectory $config
@@ -551,7 +606,13 @@ function Invoke-GManagerPolicyWrite {
         # Reconcile an interrupted write from the Local store, never from Effective/domain GPO.
         if($fresh -and $selected -eq 'CSP'){$current=$provider.Read($false)}
         if($Action -in @('Apply','Suspend')){
-            $null=Get-GManagerForeignPolicyStamp $journal.group -RejectForeignCsp -RejectGroupPolicy:($selected -eq 'CSP')
+            $foreign=Get-GManagerForeignPolicyStamp $journal.group -RejectForeignCsp -RejectGroupPolicy:($selected -eq 'CSP')
+            if($scope -eq 'CspProbe' -and $fresh){
+                $journal.probeNonce=[guid]::NewGuid().ToString('N')
+                Write-GManagerPolicyJson $journalPath $journal
+                Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
+                Write-GManagerPolicyJson (Join-Path $StateDirectory 'probe-baseline.json') @{group=$journal.group;foreign=$foreign}
+            }
         }
         Remove-GManagerOwnedRules $current $journal
         $startupFile=Join-Path $StateDirectory 'administrative-startup.json'
@@ -631,6 +692,9 @@ function Invoke-GManagerPolicyWrite {
                 (Get-Service AppIDSvc).WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running,[TimeSpan]::FromSeconds(15))
                 $provider.Write($current)
                 Assert-GManagerEffectivePolicy ($provider.Read($false)) $rules
+                if($scope -eq 'CspProbe'){
+                    Write-GManagerPolicyJson (Join-Path $StateDirectory 'probe-applied.json') @{group=$journal.group;at=[DateTimeOffset]::UtcNow.ToString('o')}
+                }
                 if($selected -eq 'PowerShell'){Assert-GManagerEffectivePolicy ($provider.Read($true)) $rules}
                 $restoreTaskLog=$capabilities.PSObject.Properties.Name -contains 'ProbeTaskLogDisabled' -and $capabilities.ProbeTaskLogDisabled
                 try{
@@ -702,6 +766,14 @@ function Invoke-GManagerPolicyWrite {
                 $journal.probeNonce=[guid]::NewGuid().ToString('N');Write-GManagerPolicyJson $journalPath $journal
                 Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
             }
+            $baselinePath=Join-Path $StateDirectory 'probe-baseline.json'
+            if($Action -eq 'Remove' -and $scope -eq 'CspProbe' -and (Test-Path -LiteralPath $baselinePath)){
+                $baseline=Get-Content -Raw -Encoding UTF8 -LiteralPath $baselinePath|ConvertFrom-Json
+                if($baseline.group -ne $journal.group -or $baseline.foreign -cne (Get-GManagerForeignPolicyStamp $journal.group)){throw 'Nezavisna Windows politika se razlikuje od početnog stanja probe.'}
+                $journal.probeNonce=[guid]::NewGuid().ToString('N')
+                Write-GManagerPolicyJson $journalPath $journal
+                Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
+            }
             if($Action -eq 'Remove' -and $journal.appIdService){
                 $settings=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AppIDSvc'
                 $originalDelayed=if($journal.appIdService.PSObject.Properties.Name -contains 'delayedAutoStart'){[int]$journal.appIdService.delayedAutoStart}else{0}
@@ -722,6 +794,9 @@ function Invoke-GManagerPolicyWrite {
                 if($journal.appIdService.PSObject.Properties.Name -contains 'delayedPresent' -and !$journal.appIdService.delayedPresent){
                     $settings=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AppIDSvc'
                     if($settings.PSObject.Properties.Name -contains 'DelayedAutoStart' -and $settings.DelayedAutoStart -eq 0){Remove-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\AppIDSvc' -Name DelayedAutoStart}
+                }
+                if(!$journal.appIdService.wasRunning -and (Get-Service AppIDSvc).Status -eq 'Running'){
+                    $journal.serviceRestoreNeedsReboot=$true
                 }
             }
             Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') @{verified=$false;timestamp=[DateTimeOffset]::UtcNow.ToString('o');state=$Action}

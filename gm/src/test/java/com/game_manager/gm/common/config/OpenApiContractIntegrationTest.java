@@ -94,6 +94,12 @@ class OpenApiContractIntegrationTest {
         assertThat(grantSchema.path("additionalProperties").isBoolean()).isTrue();
         assertThat(grantSchema.path("additionalProperties").asBoolean()).isFalse();
 
+        JsonNode accessSchema = paths.get("/api/v1/stations/{stationId}/administrative-access")
+                .at("/post/requestBody/content/application~1json/schema");
+        if (accessSchema.has("$ref")) accessSchema = document.at(accessSchema.get("$ref").asText().substring(1));
+        assertThat(accessSchema.path("properties").propertyStream().map(Map.Entry::getKey).toList())
+                .containsExactlyInAnyOrder("requestId", "administratorId", "minutes", "reason");
+
         REQUIRED_PATHS.forEach(path -> paths.get(path).properties().forEach(entry -> {
             JsonNode operation = entry.getValue();
             for (String status : Set.of("400", "401", "403", "409", "429", "500")) {

@@ -18,7 +18,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 /** The same data-preservation contracts run on H2 and disposable MySQL 8.4. */
 public abstract class GamingTimeMigrationContract {
-    private static final int LATEST_SCHEMA_VERSION = 55;
+    private static final int LATEST_SCHEMA_VERSION = 57;
 
     protected abstract SingleConnectionDataSource database();
 
@@ -88,6 +88,8 @@ public abstract class GamingTimeMigrationContract {
         try {
             var db=new JdbcTemplate(source);
             assertThat(flyway(source,null).migrate().migrationsExecuted).isEqualTo(LATEST_SCHEMA_VERSION);
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM station_administrative_access", Integer.class)).isZero();
+            assertThat(db.queryForList("SELECT administrative_runtime_id, windows_provider, windows_verification FROM station_heartbeats")).isEmpty();
             assertThat(db.queryForObject("SELECT COUNT(*) FROM gaming_time_accounts",Integer.class)).isZero();
             assertThat(db.queryForObject("SELECT minute_price FROM gaming_time_price WHERE id=1",BigDecimal.class)).isNull();
             assertThat(flyway(source,null).migrate().migrationsExecuted).isZero();

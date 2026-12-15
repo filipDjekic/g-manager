@@ -28,6 +28,28 @@ public sealed class CspPolicyTests : IDisposable
     }
 
     CspPolicyTransaction Open() => new(store, directory.FullName, group);
+    [Fact]
+    public void BridgeEncodingPreservesUnicodeAndEscapedRuleValues()
+    {
+        var collection = Policy("Čaj & igre <1>").Elements().First();
+        string encoded = AppLockerCspProvider.EncodePolicy(collection);
+        Assert.StartsWith("&lt;RuleCollection", encoded);
+        Assert.True(XNode.DeepEquals(collection, AppLockerCspProvider.DecodePolicy(encoded)));
+        Assert.True(XNode.DeepEquals(collection, AppLockerCspProvider.DecodePolicy(collection.ToString())));
+    }
+
+    [Fact]
+    public void ReadbackAcceptsReorderedRulesButDetectsChangedAuthorization()
+    {
+        var policy = Policy("Igrač");
+        foreach (var rule in policy.Elements().Elements()) rule.SetAttributeValue("Id", Guid.NewGuid());
+        Open().Write(policy, Sid);
+        var collection = store.Rows[(group, "Dll")];
+        collection.ReplaceNodes(collection.Elements().Reverse().ToArray());
+        Assert.True(XNode.DeepEquals(policy, Open().Read()));
+        collection.Elements().First().SetAttributeValue("UserOrGroupSid", "S-1-1-0");
+        Assert.Throws<InvalidDataException>(() => Open().Read());
+    }
     static XElement Empty => new("AppLockerPolicy", new XAttribute("Version","1"));
     static XElement Policy(string marker)
     {

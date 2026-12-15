@@ -152,12 +152,18 @@ function Start-ClientService {
 function Invoke-Policy([string]$Action) {
     $scriptPath=Join-Path $script:ClientState 'recovery\apply-policy.ps1'
     if($Action -notin @('Apply','Remove','Suspend')){throw 'Nepoznata operacija politike.'}
+    $probeArgs=@()
+    if((Split-Path $script:ClientState -Leaf) -eq 'CspProbe' -and $Action -eq 'Apply'){
+        $probe=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'probe-result.json')|ConvertFrom-Json
+        $probeArgs=@('-ProbeRunId',([guid]$probe.runId).ToString())
+    }
     if([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem){
-        Invoke-Native $script:PowerShell @('-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',$scriptPath,'-Action',$Action,'-StateDirectory',$script:ClientState,'-VerifyEnforcement')
+        Invoke-Native $script:PowerShell (@('-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',$scriptPath,'-Action',$Action,'-StateDirectory',$script:ClientState,'-VerifyEnforcement')+$probeArgs)
         return
     }
     $task='GManagerClientPolicy-'+[guid]::NewGuid().ToString('N')
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "{0}" -Action {1} -StateDirectory "{2}" -VerifyEnforcement' -f $scriptPath,$Action,$script:ClientState
+    if($probeArgs.Count){$arguments+=' '+($probeArgs -join ' ')}
     $job=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $task -Action $job -User SYSTEM -RunLevel Highest -Settings $settings|Out-Null
@@ -203,13 +209,13 @@ function Register-RecoveryTasks {
     $action=New-ScheduledTaskAction -Execute $script:PowerShell -Argument "-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File `"$cli`" watchdog"
     $trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $boot=New-ScheduledTaskTrigger -AtStartup
-    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
     Register-ScheduledTask -TaskName 'GManagerClientRecovery' -Action $action -Trigger @($trigger,$boot) -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force|Out-Null
 }
 function Register-MaintenanceExpiry([DateTimeOffset]$Expiry) {
     $action=New-ScheduledTaskAction -Execute $script:PowerShell -Argument "-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File `"$(Join-Path $script:ClientState 'recovery\gmanagerctl.ps1')`" watchdog"
     $trigger=New-ScheduledTaskTrigger -Once -At $Expiry.LocalDateTime
-    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
+    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName 'GManagerClientMaintenanceExpiry' -Action $action -Trigger $trigger -Settings $settings -User SYSTEM -RunLevel Highest -Force|Out-Null
 }
 function Save-RecoveryTools([string]$PackageDirectory,[string]$Subject,[string]$Thumbprint) {

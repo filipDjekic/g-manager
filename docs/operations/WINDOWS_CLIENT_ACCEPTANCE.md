@@ -1,5 +1,7 @@
 # Windows 10 i Windows 11 — fizički prijem klijenta
 
+Za redosled A–H, stvarne komande, naloge, kriterijume i lokacije dokaza koristite [postupak za jedan laptop](WINDOWS_CLIENT_MANUAL_RUNBOOK.md). Fizičke provere slede tek posle uspešnog build-a i izolovanih testova.
+
 Sva polja matrice imaju status **NOT VERIFIED**. Izolovani testovi koriste memorijski WMI store, zamene za Windows komande i testni backend. Za promenu statusa evidentirajte izdanje, build i reviziju, arhitekturu, verziju potpisanog paketa, izabrani provider, datume, događaje i rezultate oporavka.
 
 | Izdanje | Windows 10 x64 | Windows 10 ARM64 | Windows 11 x64 | Windows 11 ARM64 |
@@ -8,6 +10,8 @@ Sva polja matrice imaju status **NOT VERIFIED**. Izolovani testovi koriste memor
 | Pro | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 | Enterprise | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 | Education | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| Home Single Language | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
+| IoT Enterprise / IoT Enterprise LTSC | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 | Enterprise LTSC | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 | N / KN dostupne varijante svakog izdanja | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED |
 
@@ -25,7 +29,7 @@ Microsoft navodi Pro, Enterprise, Education i IoT za odgovarajuće CSP čvorove.
 
 1. Sačuvajte VM snapshot ili punu rezervnu kopiju i izvezite vlastite i nezavisne politike. Pripremite standardni nalog igrača, postojeću administratorsku autorizaciju i aktivan nalog za proveru očuvanog pristupa.
 2. Proverite Authenticode, otisak sertifikata, CMS manifest i SHA-256 novog paketa. Zabeležite AppIDSvc, lokalna i domenska pravila, MDM, dostupnost potrebnih Windows komandi, status AppLocker i Task Scheduler dnevnika i boot vreme.
-3. Na izdvojenom sistemu bez klijenta iz potpisanog paketa pokrenite **Test-CspCompatibility.ps1 -PlayerAccount Igrac -SigningThumbprint $otisak** uz odobrenje administratora. Rezultat je **%ProgramData%/GManager/CspProbe/probe-result.json**. Proverite i uspešnu primenu i rollback. Ako dođe do prekida, pokrenite isti potpisani alat sa **-Rollback** i uporedite sve nezavisne politike sa izvozom.
+3. Na izdvojenom sistemu bez klijenta iz potpisanog paketa pokrenite `Test-CspCompatibility.ps1 -PlayerAccount Igrac -SigningThumbprint $otisak` iz povišenog PowerShell-a. Rezultat je `%ProgramData%/GManager/CspProbe/probe-result.json`. Proverite upis, stvarno izvršavanje i rollback. Posle prekida koristite isti potpisani alat sa `-Rollback -SigningThumbprint $otisak` i uporedite nezavisne politike sa izvozom.
 4. Pokrenite Setup. U potpisanim binarnim datotekama i lokalnom dokazu proverite dozvoljeni EXE/DLL, zabranu EXE/DLL, VBS, MSI, Appx i interpretera, tačan SID, vreme i događaje 8004, 8007 i 8022. Proverite i pozitivan rezultat za drugi nalog i uklanjanje privremenog domaćina skripte. Svaki neodređen ishod blokira prijem.
 5. Restartovati Windows. Proveriti Automatic LocalSystem Service, recovery task i Shell task pri player logon-u, sa Limited principal-om. Pre gaming prijave igrač ne sme pokrenuti igru, Explorer, Task Manager, CMD, Windows PowerShell, `pwsh`, WSH, `mshta`, `rundll32`, `msiexec` ili Store/Calculator packaged app. Ponoviti dostupne x86 i x64 hostove. Kopirani/renamovani EXE u Downloads, USB, temp ili drugom user-writable direktorijumu mora biti blokiran; isto važi za `.cmd`, `.ps1`, `.vbs`, `.js`, `.msi` i DLL payload.
 6. Otvoriti sesiju kroz postojeći staff/backend tok i prijaviti kupca u Shell. Proveriti countdown, dozvoljeni launcher, konkretnu igru, helper i anti-cheat. Drugi launcher child, preuzeti EXE i neodobren DLL moraju ostati blokirani. Writable/reparse/UNC/ADS putanja ili pogrešan hash/publisher moraju odbiti konfiguraciju/prijavu. Launcher nije opšta dozvola svim njegovim igrama.

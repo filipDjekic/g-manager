@@ -428,6 +428,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
         if(recovery.Lease.Directive=="ACTIVE" && recovery.Lease.SessionId!=sessionId) { lock(stateSync) recovery=recovery with { PendingLockSequence=null,PendingLockSessionId=null }; return; }
         policy.ReapplyLocked();
         if (!policy.LockedVerified) return;
+        policy.VerifyDesktopClosed();
         await protocol.LockAckAsync(token!,sessionId,sequence,recovery.Lease.LeaseId,"Client locally locked",ct);
         lock(stateSync) recovery=recovery with { PendingLockSequence=null,PendingLockSessionId=null };
     }

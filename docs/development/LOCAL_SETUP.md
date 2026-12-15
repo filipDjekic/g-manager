@@ -86,12 +86,12 @@ Opcioni [compose.client-https.yml](../../compose.client-https.yml) dodaje Caddy 
 docker compose -f docker-compose.yml -f compose.client-https.yml up -d client-https
 ```
 
-[Caddyfile](../../Caddyfile.client-local) definiše `https://localhost:8443` i `https://gmanager.test:8443` i prosleđuje ih **direktno backendu**. To nije kompletan SPA HTTPS frontend. Za udaljenu stanicu `localhost` označava samu stanicu; `gmanager.test` mora DNS/hosts podešavanjem pokazivati na server. Pripremite firewall i poverenje u CA koji je generisala konkretna Caddy instanca. Prisustvo `.crt` fajla u repozitorijumu ne dokazuje da je to CA trenutnog Caddy volume-a. TLS provera se ne isključuje.
+Na jednom laptopu koristite `https://localhost:8443/`. Caddy prosleđuje API backendu i putanju `/downloads/gmanager-client/GManager.Client.zip` postojećem frontend serveru sa release artefaktima. Web aplikacija ostaje na portu 5173. CA izvezite iz aktivnog Caddy volume-a. Za udaljenu stanicu postojeće ime `gmanager.test` mora pokazivati na adresu servera. [Lokalna konfiguracija](../../Caddyfile.client-local)
 
 ## Početni podaci i razvoj Client-a
 
 Migracije kreiraju šemu i ugrađene referentne podatke, ali ne pune kompletnu demo igraonicu. [Development seed](../DEVELOPMENT_SEED.md) je odvojen i zahteva postojeći `owner@example.com` nalog. Posle seed-a proverite konkretne resource dodele zaposlenih pre gaming operative.
 
-Za Service/Shell razvoj koristite [Windows Client vodič](../operations/WINDOWS_CLIENT.md). `start-development.ps1` zahteva prethodno pripremljene izvršne fajlove i ne radi build. Development ne primenjuje Windows restrikcije i ne potvrđuje fizički lock.
+Skripta `start-development.ps1` priprema Debug Service i Shell i koristi simulirani enforcement. Za pripremu development stanice i pokretanje pogledajte [Windows Client vodič](../operations/WINDOWS_CLIENT.md).
 
 Provere za kasnije izvršavanje su u [TESTING.md](TESTING.md); dijagnostika starta u [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md).

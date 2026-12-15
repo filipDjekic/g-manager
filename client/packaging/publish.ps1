@@ -21,7 +21,7 @@ try{
     foreach($name in @('GManager-Setup.ps1','GManager-SetupWizard.ps1','GManager-Setup.cmd','GManager-Management.ps1','install-service.ps1','uninstall-service.ps1','update-client.ps1','support-bundle.ps1','pilot-diagnostics.ps1','Test-CspCompatibility.ps1','gmanagerctl.ps1','gmanagerctl.cmd','client-management.ps1')){
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
     }
-    if(Get-ChildItem -LiteralPath $stage -Recurse -File|Where-Object {$_.Extension -in @('.pfx','.p12','.key','.pem')}){throw 'Privatni klju? ili sertifikat nije dozvoljen u paketu.'}
+    if(Get-ChildItem -LiteralPath $stage -Recurse -File|Where-Object {$_.Extension -in @('.pfx','.p12','.key','.pem')}){throw 'Privatni ključ ili sertifikat nije dozvoljen u paketu.'}
     $certificate=Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint"
     if(!$certificate.HasPrivateKey -or $certificate.NotAfter -lt (Get-Date)){throw 'Potreban je važeći code-signing sertifikat sa privatnim ključem na release računaru.'}
     foreach($file in Get-ChildItem -LiteralPath $stage -Recurse -File|Where-Object { $_.Extension -in @('.exe','.ps1') -or $_.Name -like 'GManager.*.dll' }){

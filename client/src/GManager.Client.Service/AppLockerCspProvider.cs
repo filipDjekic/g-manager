@@ -33,15 +33,44 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
             $"SELECT * FROM {name} WHERE ParentID='{Parent(group)}' AND InstanceID='{instance}'"));
         using var rows = search.Get();
         return rows.Cast<ManagementObject>().SingleOrDefault(row =>
-            string.Equals((string?)row["ParentID"], Parent(group), StringComparison.Ordinal) &&
-            string.Equals((string?)row["InstanceID"], instance, StringComparison.Ordinal));
+            string.Equals((string?)row["ParentID"], Parent(group), StringComparison.OrdinalIgnoreCase) &&
+            string.Equals((string?)row["InstanceID"], instance, StringComparison.OrdinalIgnoreCase));
     }
 
     static XElement? Decode(ManagementObject? item)
     {
         if (item == null) return null;
         var value = (string?)item["Policy"] ?? throw new InvalidDataException("CSP instanca nema XML pravila.");
-        return XElement.Parse(value.TrimStart().StartsWith('<') ? value : WebUtility.HtmlDecode(value));
+        return DecodePolicy(value);
+    }
+
+    internal static XElement DecodePolicy(string value) =>
+        XElement.Parse(value.TrimStart().StartsWith('<') ? value : WebUtility.HtmlDecode(value));
+
+    internal static string EncodePolicy(XElement collection) =>
+        System.Security.SecurityElement.Escape(collection.ToString(SaveOptions.DisableFormatting))!;
+
+    internal static bool Equivalent(XElement? left, XElement? right)
+    {
+        if (XNode.DeepEquals(left, right)) return true;
+        if (left == null || right == null) return false;
+        return XNode.DeepEquals(Normalize(left), Normalize(right));
+    }
+
+    static XElement Normalize(XElement element)
+    {
+        var result = new XElement(element.Name,
+            element.Attributes().OrderBy(a => a.Name.ToString(), StringComparer.Ordinal));
+        foreach (var node in element.Nodes())
+            result.Add(node is XElement child ? Normalize(child) : node);
+
+        // Rule order and the order of path exceptions do not affect AppLocker decisions.
+        // Retain duplicates, every attribute, and the order of unknown or mixed content.
+        if ((result.Name == "RuleCollection" && result.Elements().All(e => e.Attribute("Id") != null)
+            || result.Name == "Exceptions" && result.Elements().All(e => e.Name == "FilePathCondition"))
+            && result.Nodes().All(n => n is XElement))
+            result.ReplaceNodes(result.Elements().OrderBy(e => e.ToString(SaveOptions.DisableFormatting), StringComparer.Ordinal).ToArray());
+        return result;
     }
 
     public XElement? Read(Guid group, string type)
@@ -53,7 +82,7 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
     public void Replace(Guid group, string type, XElement? previous, XElement? next)
     {
         using var existing = Find(group, type);
-        if (!XNode.DeepEquals(Decode(existing), previous))
+        if (!Equivalent(Decode(existing), previous))
             throw new InvalidDataException($"CSP kolekcija {type} je promenjena izvan transakcije.");
         if (next == null) { existing?.Delete(); return; }
         var (name, instance) = Collections[type];
@@ -65,8 +94,7 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
             target["ParentID"] = Parent(group);
             target["InstanceID"] = instance;
         }
-        // Policy is the RuleCollection string. SyncML envelope escaping belongs to the transport.
-        target["Policy"] = next.ToString(SaveOptions.DisableFormatting);
+        target["Policy"] = EncodePolicy(next);
         target.Put(new PutOptions { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly });
     }
 }
@@ -98,7 +126,7 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
     void Verify(Guid group, XElement policy)
     {
         foreach (var type in Types)
-            if (!XNode.DeepEquals(store.Read(group, type), Collection(policy, type)))
+            if (!AppLockerCspProvider.Equivalent(store.Read(group, type), Collection(policy, type)))
                 throw new InvalidDataException($"Sadržaj CSP kolekcije {type} ne odgovara dnevniku vlasništva.");
     }
 
@@ -112,8 +140,8 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             {
                 var actual = store.Read(journal.Group, type);
                 var before = Collection(original, type);
-                if (XNode.DeepEquals(actual, before)) continue;
-                if (!XNode.DeepEquals(actual, Collection(pending, type)))
+                if (AppLockerCspProvider.Equivalent(actual, before)) continue;
+                if (!AppLockerCspProvider.Equivalent(actual, Collection(pending, type)))
                     throw new InvalidDataException($"Vraćanje je zaustavljeno zbog promene vlasništva kolekcije {type}.");
                 store.Replace(journal.Group, type, actual, before);
             }
@@ -152,7 +180,7 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             {
                 var before = Collection(previous, type);
                 var next = Collection(policy, type);
-                if (!XNode.DeepEquals(before, next)) store.Replace(journal.Group, type, before, next);
+                if (!AppLockerCspProvider.Equivalent(before, next)) store.Replace(journal.Group, type, before, next);
             }
             Verify(journal.Group, policy);
             Save(journal with { Current = journal.Pending, Pending = null });

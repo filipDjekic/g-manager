@@ -18,6 +18,7 @@ import com.game_manager.gm.station.AdministrativeAccessStore.Access;
 import com.game_manager.gm.station.AdministrativeAccessStore.Status;
 import com.game_manager.gm.user.User;
 import com.game_manager.gm.user.UserRepository;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
 import java.sql.Timestamp;
 import java.time.*;
@@ -62,6 +63,7 @@ public class AdministrativeAccessService {
     @Value("${app.gaming-client.version}") private String availableVersion;
     @Value("${app.gaming-client.status}") private String releaseStatus;
 
+    @Schema(name = "AdministrativeAccessGrant")
     public record Grant(@NotNull UUID requestId, @NotNull UUID administratorId, @Min(1) @Max(240) int minutes,
             @NotBlank @Size(max = 500) String reason) {}
     public record Candidate(UUID id, String name, Role role, boolean inScope) {}

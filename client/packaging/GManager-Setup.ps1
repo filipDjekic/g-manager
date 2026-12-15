@@ -27,6 +27,9 @@ $mutex=[Threading.Mutex]::new($false,'Global\GManager.Client.Deployment')
 if(!(Enter-ClientMutex $mutex)){throw 'Instalacija ili ažuriranje je već u toku.'}
 $addedCertificate=$null
 try {
+    if(Get-ScheduledTask -TaskName GManagerCspProbeRollback -ErrorAction SilentlyContinue){throw 'Prvo završite rollback nezavisne CSP probe.'}
+    $uninstallPath=Join-Path $script:ClientState 'uninstall.json'
+    if((Test-Path -LiteralPath $uninstallPath) -and (Get-Content -Raw -Encoding UTF8 -LiteralPath $uninstallPath|ConvertFrom-Json).phase -ne 'Complete'){throw 'Prvo završite započetu deinstalaciju iz recovery direktorijuma.'}
     if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')) -and (Get-Service GManagerClient -ErrorAction SilentlyContinue)){
         throw 'Zatečena je legacy instalacija bez originalnog policy journal-a. Administrator prvo mora vratiti prethodne lokalne AppLocker/Chrome/NTFS postavke iz sopstvene rezervne kopije; identitet.dpapi sačuvajte. Installer neće nagađati originalnu Windows politiku.'
     }
@@ -140,7 +143,7 @@ try {
     $shellAction=New-ScheduledTaskAction -Execute (Join-Path $script:ClientRoot 'shell\GManager.Client.Shell.exe')
     $shellTrigger=New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\$PlayerAccount"
     $shellPrincipal=New-ScheduledTaskPrincipal -UserId $player.SID.Value -LogonType Interactive -RunLevel Limited
-    $shellSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    $shellSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName 'GManagerClientShell' -Action $shellAction -Trigger $shellTrigger -Principal $shellPrincipal -Settings $shellSettings -Force|Out-Null
     $updateAction=New-ScheduledTaskAction -Execute $script:PowerShell -Argument "-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File `"$(Join-Path $script:ClientState 'recovery\update-client.ps1')`" -Automatic"
     $updateTrigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 15)
@@ -159,7 +162,9 @@ try {
     Write-Host "G-MANAGER · Finish. Instalacija je završena. Za upravljanje: `"$script:ClientRoot\gmanagerctl.cmd`" status"
 }catch{
     $failure=$_
-    if(Test-Path -LiteralPath (Join-Path $script:ClientState 'deployment.json')){try{Resolve-ClientTransaction}catch{Write-Warning 'Rollback nije završen. Koristite ProgramData\GManager\Client\recovery\gmanagerctl.ps1 repair -Recovery.'}}
+    if(Test-Path -LiteralPath (Join-Path $script:ClientState 'deployment.json')){
+        try{Resolve-ClientTransaction}catch{throw "Instalacija nije uspela ($($failure.Exception.Message)). Rollback čeka oporavak ($($_.Exception.Message)). Sačuvajte dnevnik i poverenje izdavača za recovery."}
+    }
     $caRecord=Join-Path $script:ClientState 'installed-ca.json'
     if(Test-Path -LiteralPath $caRecord){$ownedCa=Get-Content -Encoding UTF8 -LiteralPath $caRecord -Raw|ConvertFrom-Json;if($ownedCa.phase -eq 'Pending'){Remove-OwnedCa}}
     $publisherPath=Join-Path $script:ClientState 'publisher.json'
