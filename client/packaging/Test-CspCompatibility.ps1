@@ -27,28 +27,29 @@ function Read-ProbeFile([string]$Name){
 function New-ProbeResult {
     [ordered]@{runId=[guid]::NewGuid().ToString();startedAt=[DateTimeOffset]::UtcNow.ToString('o');version=$null
         classes=$null;policyApplied=$false;applyRequested=$false;restoring=$false;verified=$false;evidence=$null;removed=$false;rollback=$false
-        restartRequired=$null;reason=$null;rollbackReason=$null}
+        diagnostic=$null;coordinatorDiagnostic=$null;rollbackDiagnostic=$null;phase='Preparing';restartRequired=$null;reason=$null;rollbackReason=$null}
 }
 function Restore-Probe($Result){
     try{
+        $Result.phase='Restoring'
+        $Result.rollback=$false
+        Write-Host "CSP rollback | $($Result.runId)"
         $Result.restoring=$true
         Write-AtomicJson $report $Result
-        # Drain an already-running SYSTEM apply, even if it has not created the journal yet.
-        if($Result.applyRequested){
-            $policyLock=[Threading.Mutex]::new($false,'Global\GManager.Client.Policy')
-            try{
-                if(!(Enter-ClientMutex $policyLock 900000)){throw 'SYSTEM primena još traje. Ponovite rollback.'}
-                $policyLock.ReleaseMutex()
-            }finally{$policyLock.Dispose()}
-        }
         $before=Read-ProbeFile 'policy-journal.json'
         $ownership=Read-ProbeFile 'csp-ownership.json'
         if($ownership -and (!$before -or $ownership.Group -ne $before.group)){throw 'Nedostaje odgovarajući glavni dnevnik CSP grupe.'}
         if($before){
             if($before.provider -ne 'CSP' -or [guid]$before.group -eq [guid]::Empty){throw 'Vlasništvo probne CSP grupe nije potvrđeno.'}
+        }
+        # Remove runs under the same SYSTEM policy mutex as Apply. A queued Apply sees restoring=true.
+        if($before -or $Result.applyRequested){
             Invoke-Policy Remove
-            $after=Read-ProbeFile 'policy-journal.json'
-            if($after.phase -ne 'Removed' -or $after.group -ne $before.group){throw 'Uklanjanje probne politike nije potvrđeno.'}
+            Save-ProbeEvidence $Result
+        }
+        $after=Read-ProbeFile 'policy-journal.json'
+        if($before -or $after){
+            if(!$after -or $after.phase -ne 'Removed' -or ($before -and $after.group -ne $before.group)){throw 'Uklanjanje probne politike nije potvrđeno.'}
             $Result.removed=$true
             $Result.restartRequired=[bool]$after.serviceRestoreNeedsReboot
         }
@@ -63,11 +64,18 @@ function Restore-Probe($Result){
         }
         Remove-OwnedPublisher
         if($task){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        $Result.restoring=$false
+        $Result.phase='RolledBack'
+        $Result.rollbackDiagnostic=$null
         $Result.rollback=$true
         $Result.rollbackReason=$null
     }catch{
         $Result.rollback=$false
+        $Result.phase='RollbackFailed'
+        $Result.rollbackDiagnostic=Get-GManagerFailureDetail $_ 'Rollback'
         $Result.rollbackReason=$_.Exception.Message
+        $removeFailure=Read-ProbeFile 'probe-failure-Remove.json'
+        if($removeFailure){$Result.rollbackDiagnostic.system=$removeFailure.diagnostic}
         throw
     }finally{Write-AtomicJson $report $Result}
 }
@@ -75,6 +83,11 @@ function Save-ProbeEvidence($Result){
     $caps=Read-ProbeFile 'windows-capabilities.json'
     if($caps -and $caps.PSObject.Properties.Name -contains 'CspClasses'){$Result.classes=$caps.CspClasses}
     if(Read-ProbeFile 'probe-applied.json'){$Result.policyApplied=$true}
+    $applyFailure=Read-ProbeFile 'probe-failure-Apply.json'
+    if($applyFailure){
+        $Result.diagnostic=$applyFailure.diagnostic
+        $Result.reason=$applyFailure.reason
+    }
     $proof=Read-ProbeFile 'enforcement-verification.json'
     if($proof -and $proof.verified -and $proof.provider -eq 'CSP'){
         $Result.evidence=$proof
@@ -158,13 +171,29 @@ try{
         $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $taskName -User SYSTEM -RunLevel Highest -Action $action -Trigger @($trigger,(New-ScheduledTaskTrigger -AtStartup)) -Settings $settings|Out-Null
         Trust-PackagePublisher $staging $subject $pin
+        Write-Host "CSP Apply | $($result.runId) | $($user.SID.Value)"
+        $result.phase='Applying'
         $result.applyRequested=$true
         Write-AtomicJson $report $result
-        Invoke-Policy Apply
+        Invoke-Policy Apply {
+            $progress=Read-ProbeFile 'probe-progress.json'
+            if($progress){Write-Host "  $($progress.phase)"}
+            $failure=Read-ProbeFile 'probe-failure-Apply.json'
+            if($failure -and !$result.reason){
+                $result.phase='Failed'
+                $result.reason=$failure.reason
+                $result.diagnostic=$failure.diagnostic
+                Write-AtomicJson $report $result
+            }
+        }
         Save-ProbeEvidence $result
         if(!$result.verified -or !$result.policyApplied){throw 'Nema potvrde upisa i stvarnog sprovođenja CSP politike.'}
     }catch{
         $result.reason=$_.Exception.Message
+        $result.coordinatorDiagnostic=Get-GManagerFailureDetail $_ $result.phase
+        $result.diagnostic=$result.coordinatorDiagnostic
+        $result.phase='Failed'
+        Write-AtomicJson $report $result
         throw
     }finally{
         try{Save-ProbeEvidence $result}finally{Restore-Probe $result}

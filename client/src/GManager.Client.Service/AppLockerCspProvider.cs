@@ -75,27 +75,50 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
 
     public XElement? Read(Guid group, string type)
     {
-        using var item = Find(group, type);
-        return Decode(item);
+        try
+        {
+            using var item = Find(group, type);
+            return Decode(item);
+        }
+        catch (Exception ex)
+        {
+            ex.Data["WmiOperation"] = $"Read {Collections[type].ClassName}";
+            throw;
+        }
     }
 
     public void Replace(Guid group, string type, XElement? previous, XElement? next)
     {
-        using var existing = Find(group, type);
-        if (!Equivalent(Decode(existing), previous))
-            throw new InvalidDataException($"CSP kolekcija {type} je promenjena izvan transakcije.");
-        if (next == null) { existing?.Delete(); return; }
-        var (name, instance) = Collections[type];
-        using var definition = new ManagementClass(scope, new ManagementPath(name), null);
-        using var item = existing == null ? definition.CreateInstance() : null;
-        var target = existing ?? item ?? throw new InvalidOperationException($"CSP ne može da napravi kolekciju {type}.");
-        if (existing == null)
+        var operation = "Compare";
+        try
         {
-            target["ParentID"] = Parent(group);
-            target["InstanceID"] = instance;
+            using var existing = Find(group, type);
+            if (!Equivalent(Decode(existing), previous))
+                throw new InvalidDataException($"CSP kolekcija {type} je promenjena izvan transakcije.");
+            if (next == null)
+            {
+                operation = "Delete";
+                existing?.Delete();
+                return;
+            }
+            operation = existing == null ? "Create" : "Update";
+            var (name, instance) = Collections[type];
+            using var definition = new ManagementClass(scope, new ManagementPath(name), null);
+            using var item = existing == null ? definition.CreateInstance() : null;
+            var target = existing ?? item ?? throw new InvalidOperationException($"CSP ne može da napravi kolekciju {type}.");
+            if (existing == null)
+            {
+                target["ParentID"] = Parent(group);
+                target["InstanceID"] = instance;
+            }
+            target["Policy"] = EncodePolicy(next);
+            target.Put(new PutOptions { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly });
         }
-        target["Policy"] = EncodePolicy(next);
-        target.Put(new PutOptions { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly });
+        catch (Exception ex)
+        {
+            ex.Data["WmiOperation"] = $"{operation} {Collections[type].ClassName}";
+            throw;
+        }
     }
 }
 
@@ -185,8 +208,16 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             Verify(journal.Group, policy);
             Save(journal with { Current = journal.Pending, Pending = null });
         }
-        catch { Recover(journal); throw; }
+        catch (Exception apply)
+        {
+            try { Recover(journal); }
+            catch (Exception rollback) { apply.Data["Rollback"] = Describe(rollback); }
+            throw;
+        }
     }
+
+    static string Describe(Exception ex) =>
+        $"{ex.Data["WmiOperation"]} {ex.GetType().Name} (0x{ex.HResult:X8}) {ex.Message}";
 
     internal static int Run(string[] args)
     {
@@ -209,6 +240,10 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             else tx.Write(XElement.Load(file), client.GetProperty("PlayerSid").GetString()!);
             return 0;
         }
-        catch (Exception ex) { Console.Error.WriteLine($"AppLocker CSP: {ex.Message}"); return 1; }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"AppLocker CSP: {Describe(ex)} {ex.Data["Rollback"]}");
+            return 1;
+        }
     }
 }

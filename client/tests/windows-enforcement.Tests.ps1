@@ -126,16 +126,17 @@ Reject {Assert-GManagerEffectivePolicy ([xml]$foreign) $artifact.rules} 'Local s
 
 # The physical probe orchestration must distinguish a denied start, a successful probe,
 # an unrelated launch error, and audit/no-event results. Every path cleans up its task.
+function Resolve-GManagerTaskAccount {param($Sid) return ('TEST\'+$Sid)}
 function New-ScheduledTaskAction {param($Execute,$Argument) return @{Execute=$Execute;Argument=$Argument}}
-function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) Check ($LogonType -eq 'S4U' -and $RunLevel -eq 'Limited') 'Probe must run without elevated player token';return @{UserId=$UserId}}
+function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) Check ($LogonType -eq 'S4U' -and $RunLevel -eq 'Limited') 'Probe must run without elevated player token';return @{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel}}
 function New-ScheduledTaskSettingsSet {param($ExecutionTimeLimit,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries) return @{}}
-function Register-ScheduledTask {param($TaskName,$Action,$Principal,$Settings,$Xml,[switch]$Force) $script:registered=$TaskName}
+function Register-ScheduledTask {param($TaskName,$TaskPath,$Action,$Principal,$Settings,$Xml,[switch]$Force) $script:registered=$TaskName;$script:principal=$Principal}
 function Export-ScheduledTask {param($TaskName) return '<Task />'}
-function Start-ScheduledTask {param($TaskName)}
-function Stop-ScheduledTask {param($TaskName,$ErrorAction)}
-function Unregister-ScheduledTask {param($TaskName,$Confirm,$ErrorAction) $script:removed=$TaskName}
-function Get-ScheduledTask {param($TaskName) return @{State=$script:taskState}}
-function Get-ScheduledTaskInfo {param($TaskName) return @{LastRunTime=(Get-Date);LastTaskResult=$script:probeResult}}
+function Start-ScheduledTask {param($TaskName,$TaskPath) if($script:denyStart){throw [UnauthorizedAccessException]::new('Simulated S4U start denial')}}
+function Stop-ScheduledTask {param($TaskName,$TaskPath,$ErrorAction)}
+function Unregister-ScheduledTask {param($TaskName,$TaskPath,$Confirm,$ErrorAction) $script:removed=$TaskName}
+function Get-ScheduledTask {param($TaskName,$TaskPath) return @{State=$script:taskState;Principal=$script:principal}}
+function Get-ScheduledTaskInfo {param($TaskName,$TaskPath) return @{LastRunTime=(Get-Date);LastTaskResult=$script:probeResult}}
 function Start-Sleep {param($Milliseconds,$Seconds)}
 function Grant-GManagerProbeLogon {return $true}
 function Get-WinEvent {
@@ -147,6 +148,20 @@ function Get-WinEvent {
     }
 }
 $script:nonce=[guid]::NewGuid().ToString('N');$script:probeResult=0;$script:eventSuffixes=@('.exe','.dll','.vbs','.msi','.appx');$script:taskState='Ready';$script:upperEvents=$false
+$script:denyStart=$true
+try{
+    Confirm-GManagerFinalPolicy $config $script:nonce -Desktop
+    throw 'Expected S4U launch denial'
+}catch [UnauthorizedAccessException]{
+    $detail=Get-GManagerFailureDetail $_ 'BaselineDesktop'
+    Check ($detail.targetSid -eq $sid -and $detail.task -eq $script:registered -and $detail.stack -match 'Start-ScheduledTask') 'Baseline captures the failed launch and target'
+    Check ($script:removed -eq $script:registered) 'Failed baseline cleans up the registered task'
+}
+$script:denyStart=$false
+Confirm-GManagerFinalPolicy $config $script:nonce -Desktop
+$script:probeResult=5
+Reject {Confirm-GManagerFinalPolicy $config $script:nonce -Desktop} 'Failed whoami cannot establish baseline'
+$script:probeResult=0
 Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx')
 Check ($script:registered -eq $script:removed) 'Successful probe task cleanup'
 $script:upperEvents=$true;Invoke-GManagerEnforcementProbe $config $script:nonce ($script:nonce+'.appx');$script:upperEvents=$false

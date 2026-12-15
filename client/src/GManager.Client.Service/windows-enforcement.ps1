@@ -291,16 +291,63 @@ function Grant-GManagerProbeLogon($Config,[string]$Exe,[string]$TaskName,[string
     if($LASTEXITCODE -ne 0){throw 'Identitet zakazane probe nije potvrđen.'}
     return $true
 }
+function Resolve-GManagerTaskAccount([string]$Sid) {
+    $identifier=[Security.Principal.SecurityIdentifier]::new($Sid)
+    $account=$identifier.Translate([Security.Principal.NTAccount])
+    if($account.Translate([Security.Principal.SecurityIdentifier]).Value -ne $Sid){throw "Identitet zakazanog zadatka nije potvrđen za $Sid."}
+    return $account.Value
+}
+function Invoke-GManagerPlayerTask($TaskName,$Sid,$Action,$Settings,[scriptblock]$Observe) {
+    $registered=$false
+    $failure=$null
+    $started=Get-Date
+    try{
+        $account=Resolve-GManagerTaskAccount $Sid
+        $principal=New-ScheduledTaskPrincipal -UserId $account -LogonType S4U -RunLevel Limited
+        Register-ScheduledTask -TaskPath '\' -TaskName $TaskName -Action $Action -Principal $principal -Settings $Settings|Out-Null
+        $registered=$true
+        $actual=(Get-ScheduledTask -TaskPath '\' -TaskName $TaskName).Principal
+        $actualSid=$Sid
+        if($actual.UserId -notin @($account,$Sid)){
+            $actualSid=([Security.Principal.NTAccount]::new($actual.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value
+        }
+        if($actualSid -ne $Sid -or [string]$actual.LogonType -notin @('S4U','2') -or [string]$actual.RunLevel -notin @('Limited','0')){
+            throw "Registrovani principal zadatka $TaskName ne odgovara očekivanom S4U nalogu $Sid."
+        }
+        $started=Get-Date
+        Start-ScheduledTask -TaskPath '\' -TaskName $TaskName
+        & $Observe
+    }catch{
+        $failure=$_
+        $failure.Exception.Data['task']=$TaskName
+        $failure.Exception.Data['targetSid']=$Sid
+        try{
+            $failure.Exception.Data['taskResult']=(Get-ScheduledTaskInfo -TaskPath '\' -TaskName $TaskName -ErrorAction Stop).LastTaskResult
+        }catch{}
+        try{
+            $xpath="*[EventData[Data[@Name='TaskName']='\$TaskName']]"
+            $events=Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -FilterXPath $xpath -MaxEvents 8 -ErrorAction Stop
+            $failure.Exception.Data['taskEvents']=@($events|Where-Object TimeCreated -ge $started.AddSeconds(-1)|Select-Object TimeCreated,Id,RecordId)
+        }catch{}
+        throw
+    }finally{
+        if($registered){
+            try{
+                if((Get-ScheduledTask -TaskPath '\' -TaskName $TaskName).State -eq 'Running'){Stop-ScheduledTask -TaskPath '\' -TaskName $TaskName}
+                Unregister-ScheduledTask -TaskPath '\' -TaskName $TaskName -Confirm:$false
+            }catch{
+                if(!$failure){throw}
+                $failure.Exception.Data['cleanupError']=$_.Exception.Message
+            }
+        }
+    }
+}
 function Invoke-GManagerEnforcementProbe($Config,[string]$Nonce,[string]$Package,[int]$TimeoutSeconds=50) {
     $taskName='GManagerClientProbe-'+$Nonce
     $exe=Join-Path $Config.Client.InstallRoot 'service\GManager.Client.Service.exe'
     $action=New-ScheduledTaskAction -Execute $exe -Argument ('--enforcement-probe '+$Config.Client.PlayerSid+' '+$Nonce)
-    $principal=New-ScheduledTaskPrincipal -UserId $Config.Client.PlayerSid -LogonType S4U -RunLevel Limited
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    $started=Get-Date
-    try{
-        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings|Out-Null
-        Start-ScheduledTask -TaskName $taskName
+    Invoke-GManagerPlayerTask $taskName $Config.Client.PlayerSid $action $settings {
         $deadline=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $authorized=$false
         do{
@@ -308,10 +355,10 @@ function Invoke-GManagerEnforcementProbe($Config,[string]$Nonce,[string]$Package
                 $authorized=Grant-GManagerProbeLogon $Config $exe $taskName $Nonce $started
             }
             Start-Sleep -Milliseconds 250
-            $info=Get-ScheduledTaskInfo -TaskName $taskName
-            if($info.LastRunTime -ge $started.AddSeconds(-1) -and (Get-ScheduledTask -TaskName $taskName).State -ne 'Running' -and $info.LastTaskResult -ne 267009){break}
+            $info=Get-ScheduledTaskInfo -TaskPath '\' -TaskName $taskName
+            if($info.LastRunTime -ge $started.AddSeconds(-1) -and (Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -eq 'Ready' -and $info.LastTaskResult -notin @(267009,267011,267045)){break}
         }while([DateTime]::UtcNow -lt $deadline)
-        if(!$authorized -or $info.LastRunTime -lt $started.AddSeconds(-1) -or $info.LastTaskResult -ne 0 -or (Get-ScheduledTask -TaskName $taskName).State -eq 'Running'){throw "Stvarni AppLocker test pod nalogom igrača nije uspeo (Task result $($info.LastTaskResult)). Proverite AppIDSvc, ažuriranja uključujući KB5024351 i S4U/batch-logon prava. Instalacija nije bezbedno potvrđena."}
+        if(!$authorized -or $info.LastRunTime -lt $started.AddSeconds(-1) -or $info.LastTaskResult -ne 0 -or (Get-ScheduledTask -TaskPath '\' -TaskName $taskName).State -ne 'Ready'){throw "Stvarni AppLocker test pod nalogom igrača nije uspeo (Task result $($info.LastTaskResult)). Proverite AppIDSvc, ažuriranja uključujući KB5024351 i S4U/batch-logon prava. Instalacija nije bezbedno potvrđena."}
         $checks=@(
             @('EXE and DLL',8004,($Nonce+'.exe')),@('EXE and DLL',8004,($Nonce+'.dll')),
             @('MSI and Script',8007,($Nonce+'.vbs')),@('MSI and Script',8007,($Nonce+'.msi')),
@@ -324,7 +371,7 @@ function Invoke-GManagerEnforcementProbe($Config,[string]$Nonce,[string]$Package
             }
             if($attempt -eq 10){throw "Nedostaje događaj $($check[1]) za $($check[2]) pod nalogom igrača."}
         }
-    }finally{Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}
+    }
 }
 
 function Get-GManagerStartupInventory([string]$Sid,$Config) {
@@ -383,6 +430,19 @@ function Assert-GManagerDesktopRecovery($Config,[string]$StateDirectory){
     Assert-GManagerRecoveryTask $StateDirectory
 }
 function Assert-GManagerRecoveryTask([string]$StateDirectory){
+    if((Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
+        $task=Get-ScheduledTask -TaskName GManagerCspProbeRollback -ErrorAction Stop
+        $config=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'client.json')|ConvertFrom-Json
+        $run=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'probe-result.json')|ConvertFrom-Json
+        $tool=Join-Path $config.Client.InstallRoot 'Test-CspCompatibility.ps1'
+        $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+$tool+'" -Rollback -RunId '+([guid]$run.runId).ToString()
+        if($task.State -eq 'Disabled' -or !$task.Settings.Enabled -or !$task.Settings.StartWhenAvailable -or $task.Settings.DisallowStartIfOnBatteries -or $task.Settings.StopIfGoingOnBatteries -or
+            $task.Principal.UserId -notin @('SYSTEM','NT AUTHORITY\SYSTEM','S-1-5-18') -or @($task.Actions).Count -ne 1 -or
+            $task.Actions[0].Execute -ne (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -or $task.Actions[0].Arguments -ne $arguments -or
+            !@($task.Triggers|Where-Object {$_.Enabled -and $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'}).Count -or
+            !@($task.Triggers|Where-Object {$_.Enabled -and $_.Repetition -and $_.Repetition.Interval -eq 'PT5M'}).Count){throw 'Nezavisni rollback probne transakcije nije spreman.'}
+        return
+    }
     $task=Get-ScheduledTask -TaskName GManagerClientRecovery -ErrorAction Stop
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+(Join-Path $StateDirectory 'recovery\gmanagerctl.ps1')+'" watchdog'
     if($task.State -eq 'Disabled' -or !$task.Settings.Enabled -or $task.Settings.DisallowStartIfOnBatteries -or $task.Settings.StopIfGoingOnBatteries -or $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -or $task.Actions[0].Arguments -ne $arguments -or !@($task.Triggers|Where-Object {$_.Enabled -and $_.Repetition -and $_.Repetition.Interval -eq 'PT1M'}).Count){throw 'Nezavisni SYSTEM oporavak nije spreman.'}
@@ -402,24 +462,24 @@ function Confirm-GManagerFinalPolicy($Config,[string]$Nonce,[switch]$OtherUser,[
         if(!$sid -or $sid -eq $Config.Client.PlayerSid){throw 'Nedostaje drugi Windows nalog za proveru.'}
     }
     if($OtherUser -or $Desktop){$action=New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\whoami.exe')}
-    $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType S4U -RunLevel Limited
     $task='GManagerClientProbe-'+$Nonce
     $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings|Out-Null
-    try{
-        $start=Get-Date
-        Start-ScheduledTask -TaskName $task
+    Invoke-GManagerPlayerTask $task $sid $action $settings {
+        $start=$started
         $limit=[DateTime]::UtcNow.AddSeconds(20)
         do{
             Start-Sleep -Milliseconds 250
-            $info=Get-ScheduledTaskInfo -TaskName $task
-            if($info.LastRunTime -ge $start.AddSeconds(-1) -and (Get-ScheduledTask -TaskName $task).State -eq 'Ready'){
-                if(($OtherUser -or $Desktop) -and $info.LastTaskResult -eq 0){return}
+            $info=Get-ScheduledTaskInfo -TaskPath '\' -TaskName $task
+            if($info.LastRunTime -ge $start.AddSeconds(-1) -and $info.LastTaskResult -notin @(267009,267011,267045) -and (Get-ScheduledTask -TaskPath '\' -TaskName $task).State -eq 'Ready'){
+                if($OtherUser -or $Desktop){
+                    if($info.LastTaskResult -eq 0){return}
+                    throw "S4U provera whoami.exe za $sid završila se sa 0x$('{0:X8}' -f $info.LastTaskResult)."
+                }
                 if(!$OtherUser -and !$Desktop -and $info.LastTaskResult -ne 0 -and (Test-GManagerBlockEvent 'EXE and DLL' 8004 $start $sid 'GManager.Client.Service.exe')){return}
             }
         }while([DateTime]::UtcNow -lt $limit)
         throw "Završna provera pristupa za SID $sid nije uspela."
-    }finally{Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    }
 }
 function Invoke-GManagerApplicationIdentitySc([string]$Start) {
     & "$env:WINDIR\System32\sc.exe" config AppIDSvc start= $Start|Out-Null
@@ -460,18 +520,37 @@ function Remove-GManagerProbeArtifacts($Config,[string]$Nonce) {
     $parsed=[guid]::Empty
     if(![guid]::TryParseExact($Nonce,'N',[ref]$parsed)){throw 'Neispravan ownership zapis enforcement probe.'}
     $taskName='GManagerClientProbe-'+$Nonce
-    $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    if($task){Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+    $task=try{Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop}catch{
+        if($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*'){throw}
+        $null
+    }
+    if($task){Stop-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false}
     foreach($extension in @('.exe','.dll','.msi','.vbs','.host.exe','.aumid')){
         $path=Join-Path $Config.Client.InstallRoot ('service\enforcement-probe\'+$Nonce+$extension)
         if(Test-Path -LiteralPath $path){Assert-GManagerProtectedPath $path;Remove-Item -LiteralPath $path -Force}
     }
 }
+function Get-GManagerFailureDetail($Failure,[string]$Stage){
+    $invocation=$Failure.InvocationInfo
+    $origin=([string]$Failure.ScriptStackTrace -split "[`r`n]")[0]
+    $detail=@{phase=$Stage;exceptionType=$Failure.Exception.GetType().FullName;hresult=('0x{0:X8}' -f $Failure.Exception.HResult)
+        errorId=$Failure.FullyQualifiedErrorId;stack=$Failure.ScriptStackTrace;actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        function=$origin;file=$invocation.ScriptName;line=$invocation.ScriptLineNumber;command=$invocation.InvocationName;operation=$Failure.CategoryInfo.Activity}
+    foreach($key in @('task','targetSid','taskResult','taskEvents','cleanupError')){
+        if($Failure.Exception.Data.Contains($key)){$detail[$key]=$Failure.Exception.Data[$key]}
+    }
+    return $detail
+}
 function Write-GManagerPolicyJson([string]$Path,$Value) {
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json -InputObject $Value -Depth 30))
     $stream=[IO.FileStream]::new($Path+'.tmp',[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough)
     try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
-    if(Test-Path -LiteralPath $Path){[IO.File]::Replace($Path+'.tmp',$Path,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($Path+'.tmp',$Path)}
+    for($attempt=0;;$attempt++){
+        try{
+            if(Test-Path -LiteralPath $Path){[IO.File]::Replace($Path+'.tmp',$Path,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($Path+'.tmp',$Path)}
+            break
+        }catch [IO.IOException]{if($attempt -ge 9){throw};Start-Sleep -Milliseconds 25}
+    }
 }
 function Invoke-GManagerPolicyTransaction {
     param([string]$Action,[string]$StateDirectory,[switch]$VerifyEnforcement,[guid]$ProbeRunId=[guid]::Empty)
@@ -480,9 +559,10 @@ function Invoke-GManagerPolicyTransaction {
     try{
         try{$held=$lock.WaitOne(180000)}catch [Threading.AbandonedMutexException]{$held=$true}
         if(!$held){throw 'Druga promena politike je u toku.'}
-        if($Action -eq 'Apply' -and (Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
+        if($Action -in @('Apply','Remove') -and (Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
             $run=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $StateDirectory 'probe-result.json')|ConvertFrom-Json
-            if($ProbeRunId -eq [guid]::Empty -or $run.runId -ne $ProbeRunId.ToString() -or !$run.applyRequested -or $run.restoring){
+            if($ProbeRunId -eq [guid]::Empty -or $run.runId -ne $ProbeRunId.ToString() -or
+                ($Action -eq 'Apply' -and (!$run.applyRequested -or $run.restoring -or ($run.PSObject.Properties.Name -contains 'rollback' -and $run.rollback))) -or ($Action -eq 'Remove' -and !$run.restoring)){
                 throw 'Zahtev pripada prethodnoj ili završenoj probi.'
             }
         }
@@ -551,6 +631,13 @@ function Invoke-GManagerPolicyWrite {
     function Write-PolicyEvent([string]$Result) {
         @{timestamp=[DateTimeOffset]::UtcNow.ToString('o');eventCode=('POLICY_'+$Action.ToUpperInvariant());state=$Result;actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}|ConvertTo-Json -Compress|Add-Content -LiteralPath (Join-Path $StateDirectory 'policy-events.jsonl') -Encoding UTF8
     }
+    function Write-ProbeStage([string]$Name){
+        if((Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
+            Write-GManagerPolicyJson (Join-Path $StateDirectory 'probe-progress.json') @{action=$Action;phase=$Name;time=[DateTimeOffset]::UtcNow.ToString('o')}
+        }
+        return $Name
+    }
+    $stage=$Action
     $probeFiles=@();$config=$null;$journalPath=Join-Path $StateDirectory 'policy-journal.json'
     try {
         $config=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'client.json') -Raw|ConvertFrom-Json
@@ -572,9 +659,12 @@ function Invoke-GManagerPolicyWrite {
         elseif($capabilities.CspAvailable -or $scope -eq 'CspProbe'){$selected='CSP'}
         else{$selected='PowerShell'}
         $capabilities.SelectedProvider=$selected
-        $recoveryStatus=try{Assert-GManagerRecoveryTask $StateDirectory;'READY'}catch{'UNVERIFIED'}
+        $stage=Write-ProbeStage 'RecoveryTask'
+        $recoveryError=$null
+        $recoveryStatus=try{Assert-GManagerRecoveryTask $StateDirectory;'READY'}catch{$recoveryError=$_;'UNVERIFIED'}
         $capabilities|Add-Member -NotePropertyName RecoveryStatus -NotePropertyValue $recoveryStatus
         Write-GManagerPolicyJson (Join-Path $StateDirectory 'windows-capabilities.json') $capabilities
+        if($scope -eq 'CspProbe' -and $Action -eq 'Apply' -and $recoveryError){throw $recoveryError}
         if($Action -in @('Apply','Suspend')){
             Assert-GManagerWindowsCapabilities $capabilities
             if($selected -eq 'CSP' -and !$capabilities.CspAvailable){throw "Nedostaju CSP WMI klase. $($capabilities.CspError)"}
@@ -584,10 +674,16 @@ function Invoke-GManagerPolicyWrite {
         if($fresh -and (Test-Path (Join-Path $StateDirectory 'csp-ownership.json')) -and !$PowerShellRetry){
             throw 'Postoji CSP dnevnik bez glavnog dnevnika. Pre primene je potrebno razrešiti vlasništvo.'
         }
+        $stage=Write-ProbeStage 'Inventory'
         if($fresh -and $selected -eq 'CSP'){
             # Record the selected interface before even the first WMI operation.
             $current=[xml]'<AppLockerPolicy Version="1"/>'
         }elseif($Action -eq 'Remove' -and $selected -eq 'CSP' -and $loaded.phase -in @('Prepared','Removed') -and !$loaded.appIdService -and !(Test-Path -LiteralPath (Join-Path $StateDirectory 'csp-ownership.json'))){
+            if(@($loaded.owned).Count -or @($loaded.pending).Count){throw 'Vlasnički dnevnik nedostaje za evidentirana CSP pravila.'}
+            if($loaded.PSObject.Properties.Name -contains 'probeNonce' -and $loaded.probeNonce){
+                Remove-GManagerProbeArtifacts $config $loaded.probeNonce
+                $loaded.probeNonce=$null
+            }
             $loaded.phase='Removed';Write-GManagerPolicyJson $journalPath $loaded;return
         }else{$current=$provider.Read($false)}
         if($fresh){
@@ -610,10 +706,35 @@ function Invoke-GManagerPolicyWrite {
             if($scope -eq 'CspProbe' -and $fresh){
                 $journal.probeNonce=[guid]::NewGuid().ToString('N')
                 Write-GManagerPolicyJson $journalPath $journal
-                Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
+                $stage=Write-ProbeStage 'BaselineDesktop'
+                $enableLog=$capabilities.ProbeTaskLogDisabled
+                $baselineFailure=$null
+                try{
+                    if($enableLog){
+                        $journal.restoreTaskLog=$true
+                        Write-GManagerPolicyJson $journalPath $journal
+                        Set-GManagerProbeTaskLog $true
+                    }
+                    Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
+                }catch{
+                    $baselineFailure=$_
+                    throw
+                }finally{
+                    if($enableLog){
+                        try{
+                            Set-GManagerProbeTaskLog $false
+                            $journal.restoreTaskLog=$false
+                            Write-GManagerPolicyJson $journalPath $journal
+                        }catch{
+                            if(!$baselineFailure){throw}
+                            $baselineFailure.Exception.Data['cleanupError']=$_.Exception.Message
+                        }
+                    }
+                }
                 Write-GManagerPolicyJson (Join-Path $StateDirectory 'probe-baseline.json') @{group=$journal.group;foreign=$foreign}
             }
         }
+        $stage=Write-ProbeStage 'PreparePolicy'
         Remove-GManagerOwnedRules $current $journal
         $startupFile=Join-Path $StateDirectory 'administrative-startup.json'
         if($Action -eq 'Desktop'){
@@ -649,6 +770,7 @@ function Invoke-GManagerPolicyWrite {
             $trustedFile=Join-Path $StateDirectory 'trusted-applications.json'
             if(Test-Path -LiteralPath $trustedFile){$trustedPaths=@(Get-Content -Encoding UTF8 -LiteralPath $trustedFile -Raw|ConvertFrom-Json)}
             foreach($path in $trustedPaths){Assert-GManagerProtectedPath $path}
+            $stage=Write-ProbeStage 'InventoryDllPaths'
             $dlls=@(Get-GManagerDllPaths $trustedPaths $config.Client.InstallRoot $StateDirectory)
             $evidence=$null
             if(!$VerifyEnforcement){
@@ -656,6 +778,7 @@ function Invoke-GManagerPolicyWrite {
                 Assert-GManagerEnforcementEvidence $evidence $capabilities $config
             }
             if($VerifyEnforcement){
+                $stage=Write-ProbeStage 'PrepareCanaries'
                 # Prepare immutable, valid canaries before changing policy. Missing files cannot pass.
                 $nonce=[guid]::NewGuid().ToString('N')
                 $journal.probeNonce=$nonce;Write-GManagerPolicyJson $journalPath $journal
@@ -686,10 +809,12 @@ function Invoke-GManagerPolicyWrite {
                 }
                 Write-GManagerPolicyJson $journalPath $journal
                 # AppIDSvc is protected on recent Windows; use the supported SCM command, not Set-Service.
+                $stage=Write-ProbeStage 'StartApplicationIdentity'
                 $null=Set-GManagerApplicationIdentityStartup 'auto'
                 $journal.serviceRestoreNeedsReboot=$false
                 Start-Service AppIDSvc
                 (Get-Service AppIDSvc).WaitForStatus([ServiceProcess.ServiceControllerStatus]::Running,[TimeSpan]::FromSeconds(15))
+                $stage=Write-ProbeStage 'WriteProbePolicy'
                 $provider.Write($current)
                 Assert-GManagerEffectivePolicy ($provider.Read($false)) $rules
                 if($scope -eq 'CspProbe'){
@@ -703,6 +828,7 @@ function Invoke-GManagerPolicyWrite {
                         Write-GManagerPolicyJson $journalPath $journal
                         Set-GManagerProbeTaskLog $true
                     }
+                    $stage=Write-ProbeStage 'VerifyCollections'
                     Invoke-GManagerEnforcementProbe $config $nonce $package
                 }finally{
                     if($restoreTaskLog){
@@ -724,6 +850,7 @@ function Invoke-GManagerPolicyWrite {
             $journal.owned=@((@($journal.owned)+@($journal.pending))|Select-Object -Unique);$journal.pending=@($rules.Keys);$journal.modes=$modes
             foreach($entry in $rules.GetEnumerator()){$journal.ruleXml[$entry.Key]=$entry.Value}
             $journal.phase='Verifying';Write-GManagerPolicyJson $journalPath $journal
+            $stage=Write-ProbeStage 'WriteFinalPolicy'
             $provider.Write($current)
             Assert-GManagerEffectivePolicy ($provider.Read($false)) $rules
             if($selected -eq 'PowerShell'){Assert-GManagerEffectivePolicy ($provider.Read($true)) $rules}
@@ -740,6 +867,7 @@ function Invoke-GManagerPolicyWrite {
                 }
             }
             $witness=if($VerifyEnforcement){$nonce}else{[guid]::NewGuid().ToString('N')}
+            $stage=Write-ProbeStage 'VerifyFinalAccess'
             $journal.probeNonce=$witness;Write-GManagerPolicyJson $journalPath $journal
             Confirm-GManagerFinalPolicy $config $witness
             if($VerifyEnforcement){Confirm-GManagerFinalPolicy $config $witness -OtherUser}
@@ -754,6 +882,7 @@ function Invoke-GManagerPolicyWrite {
             $physicalTime=if($VerifyEnforcement){[DateTimeOffset]::UtcNow.ToString('o')}else{$evidence.physicalProbeTime}
             Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') @{schema=3;provider=$selected;verified=$true;timestamp=[DateTimeOffset]::UtcNow.ToString('o');physicalProbeTime=$physicalTime;bootTime=$capabilities.BootTime;build=$capabilities.Build;revision=$capabilities.Revision;playerSid=$sid;clientVersion=$config.Client.Version;collections=@('Exe','Script','Msi','Dll','Appx');physicalProbe=@('EXE_ALLOW','EXE_DENY','DLL_ALLOW','DLL_DENY','SCRIPT_DENY','MSI_DENY','APPX_DENY');interactiveAcceptance='REQUIRED'}
         }else{
+            $stage=Write-ProbeStage 'RestorePolicy'
             $journal.phase='Restoring';Write-GManagerPolicyJson $journalPath $journal
             if((@($journal.owned)+@($journal.pending)).Count){
                 Start-Service AppIDSvc
@@ -770,9 +899,6 @@ function Invoke-GManagerPolicyWrite {
             if($Action -eq 'Remove' -and $scope -eq 'CspProbe' -and (Test-Path -LiteralPath $baselinePath)){
                 $baseline=Get-Content -Raw -Encoding UTF8 -LiteralPath $baselinePath|ConvertFrom-Json
                 if($baseline.group -ne $journal.group -or $baseline.foreign -cne (Get-GManagerForeignPolicyStamp $journal.group)){throw 'Nezavisna Windows politika se razlikuje od početnog stanja probe.'}
-                $journal.probeNonce=[guid]::NewGuid().ToString('N')
-                Write-GManagerPolicyJson $journalPath $journal
-                Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
             }
             if($Action -eq 'Remove' -and $journal.appIdService){
                 $settings=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AppIDSvc'
@@ -799,6 +925,12 @@ function Invoke-GManagerPolicyWrite {
                     $journal.serviceRestoreNeedsReboot=$true
                 }
             }
+            if($Action -eq 'Remove' -and $scope -eq 'CspProbe' -and (Test-Path -LiteralPath $baselinePath)){
+                $stage=Write-ProbeStage 'VerifyRestoredDesktop'
+                $journal.probeNonce=[guid]::NewGuid().ToString('N')
+                Write-GManagerPolicyJson $journalPath $journal
+                Confirm-GManagerFinalPolicy $config $journal.probeNonce -Desktop
+            }
             Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') @{verified=$false;timestamp=[DateTimeOffset]::UtcNow.ToString('o');state=$Action}
         }
         $journal.owned=@($rules.Keys);$journal.pending=@();$journal.modes=$modes;$journal.ruleXml=$rules
@@ -809,7 +941,12 @@ function Invoke-GManagerPolicyWrite {
         Write-PolicyEvent 'COMPLETE'
     }catch{
         $failure=$_
-        Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') @{verified=$false;timestamp=[DateTimeOffset]::UtcNow.ToString('o');state='FAILED';reason=$failure.Exception.Message}
+        $diagnostic=Get-GManagerFailureDetail $failure $stage
+        $proof=@{verified=$false;timestamp=[DateTimeOffset]::UtcNow.ToString('o');state='FAILED';reason=$failure.Exception.Message;diagnostic=$diagnostic}
+        Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') $proof
+        if((Split-Path $StateDirectory -Leaf) -eq 'CspProbe'){
+            Write-GManagerPolicyJson (Join-Path $StateDirectory ("probe-failure-"+$Action+".json")) $proof
+        }
         Write-PolicyEvent 'FAILED'
         # Never leave an interactive player using a partially applied/previous active policy.
         if($config){try{Disconnect-GManagerPlayerSessions $config.Client.PlayerSid}catch{Write-PolicyEvent 'PLAYER_LOGOFF_FAILED'}}

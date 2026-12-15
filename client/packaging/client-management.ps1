@@ -149,11 +149,11 @@ function Start-ClientService {
     Set-Service GManagerClient -StartupType Automatic
     Start-Service GManagerClient
 }
-function Invoke-Policy([string]$Action) {
+function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
     $scriptPath=Join-Path $script:ClientState 'recovery\apply-policy.ps1'
     if($Action -notin @('Apply','Remove','Suspend')){throw 'Nepoznata operacija politike.'}
     $probeArgs=@()
-    if((Split-Path $script:ClientState -Leaf) -eq 'CspProbe' -and $Action -eq 'Apply'){
+    if((Split-Path $script:ClientState -Leaf) -eq 'CspProbe' -and $Action -in @('Apply','Remove')){
         $probe=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'probe-result.json')|ConvertFrom-Json
         $probeArgs=@('-ProbeRunId',([guid]$probe.runId).ToString())
     }
@@ -166,22 +166,52 @@ function Invoke-Policy([string]$Action) {
     if($probeArgs.Count){$arguments+=' '+($probeArgs -join ' ')}
     $job=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $task -Action $job -User SYSTEM -RunLevel Highest -Settings $settings|Out-Null
+    $registered=$false
+    $info=$null
+    $failure=$null
     try{
-        $start=(Get-Date).AddSeconds(-1)
+        Register-ScheduledTask -TaskName $task -Action $job -User SYSTEM -RunLevel Highest -Settings $settings|Out-Null
+        $registered=$true
+        $previous=Get-ScheduledTaskInfo -TaskName $task
+        $nextUpdate=[datetime]::MinValue
         Start-ScheduledTask -TaskName $task
         $limit=[DateTime]::UtcNow.AddMinutes(12)
         do{
             Start-Sleep -Milliseconds 300
             $info=Get-ScheduledTaskInfo -TaskName $task
-            if($info.LastRunTime -ge $start -and (Get-ScheduledTask -TaskName $task).State -eq 'Ready'){
+            $state=(Get-ScheduledTask -TaskName $task).State
+            if($probeArgs.Count -and [datetime]::UtcNow -ge $nextUpdate){
+                Write-Host ("CSP {0} | SYSTEM {1} | {2} | 0x{3:X8}" -f $Action,$task,$state,$info.LastTaskResult)
+                if($OnProgress){
+                    try{& $OnProgress}catch{Write-Warning "Čitanje ili upis napretka probe nije uspeo. $($_.Exception.Message)"}
+                }
+                $nextUpdate=[datetime]::UtcNow.AddSeconds(10)
+            }
+            $finished=$info.LastRunTime -ne $previous.LastRunTime
+            $launchFailed=$info.LastTaskResult -ne 0 -and $info.LastTaskResult -ne $previous.LastTaskResult
+            if(($finished -or $launchFailed) -and $state -eq 'Ready' -and $info.LastTaskResult -notin @(267009,267011,267045)){
                 if($info.LastTaskResult -eq 0){return}
                 $proof=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'enforcement-verification.json') -Raw -ErrorAction SilentlyContinue|ConvertFrom-Json
-                throw "SYSTEM provera nije uspela ($($info.LastTaskResult)). $($proof | Select-Object -ExpandProperty reason -ErrorAction SilentlyContinue)"
+                throw "SYSTEM $Action ($task) nije uspeo (0x$('{0:X8}' -f $info.LastTaskResult)). $($proof | Select-Object -ExpandProperty reason -ErrorAction SilentlyContinue)"
             }
         }while([DateTime]::UtcNow -lt $limit)
-        throw 'Isteklo je vreme za SYSTEM operaciju politike.'
-    }finally{Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+        throw "Isteklo je vreme za SYSTEM $Action ($task, $state, rezultat $($info.LastTaskResult))."
+    }catch{
+        $failure=$_
+        $failure.Exception.Data['task']=$task
+        if($info){$failure.Exception.Data['taskResult']=$info.LastTaskResult}
+        throw
+    }finally{
+        if($registered){
+            try{
+                Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $task -Confirm:$false
+            }catch{
+                if(!$failure){throw}
+                $failure.Exception.Data['cleanupError']=$_.Exception.Message
+            }
+        }
+    }
 }
 function Get-Maintenance {
     $path=Join-Path $script:ClientState 'maintenance.json'

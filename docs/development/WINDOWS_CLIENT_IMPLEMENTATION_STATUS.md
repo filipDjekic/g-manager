@@ -1,6 +1,14 @@
 # Nastavak implementacije Windows klijenta
 
-## Poslednja celina — ponovni pokušaj pokretanja servisa pri rollback-u ažuriranja
+## Produkciona CSP proba na Windows 10 Home Core 19045.7943 x64
+
+**Prethodni paket.** Korisnik potvrđuje uspešan build, automatizovane testove, paket i potpisivanje. Ručni `windows-enforcement.Tests.ps1` završio je kodom 0. **FAILED** — fizička proba pod SYSTEM završila je kodom 1 uz `Access is denied`. Dnevnik je ostao u `Prepared`, bez započetog upisa pravila. Uzrok odbijanja na računaru i ishod starog rollback-a su **NOT VERIFIED**. Uspešno čitanje pet WMI klasa nije dokaz enforcement-a.
+
+**Popravke.** U `windows-enforcement.ps1` registracija koristi kvalifikovano ime potvrđeno iz SID-a, proverava registrovani S4U principal i zadržava trag neuspelog pokretanja pre uklanjanja zadatka. Proba proverava svoj watchdog. Rani Remove čisti sačuvani nonce. U `Test-CspCompatibility.ps1` i `client-management.ps1` SYSTEM izvršava Remove pod postojećim policy mutex-om, vezano za runId. Koordinator prikazuje napredak i čuva odvojenu dijagnostiku primene i oporavka. `AppLockerCspProvider.cs` prenosi WMI operaciju, klasu, tip izuzetka, HRESULT i eventualnu drugu grešku tokom vraćanja.
+
+**NOT RUN** — build, publish i izmenjeni testovi `windows-enforcement.Tests.ps1`, `windows-policy-transaction.Tests.ps1` i `CspPolicyTests.cs` za ovu reviziju. **NOT VERIFIED** — stvarna primena i rollback na Windows 10/11 Home. Sledeći korak je proveriti i oporaviti prethodnu probu, zatim ponoviti faze A, C i D i sačuvati izveštaj za novi runId. [Ručni postupak](../operations/WINDOWS_CLIENT_MANUAL_RUNBOOK.md)
+
+## Prethodna celina — ponovni pokušaj pokretanja servisa pri rollback-u ažuriranja
 
 **IMPLEMENTED.** Oporavak je ranije zapisivao završnu fazu `RolledBack` pre pokretanja vraćenog servisa. Ako pokretanje ne uspe ili nestane napajanje u tom trenutku, sledeći poziv bi preskočio nezavršenu transakciju. Završni zapis sada sledi posle pokretanja prethodnog servisa i upisa lokalnog statusa. Dodata je izolovana regresija koja simulira neuspeh pokretanja posle vraćanja fajlova, proverava da je dnevnik otvoren i ponavlja oporavak.
 

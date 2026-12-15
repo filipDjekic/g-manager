@@ -84,7 +84,8 @@ public sealed class CspPolicyTests : IDisposable
         var locked=Policy("Locked");
         Open().Write(locked,Sid);
         store.Fail=n=>n>=8;
-        Assert.Throws<IOException>(()=>Open().Write(Empty,Sid));
+        var failure = Assert.Throws<IOException>(() => Open().Write(Empty, Sid));
+        Assert.Contains(nameof(IOException), Assert.IsType<string>(failure.Data["Rollback"]));
         store.Fail=_=>false;
         Assert.True(XNode.DeepEquals(locked,Open().Read()));
         Open().Write(Empty,Sid);

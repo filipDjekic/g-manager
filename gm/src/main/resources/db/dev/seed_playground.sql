@@ -153,10 +153,6 @@ BEGIN
     FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%' AND resource_type='GAMING_PC';
 
     UPDATE working_hours SET open_time='12:00:00',close_time='23:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week IN ('MONDAY','TUESDAY','WEDNESDAY','THURSDAY');
-    INSERT INTO user_resource_assignments (id,user_id,resource_id,active,created_at,updated_at,version)
-    SELECT CONCAT('28400000-0000-0000-0000-',RIGHT(id,12)),
-           '10000000-0000-0000-0000-000000000003',id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
-    FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%' AND resource_type='GAMING_PC';
 
     UPDATE working_hours SET open_time='12:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='FRIDAY';
     UPDATE working_hours SET open_time='10:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='SATURDAY';

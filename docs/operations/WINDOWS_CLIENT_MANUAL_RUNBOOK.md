@@ -1,6 +1,6 @@
 # Ručni prijem na jednom Windows laptopu
 
-Sve komande imaju status **NOT RUN**. Prvi cilj je Windows 10 Home 19045 x64, Windows PowerShell 5.1 x64 i SDK 10.0.401. Faze D–H menjaju Windows politiku i mogu odjaviti igrača. Koristite namenski izdvojen laptop sa punom rezervnom kopijom i nezavisnim administratorskim pristupom. Sve komponente rade na istom računaru.
+Sve komande imaju status **NOT RUN**. Prvi cilj je Windows 10 Home 19045 x64, Windows PowerShell 5.1 x64 i SDK 10.0.401. Faze D–H menjaju Windows politiku i mogu odjaviti igrača. Koristite namenski izdvojen laptop sa nezavisnim administratorskim pristupom. Sve komponente rade na istom računaru.
 
 **Pravila za svaku komandu.** Svi blokovi su za Windows PowerShell 5.1, uključujući pozive programa sa nastavkom .cmd. Nalog, elevacija, direktorijum, očekivanje i evidencija navedeni uz blok važe za svaki njegov red. Komande izvršavajte jednu po jednu. Posle spoljnog programa proverite `$LASTEXITCODE`. Izlaz različit od nule, PowerShell greška ili izostanak očekivanog dokaza zaustavljaju sledeću zavisnu fazu. Čitanje dijagnostike i predviđeni rollback mogu da se nastave. Izuzeci za opciona čitanja su posebno navedeni.
 
@@ -86,16 +86,9 @@ if (Get-Command Get-AppLockerPolicy -ErrorAction SilentlyContinue) {
 }
 gpresult.exe /scope computer /h "$work\gpo-before.html" /f
 Get-LocalGroupMember -SID 'S-1-5-32-544'
-wbadmin.exe get versions
 ```
 
-Prijavite se kao nezavisni lokalni administrator i proverite elevaciju i pristup medijumu za oporavak. Proverite datum i obuhvat pune slike sistema. Ako slika nedostaje, pre D napravite je na zasebnom disku. Za Windows Backup koristite stvarno slovo rezervnog diska. Ako izdanje nema `wbadmin`, upotrebite postojeći alat za obnovljivu sliku laptopa. Bez dostupne kopije i potvrđene administratorske prijave stanite pre D.
-
-```powershell
-$backupDisk = Read-Host 'Odredišni zasebni disk za rezervnu kopiju (npr. E:)'
-wbadmin.exe start backup "-backupTarget:$backupDisk" "-include:$env:SystemDrive" -allCritical
-wbadmin.exe get versions "-backupTarget:$backupDisk"
-```
+Prijavite se kao nezavisni lokalni administrator i proverite elevaciju.
 
 Pripremite aktivan standardni lokalni nalog. Očekuju se različit SID od tehničara i članstvo u Users. Ne menjajte članstvo postojećeg administratorskog naloga. Jednom se prijavite kao igrač, otvorite registrovani Appx Kalkulator, Beležnicu, Sat ili Alatku za isecanje, zatim se odjavite. Poslednja komanda se izvršava opet kao tehničar. Prazan rezultat zahteva pripremu testne Appx aplikacije.
 
@@ -152,6 +145,34 @@ $subject = $pub.Subject
 ```
 
 ## D — Stvarna CSP proba i rollback
+
+**Oporavak prethodnog pokušaja na 19045.7943.** U povišenom x64 Windows PowerShell-u 5.1 prvo sačuvajte postojeći rezultat i dijagnostiku. Za stari rollback koristite isti potpisani paket i ranije potvrđen otisak izdavača. Ostavite direktorijum probe i transakcione dnevnike na mestu. Ako je stari koordinator još aktivan, sačekajte njegov završetak ili nezavisni watchdog.
+
+```powershell
+$probe = Join-Path $env:ProgramData 'GManager\CspProbe'
+$old = Get-Content -Raw -Encoding UTF8 "$probe\probe-result.json" | ConvertFrom-Json
+$j = Get-Content -Raw -Encoding UTF8 "$probe\policy-journal.json" | ConvertFrom-Json
+$save = Join-Path $env:LOCALAPPDATA ("GManager-Prijem\incident-" + $old.runId)
+New-Item -ItemType Directory -Force $save | Out-Null
+foreach ($name in 'probe-result.json','enforcement-verification.json','windows-capabilities.json','policy-events.jsonl','probe-baseline.json','probe-progress.json','probe-failure-Apply.json','probe-failure-Remove.json') {
+    if (Test-Path "$probe\$name") { Copy-Item -LiteralPath "$probe\$name" -Destination $save }
+}
+$j | Select-Object group,provider,phase,probeNonce,appIdService
+Get-ScheduledTask -TaskName 'GManagerClientPolicy-*','GManagerCspProbeRollback' -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo
+if ($j.probeNonce) { Get-ScheduledTask -TaskName ("GManagerClientProbe-" + $j.probeNonce) -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo }
+$oldPkg = (Get-Content -Raw -Encoding UTF8 "$probe\client.json" | ConvertFrom-Json).Client.InstallRoot
+$pin = Read-Host 'Ranije potvrđen otisak izdavača'
+powershell.exe -NoProfile -ExecutionPolicy AllSigned -File "$oldPkg\Test-CspCompatibility.ps1" -Rollback -SigningThumbprint $pin
+if ($LASTEXITCODE -ne 0) { throw 'Rollback nije potvrđen. Sačuvajte rollbackReason i dnevnik.' }
+$r = Get-Content -Raw -Encoding UTF8 "$probe\probe-result.json" | ConvertFrom-Json
+$end = Get-Content -Raw -Encoding UTF8 "$probe\policy-journal.json" | ConvertFrom-Json
+if (!$r.rollback -or !$r.removed -or $end.phase -ne 'Removed' -or $end.group -ne $j.group) { throw 'Proverite dnevnik oporavka pre nove probe.' }
+if (Get-ScheduledTask -TaskName GManagerCspProbeRollback -ErrorAction SilentlyContinue) { throw 'Watchdog još postoji.' }
+if ($j.probeNonce -and (Get-ScheduledTask -TaskName ("GManagerClientProbe-" + $j.probeNonce) -ErrorAction SilentlyContinue)) { throw 'Zaostao je probni zadatak. Sačuvajte njegov XML za pregled vlasništva.' }
+if ($r.restartRequired) { throw 'Potvrđeno je vraćanje startup konfiguracije. Restartujte računar i proverite AppIDSvc pre nove probe.' }
+```
+
+**Tumačenje dijagnostike.** Prisustvo `probe-baseline.json` sa istim `group` potvrđuje prolaz početne Desktop provere. Novi paket u `probe-progress.json` upisuje poslednju fazu SYSTEM operacije. `probe-failure-Apply.json` čuva izvorni neuspeh i posle rollback-a. `probe-failure-Remove.json` beleži grešku SYSTEM uklanjanja. U `probe-result.json` proverite i `diagnostic`, `rollbackDiagnostic`, `reason` i `rollbackReason`. Kod `0x80070569` označava odbijeni tip prijave. S4U zahteva efektivno pravo batch prijave za ciljni nalog. Proverite lokalna i primenjena pravila, uključujući zabranu batch prijave. Kod `0x80070005` sam po sebi ne identifikuje odbijenu operaciju. [Microsoft Task Scheduler](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
 
 **Tehničar, povišen PowerShell, `$repo`, bez instaliranog GManagerClient servisa.** Koristite potpisani paket iz C. Pri AllSigned prompt-u proverite očekivanog izdavača. Skripta šalje policy operacije u SYSTEM proces. Probne aplikacije rade sa ograničenim tokenom igrača. Izvršite prvu komandu, zatim pročitajte rezultat i kad vrati grešku.
 

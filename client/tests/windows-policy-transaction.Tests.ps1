@@ -178,6 +178,21 @@ try{
     Write-AtomicJson (Join-Path $probeCase 'probe-result.json') $runState
     Reject {Invoke-GManagerPolicyTransaction Apply $probeCase -ProbeRunId $run} 'Početak vraćanja zatvara probu za nove upise'
     Check ($script:policyWrites -eq $writes -and !(Test-Path (Join-Path $probeCase 'policy-journal.json'))) 'Odbijen zahtev ne menja politiku ni vlasništvo'
+    $runState.restoring=$false
+    $runState.rollback=$true
+    Write-AtomicJson (Join-Path $probeCase 'probe-result.json') $runState
+    Reject {Invoke-GManagerPolicyTransaction Apply $probeCase -ProbeRunId $run} 'Completed rollback rejects late Apply'
+    Reject {Invoke-GManagerPolicyTransaction Remove $probeCase -ProbeRunId ([guid]::NewGuid())} 'Late Remove cannot affect a new run'
+    $runState.restoring=$true
+    $runState.rollback=$false
+    Write-AtomicJson (Join-Path $probeCase 'probe-result.json') $runState
+    Write-AtomicJson (Join-Path $probeCase 'client.json') $config
+    $nonce=[guid]::NewGuid().ToString('N')
+    Write-AtomicJson (Join-Path $probeCase 'policy-journal.json') @{provider='CSP';phase='Prepared';group=$group;probeNonce=$nonce;appIdService=$null;owned=@();pending=@()}
+    Invoke-GManagerPolicyTransaction Remove $probeCase -ProbeRunId $run
+    $clean=Get-Content -Raw (Join-Path $probeCase 'policy-journal.json')|ConvertFrom-Json
+    Check ($clean.phase -eq 'Removed' -and !$clean.probeNonce -and $script:removed -eq ('GManagerClientProbe-'+$nonce)) 'Prepared cleanup removes the recorded task before committing'
+    Check ($script:policyWrites -eq $writes) 'Prepared cleanup without a transport journal performs no policy writes'
     foreach($scenario in @('csp','fallback','absent')){
         $case=Join-Path $transactionRoot $scenario;New-Item -ItemType Directory $case|Out-Null
         Write-AtomicJson (Join-Path $case 'client.json') $config
