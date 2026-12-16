@@ -20,7 +20,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class GamingSessionConcurrencyIT extends GamingSessionIntegrationTest {
-    private static final KeyPair POLICY_KEY = keyPair();
     @org.springframework.beans.factory.annotation.Autowired com.game_manager.gm.security.JwtService jwt;
     @org.springframework.beans.factory.annotation.Autowired com.game_manager.gm.gamingsession.command.StationCommandWriter commandWriter;
     @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -39,8 +38,6 @@ class GamingSessionConcurrencyIT extends GamingSessionIntegrationTest {
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
         registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("app.gaming-client.policy-signing-private-key", () -> Base64.getEncoder().encodeToString(POLICY_KEY.getPrivate().getEncoded()));
-        registry.add("app.gaming-client.policy-signing-key-id", () -> "ephemeral-protocol-test");
     }
 
     @org.junit.jupiter.api.Test
@@ -106,15 +103,12 @@ class GamingSessionConcurrencyIT extends GamingSessionIntegrationTest {
     }
 
     private JsonNode verifyEnvelope(JsonNode envelope) throws Exception {
+        assertThat(envelope.path("algorithm").asText()).isEqualTo("Ed25519");
+        assertThat(envelope.path("keyId").asText()).isEqualTo(POLICY_KEY_ID);
         byte[] payload = Base64.getUrlDecoder().decode(envelope.get("payload").asText());
         Signature verifier = Signature.getInstance("Ed25519"); verifier.initVerify(POLICY_KEY.getPublic()); verifier.update(payload);
         assertThat(verifier.verify(Base64.getUrlDecoder().decode(envelope.get("signature").asText()))).isTrue();
         return protocolJson.readTree(payload);
-    }
-
-    private static KeyPair keyPair() {
-        try { return KeyPairGenerator.getInstance("Ed25519").generateKeyPair(); }
-        catch (GeneralSecurityException exception) { throw new ExceptionInInitializerError(exception); }
     }
 
     @org.junit.jupiter.api.Test

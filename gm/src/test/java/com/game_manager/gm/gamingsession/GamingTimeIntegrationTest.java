@@ -270,7 +270,7 @@ class GamingTimeIntegrationTest {
   mvc.perform(get("/api/v1/gaming-billing/customers/"+c.getId()+"/time/transactions").header("Authorization",bearer(c))).andExpect(status().isForbidden());
   mvc.perform(get("/api/v1/gaming-billing/customers/"+c.getId()+"/time/transactions").header("Authorization",bearer(owner))).andExpect(status().isOk());
  }
- @Test void staffCanBookOfflineStationsInParallelAndCustomerRequestsRemainPending() throws Exception {
+ @Test void staffCanBookOfflineStationsInParallelAndCustomerReservationsAreAutomaticallyConfirmed() throws Exception {
   var employee=user(Role.EMPLOYEE);var customer=user(Role.CUSTOMER);var second=user(Role.CUSTOMER);
   var first=station();var other=station();managed(first);managed(other);
   for (var pc:List.of(first,other)) {
@@ -283,7 +283,7 @@ class GamingTimeIntegrationTest {
   assertThat(booked.get("status").asText()).isEqualTo("CONFIRMED");
   assertThat(booked.path("employeeId").isNull() || booked.path("employeeId").isMissingNode()).isTrue();
   assertThat(reserve(employee,second,other,start).get("status").asText()).isEqualTo("CONFIRMED");
-  assertThat(reserve(customer,customer,first,start.plusSeconds(3600)).get("status").asText()).isEqualTo("PENDING");
+  assertThat(reserve(customer,customer,first,start.plusSeconds(3600)).get("status").asText()).isEqualTo("CONFIRMED");
   assertThat(sessions.count()).isZero();
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gaming_financial_operations",Integer.class)).isZero();
  }

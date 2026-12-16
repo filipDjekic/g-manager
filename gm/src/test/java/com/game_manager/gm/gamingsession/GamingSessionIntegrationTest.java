@@ -19,6 +19,9 @@ import com.game_manager.gm.machine.StationMachineIdentityRepository;
 import com.game_manager.gm.security.JwtService;
 import com.game_manager.gm.user.*;
 import java.math.BigDecimal;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
@@ -42,6 +45,9 @@ import tools.jackson.databind.*;
 @ActiveProfiles("test")
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class GamingSessionIntegrationTest {
+    static final KeyPair POLICY_KEY = keyPair();
+    static final String POLICY_KEY_ID = "ephemeral-protocol-test";
+
     @Autowired MockMvc mvc; @Autowired UserRepository users; @Autowired PasswordEncoder encoder;
     @Autowired CatalogRepository catalog; @Autowired LocationRepository locations; @Autowired AreaRepository areas;
     @Autowired PhysicalResourceRepository resources; @Autowired ApplicationProfileRepository profiles;
@@ -54,9 +60,17 @@ class GamingSessionIntegrationTest {
     @Autowired JdbcTemplate jdbc; private final ObjectMapper json = new ObjectMapper();
 
     @org.springframework.test.context.DynamicPropertySource
-    static void signingKey(org.springframework.test.context.DynamicPropertyRegistry registry) throws Exception {
-        var pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
-        registry.add("app.gaming-client.policy-signing-private-key", () -> Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()));
+    static void signingKey(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        registry.add("app.gaming-client.policy-signing-private-key", () -> Base64.getEncoder().encodeToString(POLICY_KEY.getPrivate().getEncoded()));
+        registry.add("app.gaming-client.policy-signing-key-id", () -> POLICY_KEY_ID);
+    }
+
+    static KeyPair keyPair() {
+        try {
+            return KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        } catch (GeneralSecurityException exception) {
+            throw new ExceptionInInitializerError(exception);
+        }
     }
 
     @org.junit.jupiter.api.BeforeEach void clean() {
@@ -320,9 +334,10 @@ class GamingSessionIntegrationTest {
         }
         assertThat(filteredIds).containsExactlyInAnyOrder(received, ready);
 
-        active.setStatus(GamingSessionStatus.TERMINATED);
-        active.setEndedAt(Instant.now());
-        sessions.saveAndFlush(active);
+		active.setStatus(GamingSessionStatus.TERMINATED);
+		active.setEndedAt(Instant.now());
+		active.setTerminationReason("Test session terminated");
+		sessions.saveAndFlush(active);
         mvc.perform(get(historyPath).header("Authorization", bearer(machine))
                 .param("sessionId", active.getId().toString())).andExpect(status().isConflict());
     }

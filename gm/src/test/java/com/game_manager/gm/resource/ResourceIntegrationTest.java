@@ -76,7 +76,10 @@ class ResourceIntegrationTest {
         reservation.setLocationId(setup.location().getId()); reservation.setStartTime(start); reservation.setEndTime(end);
         for (ReservationStatus state : ReservationStatus.values()) {
             reservation.setStatus(state); reservation = reservations.saveAndFlush(reservation);
-            String expected = state == ReservationStatus.PENDING || state == ReservationStatus.CONFIRMED ? "OCCUPIED" : "AVAILABLE";
+            String expected = switch (state) {
+				case PENDING, CONFIRMED, REALIZED -> "OCCUPIED";
+				default -> "AVAILABLE";
+			};
             assertAvailability(setup, start, end, token, expected);
         }
         reservation.setStatus(ReservationStatus.COMPLETED); reservations.saveAndFlush(reservation);
