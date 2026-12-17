@@ -90,7 +90,7 @@ class GamingSessionConcurrencyIT extends GamingSessionIntegrationTest {
         var board=exchange(get("/api/v1/gaming-operations/board"),ownerToken,null,200);
         assertThat(board.get("stations").get(0).get("enforcementStatus").asText()).isEqualTo("LOCKED");
         assertThat(board.get("stations").get(0).get("status").asText()).isEqualTo("AVAILABLE");
-        exchange(get("/api/v1/machine/lease"), ownerToken, null, 401);
+        exchange(get("/api/v1/machine/lease"), ownerToken, null, 403);
         exchange(post(adminPath + "/revoke"), ownerToken, null, 204);
         exchange(get("/api/v1/machine/snapshot"), token, null, 401);
     }
