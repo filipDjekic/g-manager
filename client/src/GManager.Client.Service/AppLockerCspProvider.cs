@@ -2,6 +2,7 @@ using System.Management;
 using System.Net;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace GManager.Client.Service;
@@ -11,6 +12,7 @@ internal interface ICspCollectionStore
 {
     XElement? Read(Guid group, string type);
     void Replace(Guid group, string type, XElement? previous, XElement? next);
+    bool TryRemoveIncompleteCreate(Guid group, string type, XElement pending) => false;
 }
 
 internal sealed class AppLockerCspProvider : ICspCollectionStore
@@ -40,7 +42,7 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
     static XElement? Decode(ManagementObject? item)
     {
         if (item == null) return null;
-        var value = (string?)item["Policy"] ?? throw new InvalidDataException("CSP instanca nema XML pravila.");
+        var value = (string?)item["Policy"] ?? throw new XmlException("CSP instanca nema XML pravila.");
         return DecodePolicy(value);
     }
 
@@ -78,7 +80,10 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
         try
         {
             using var item = Find(group, type);
-            return Decode(item);
+            var policy = Decode(item);
+            if (policy != null && (policy.Name != "RuleCollection" || (string?)policy.Attribute("Type") != type))
+                throw new InvalidDataException($"Neočekivan XML CSP kolekcije {type}.");
+            return policy;
         }
         catch (Exception ex)
         {
@@ -87,9 +92,47 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
         }
     }
 
+    public bool TryRemoveIncompleteCreate(Guid group, string type, XElement pending)
+    {
+        try
+        {
+            if (pending.Name != "RuleCollection" || (string?)pending.Attribute("Type") != type)
+                return false;
+            using var item = Find(group, type);
+            if (item == null) return true;
+            var raw = (string?)item["Policy"];
+            try
+            {
+                Decode(item);
+                return false;
+            }
+            catch (XmlException)
+            {
+                // Only a new instance in the journal's exact group can reach this method.
+                // A nonempty value must be a truncated representation of that pending write.
+                var payload = pending.ToString(SaveOptions.DisableFormatting);
+                var value = raw?.Trim();
+                if (!string.IsNullOrEmpty(value) &&
+                    !(value.StartsWith("<RuleCollection ", StringComparison.Ordinal) && payload.StartsWith(value, StringComparison.Ordinal)) &&
+                    !(value.StartsWith("&lt;RuleCollection ", StringComparison.Ordinal) && EncodePolicy(pending).StartsWith(value, StringComparison.Ordinal)))
+                    return false;
+                item.Delete();
+            }
+            using var remaining = Find(group, type);
+            if (remaining != null) throw new InvalidDataException($"Brisanje nepotpune CSP kolekcije {type} nije potvrđeno.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ex.Data["WmiOperation"] = $"Recover create {Collections[type].ClassName}";
+            throw;
+        }
+    }
+
     public void Replace(Guid group, string type, XElement? previous, XElement? next)
     {
         var operation = "Compare";
+        var encodedLength = 0;
         try
         {
             using var existing = Find(group, type);
@@ -111,12 +154,15 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
                 target["ParentID"] = Parent(group);
                 target["InstanceID"] = instance;
             }
-            target["Policy"] = EncodePolicy(next);
+            var encoded = EncodePolicy(next);
+            encodedLength = encoded.Length;
+            target["Policy"] = encoded;
             target.Put(new PutOptions { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly });
         }
         catch (Exception ex)
         {
             ex.Data["WmiOperation"] = $"{operation} {Collections[type].ClassName}";
+            if (encodedLength != 0) ex.Data["EncodedChars"] = encodedLength;
             throw;
         }
     }
@@ -161,10 +207,17 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             var pending = XElement.Parse(journal.Pending);
             foreach (var type in Types.Reverse())
             {
-                var actual = store.Read(journal.Group, type);
                 var before = Collection(original, type);
+                var intended = Collection(pending, type);
+                XElement? actual;
+                try { actual = store.Read(journal.Group, type); }
+                catch (XmlException) when (before == null && intended != null)
+                {
+                    if (!store.TryRemoveIncompleteCreate(journal.Group, type, intended)) throw;
+                    continue;
+                }
                 if (AppLockerCspProvider.Equivalent(actual, before)) continue;
-                if (!AppLockerCspProvider.Equivalent(actual, Collection(pending, type)))
+                if (!AppLockerCspProvider.Equivalent(actual, intended))
                     throw new InvalidDataException($"Vraćanje je zaustavljeno zbog promene vlasništva kolekcije {type}.");
                 store.Replace(journal.Group, type, actual, before);
             }
@@ -216,17 +269,67 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
         }
     }
 
-    static string Describe(Exception ex) =>
-        $"{ex.Data["WmiOperation"]} {ex.GetType().Name} (0x{ex.HResult:X8}) {ex.Message}";
+    static string Describe(Exception ex)
+    {
+        var message = ex.Message.Length <= 2048 ? ex.Message : ex.Message[..2048] + " [skraćeno]";
+        var size = ex.Data["EncodedChars"] is int length ? $" ({length} kodiranih znakova)" : "";
+        return $"{ex.Data["WmiOperation"]}{size} {ex.GetType().Name} (0x{ex.HResult:X8}) {message}";
+    }
+
+    static void UnderMutex(string name, Action operation)
+    {
+        using var mutex = new Mutex(false, name);
+        var held = false;
+        try
+        {
+            try { held = mutex.WaitOne(TimeSpan.FromMinutes(3)); }
+            catch (AbandonedMutexException) { held = true; }
+            if (!held) throw new TimeoutException($"Prethodna CSP operacija još drži zaključavanje {name}.");
+            operation();
+        }
+        finally { if (held) mutex.ReleaseMutex(); }
+    }
 
     internal static int Run(string[] args)
     {
         try
         {
             using var identity = WindowsIdentity.GetCurrent();
-            if (!identity.IsSystem || args.Length != 3 || args[1] is not ("read" or "write") ||
+            if (!identity.IsSystem || args.Length is not (3 or 4) ||
                 args[2] is not ("Client" or "CspProbe")) throw new UnauthorizedAccessException("CSP operacija zahteva LocalSystem.");
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GManager", args[2]);
+            if (args.Length == 4 && args[1] == "recover" && args[2] == "CspProbe" &&
+                Guid.TryParseExact(args[3], "D", out var runId) && runId != Guid.Empty)
+            {
+                // A standalone repair does not inherit the policy lock from apply-policy.ps1.
+                UnderMutex(@"Global\GManager.Client.Policy", () => Execute(args[2], args[1], runId));
+                return 0;
+            }
+            if (args.Length != 3 || args[1] is not ("read" or "write"))
+                throw new InvalidOperationException("Nepoznata CSP operacija.");
+            Execute(args[2], args[1]);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"AppLocker CSP: {Describe(ex)} {ex.Data["Rollback"]}");
+            return 1;
+        }
+    }
+
+    static void Execute(string scope, string operation, Guid? runId = null)
+    {
+        // The bridge can outlive a stopped PowerShell task. Serialize WMI operations in the bridge itself.
+        UnderMutex(@"Global\GManager.Client.CspBridge", () =>
+        {
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GManager", scope);
+            if (runId.HasValue)
+            {
+                using var result = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "probe-result.json")));
+                if (result.RootElement.GetProperty("runId").GetGuid() != runId.Value ||
+                    !result.RootElement.GetProperty("restoring").GetBoolean() ||
+                    !File.Exists(Path.Combine(directory, "csp-ownership.json")))
+                    throw new InvalidOperationException("Oporavak zahteva aktivan rollback i postojeći CSP dnevnik.");
+            }
             using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "client.json")));
             var client = config.RootElement.GetProperty("Client");
             if (client.GetProperty("Mode").GetString() != "Production") throw new InvalidOperationException("Potreban je produkcioni režim.");
@@ -236,14 +339,9 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             if (group == Guid.Empty) throw new InvalidDataException("Neispravna CSP grupa.");
             var tx = new CspPolicyTransaction(new AppLockerCspProvider(), directory, group);
             var file = Path.Combine(directory, "policy-transaction.xml");
-            if (args[1] == "read") tx.Read().Save(file);
+            if (operation == "recover") tx.Read();
+            else if (operation == "read") tx.Read().Save(file, SaveOptions.DisableFormatting);
             else tx.Write(XElement.Load(file), client.GetProperty("PlayerSid").GetString()!);
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"AppLocker CSP: {Describe(ex)} {ex.Data["Rollback"]}");
-            return 1;
-        }
+        });
     }
 }

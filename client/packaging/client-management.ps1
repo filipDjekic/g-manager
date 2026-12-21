@@ -204,8 +204,17 @@ function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
     }finally{
         if($registered){
             try{
-                Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-                Unregister-ScheduledTask -TaskName $task -Confirm:$false
+                $state=(Get-ScheduledTask -TaskName $task -ErrorAction Stop).State
+                if($state -in @('Running','Queued')){
+                    Stop-ScheduledTask -TaskName $task -ErrorAction Stop
+                    $stopDeadline=[DateTime]::UtcNow.AddSeconds(15)
+                    do{
+                        Start-Sleep -Milliseconds 300
+                        $state=(Get-ScheduledTask -TaskName $task -ErrorAction Stop).State
+                    }while($state -in @('Running','Queued') -and [DateTime]::UtcNow -lt $stopDeadline)
+                    if($state -notin @('Ready','Disabled')){throw "SYSTEM zadatak $task još nije potvrđeno zaustavljen ($state)."}
+                }
+                Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction Stop
             }catch{
                 if(!$failure){throw}
                 $failure.Exception.Data['cleanupError']=$_.Exception.Message
