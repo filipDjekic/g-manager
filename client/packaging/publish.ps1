@@ -30,7 +30,7 @@ try{
     }
     $files=@(Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object {@{path=$_.FullName.Substring($stage.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}})
     $release=Join-Path $stage 'release.json'
-    @{version=$Version;mode='Production';runtime=$Runtime;minimumWindowsBuild=14393;primaryWindowsBuild=19045;enforcementProtocol=1;policyProviders=@('CSP','PowerShell');files=$files}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $release -Encoding UTF8
+    @{version=$Version;mode='Production';runtime=$Runtime;minimumWindowsBuild=14393;primaryWindowsBuild=19045;enforcementProtocol=1;cspBridgeProtocol=2;policyProviders=@('CSP','PowerShell');files=$files}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $release -Encoding UTF8
     Add-Type -AssemblyName System.Security
     $cms=[Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($release)),$true)
     $signer=[Security.Cryptography.Pkcs.CmsSigner]::new($certificate)

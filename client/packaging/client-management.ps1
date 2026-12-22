@@ -91,17 +91,17 @@ function Assert-Package([string]$Directory,[string]$Subject,[string]$Thumbprint)
     if($cms.SignerInfos.Count -ne 1 -or $cms.SignerInfos[0].Certificate.Subject -cne $Subject -or $cms.SignerInfos[0].Certificate.Thumbprint -ine $Thumbprint){throw 'Release manifest nema očekivani potpis izdavača.'}
     $manifest=Get-Content -Encoding UTF8 -LiteralPath $manifestPath -Raw|ConvertFrom-Json
     if($manifest.mode -ne 'Production' -or $manifest.version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$'){throw 'Produkcioni paket ne sme sadržati development konfiguraciju.'}
-    $expected=@('release.json','release.p7s')
+    $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    [void]$expected.Add('release.json');[void]$expected.Add('release.p7s')
     foreach($item in Get-ChildItem -LiteralPath $Directory -Recurse -Force){Assert-NoReparse $item.FullName}
     foreach($entry in $manifest.files){
         if([IO.Path]::IsPathRooted($entry.path) -or $entry.path -match '(^|[\\/])\.\.([\\/]|$)|:'){throw 'Neispravna putanja u manifestu.'}
         $path=Join-Path $Directory $entry.path;Assert-NoReparse $path
         if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $entry.sha256){throw "SHA-256 se ne podudara: $($entry.path)"}
         if([IO.Path]::GetExtension($path) -in @('.exe','.ps1') -or [IO.Path]::GetFileName($path) -like 'GManager.*.dll'){Assert-Signature $path $Subject $Thumbprint}
-        if($entry.path.Replace('/','\') -in $expected){throw 'Manifest sadrži dupliranu putanju.'}
-        $expected+= $entry.path.Replace('/','\')
+        if(!$expected.Add($entry.path.Replace('/','\'))){throw 'Manifest sadrži dupliranu putanju.'}
     }
-    foreach($file in Get-ChildItem -LiteralPath $Directory -Recurse -File){Assert-NoReparse $file.FullName;$relative=$file.FullName.Substring($Directory.TrimEnd('\').Length+1);if($relative -notin $expected){throw "Datoteka nije navedena u potpisanom manifestu: $relative"}}
+    foreach($file in Get-ChildItem -LiteralPath $Directory -Recurse -Force -File){Assert-NoReparse $file.FullName;$relative=$file.FullName.Substring($Directory.TrimEnd('\').Length+1);if(!$expected.Contains($relative)){throw "Datoteka nije navedena u potpisanom manifestu: $relative"}}
     foreach($required in @('service\GManager.Client.Service.exe','shell\GManager.Client.Shell.exe','service\apply-policy.ps1','service\windows-enforcement.ps1','gmanagerctl.ps1','client-management.ps1','update-client.ps1','uninstall-service.ps1','GManager-Setup.ps1','gmanagerctl.cmd')){if($required -notin $expected){throw "Nedostaje obavezna datoteka: $required"}}
     $settings=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $Directory 'service\appsettings.json') -Raw|ConvertFrom-Json
     if($settings.Client.Mode -ne 'Production' -or $settings.Client.Version -ne $manifest.version){throw 'Release konfiguracija nije produkciona.'}
@@ -149,23 +149,51 @@ function Start-ClientService {
     Set-Service GManagerClient -StartupType Automatic
     Start-Service GManagerClient
 }
+function Clear-ProbePolicyWorker([ValidateSet('Apply','Remove')][string]$Action){
+    $receipt=Join-Path $script:ClientState ("probe-worker-"+$Action+".json")
+    if(!(Test-Path -LiteralPath $receipt)){return}
+    $worker=Get-Content -Raw -Encoding UTF8 -LiteralPath $receipt|ConvertFrom-Json
+    $probe=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'probe-result.json')|ConvertFrom-Json
+    if($worker.runId -ne $probe.runId -or $worker.task -notmatch '^GManagerClientPolicy-[0-9a-f]{32}$'){throw 'Invalid worker ownership receipt.'}
+    $task=try{Get-ScheduledTask -TaskPath '\' -TaskName $worker.task -ErrorAction Stop}catch{if($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*'){throw}}
+    if($task){
+        if(@($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $script:PowerShell -or $task.Actions[0].Arguments -cne $worker.arguments -or
+            $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM')){throw 'SYSTEM worker ownership mismatch.'}
+        if($task.State -notin @('Ready','Disabled')){throw "SYSTEM worker still active: $($worker.task)."}
+        Unregister-ScheduledTask -InputObject $task -Confirm:$false -ErrorAction Stop
+    }
+    [IO.File]::Delete($receipt)
+}
 function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
     $scriptPath=Join-Path $script:ClientState 'recovery\apply-policy.ps1'
-    if($Action -notin @('Apply','Remove','Suspend')){throw 'Nepoznata operacija politike.'}
+    if($Action -notin @('Apply','Remove','Suspend','Reconcile')){throw 'Nepoznata operacija politike.'}
+    if($Action -eq 'Reconcile'){
+        $scriptPath=Join-Path $script:ClientRoot 'service\apply-policy.ps1'
+        $config=Read-ClientConfig
+        Assert-Signature $scriptPath $config.Package.SigningSubject $config.Package.SigningThumbprint
+    }
     $probeArgs=@()
     if((Split-Path $script:ClientState -Leaf) -eq 'CspProbe' -and $Action -in @('Apply','Remove')){
         $probe=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'probe-result.json')|ConvertFrom-Json
         $probeArgs=@('-ProbeRunId',([guid]$probe.runId).ToString())
     }
-    if([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem){
-        Invoke-Native $script:PowerShell (@('-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',$scriptPath,'-Action',$Action,'-StateDirectory',$script:ClientState,'-VerifyEnforcement')+$probeArgs)
-        return
-    }
     $task='GManagerClientPolicy-'+[guid]::NewGuid().ToString('N')
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "{0}" -Action {1} -StateDirectory "{2}" -VerifyEnforcement' -f $scriptPath,$Action,$script:ClientState
     if($probeArgs.Count){$arguments+=' '+($probeArgs -join ' ')}
+    $deadline=[DateTime]::UtcNow.AddMinutes(12)
+    # A resumed rollback can still have the previous signed worker on disk.
+    if((Get-Command -Name $scriptPath -CommandType ExternalScript).Parameters.ContainsKey('DeadlineUtcTicks')){
+        $arguments+=' -DeadlineUtcTicks '+$deadline.Ticks
+    }
     $job=New-ScheduledTaskAction -Execute $script:PowerShell -Argument $arguments
-    $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    # Give the worker time to persist a failure and release the policy lock.
+    # The scheduler is the final backstop if the coordinator itself disappears.
+    $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $isolated=$probeArgs.Count -and $probe.PSObject.Properties.Name -contains 'collection' -and $probe.collection
+    if($isolated){
+        Clear-ProbePolicyWorker $Action
+        Write-AtomicJson (Join-Path $script:ClientState ("probe-worker-"+$Action+".json")) @{runId=$probe.runId;task=$task;arguments=$arguments}
+    }
     $registered=$false
     $info=$null
     $failure=$null
@@ -175,7 +203,9 @@ function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
         $previous=Get-ScheduledTaskInfo -TaskName $task
         $nextUpdate=[datetime]::MinValue
         Start-ScheduledTask -TaskName $task
-        $limit=[DateTime]::UtcNow.AddMinutes(12)
+        # The SYSTEM task has a 15-minute hard limit. A probe coordinator observes
+        # that terminal state instead of killing the task at the bridge deadline.
+        $limit=if($isolated){[DateTime]::UtcNow.AddMinutes(16)}else{$deadline.AddMinutes(1)}
         do{
             Start-Sleep -Milliseconds 300
             $info=Get-ScheduledTaskInfo -TaskName $task
@@ -195,14 +225,21 @@ function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
                 throw "SYSTEM $Action ($task) nije uspeo (0x$('{0:X8}' -f $info.LastTaskResult)). $($proof | Select-Object -ExpandProperty reason -ErrorAction SilentlyContinue)"
             }
         }while([DateTime]::UtcNow -lt $limit)
-        throw "Isteklo je vreme za SYSTEM $Action ($task, $state, rezultat $($info.LastTaskResult))."
+        $timeout=[TimeoutException]::new("Isteklo je vreme za SYSTEM $Action ($task, $state, rezultat $($info.LastTaskResult)). Završetak CSP operacije nije potvrđen.")
+        throw $timeout
     }catch{
         $failure=$_
         $failure.Exception.Data['task']=$task
         if($info){$failure.Exception.Data['taskResult']=$info.LastTaskResult}
+        Write-AtomicJson (Join-Path $script:ClientState ("scheduler-"+$Action+".json")) @{
+            runId=$(if($probeArgs.Count){$probe.runId}else{$null});action=$Action;task=$task
+            workerDeadline=$deadline.ToString('o');observedAt=[datetime]::UtcNow.ToString('o')
+            taskResult=$(if($info){$info.LastTaskResult});exception=$failure.Exception.GetType().FullName;reason=$failure.Exception.Message
+        }
         throw
     }finally{
-        if($registered){
+        if($isolated){Clear-ProbePolicyWorker $Action}
+        elseif($registered){
             try{
                 $state=(Get-ScheduledTask -TaskName $task -ErrorAction Stop).State
                 if($state -in @('Running','Queued')){
@@ -259,16 +296,40 @@ function Register-MaintenanceExpiry([DateTimeOffset]$Expiry) {
 }
 function Save-RecoveryTools([string]$PackageDirectory,[string]$Subject,[string]$Thumbprint) {
     $recovery=Join-Path $script:ClientState 'recovery';New-ProtectedDirectory $recovery
-    # Stage the signed dependency before any script that imports it.
-    Copy-Item -LiteralPath (Join-Path $PackageDirectory 'service\windows-enforcement.ps1') -Destination $recovery -Force
-    Assert-Signature (Join-Path $recovery 'windows-enforcement.ps1') $Subject $Thumbprint
-    Copy-Item -LiteralPath (Join-Path $PackageDirectory 'service\apply-policy.ps1') -Destination $recovery -Force
-    foreach($name in @('client-management.ps1','gmanagerctl.ps1','update-client.ps1','uninstall-service.ps1','support-bundle.ps1')){Copy-Item -LiteralPath (Join-Path $PackageDirectory $name) -Destination $recovery -Force}
-    $pilot=Join-Path $PackageDirectory 'pilot-diagnostics.ps1'
-    if(Test-Path -LiteralPath $pilot){Copy-Item -LiteralPath $pilot -Destination $recovery -Force}
-    $panel=Join-Path $PackageDirectory 'GManager-Management.ps1'
-    if(Test-Path -LiteralPath $panel){Copy-Item -LiteralPath $panel -Destination $recovery -Force}
-    foreach($file in Get-ChildItem -LiteralPath $recovery -Filter '*.ps1'){Assert-Signature $file.FullName $Subject $Thumbprint}
+    $sources=@('service\windows-enforcement.ps1','service\apply-policy.ps1','client-management.ps1','gmanagerctl.ps1','update-client.ps1','uninstall-service.ps1','support-bundle.ps1')
+    foreach($optional in @('pilot-diagnostics.ps1','GManager-Management.ps1')){
+        if(Test-Path -LiteralPath (Join-Path $PackageDirectory $optional)){$sources+=$optional}
+    }
+    foreach($source in $sources){
+        $destination=Join-Path $recovery ([IO.Path]::GetFileName($source))
+        $pending=$destination+'.pending.ps1'
+        Assert-NoReparse $pending;Assert-NoReparse $destination
+        try{
+            Copy-Item -LiteralPath (Join-Path $PackageDirectory $source) -Destination $pending -Force
+            Assert-Signature $pending $Subject $Thumbprint
+            if([IO.File]::Exists($destination)){[IO.File]::Replace($pending,$destination,[System.Management.Automation.Language.NullString]::Value)}
+            else{[IO.File]::Move($pending,$destination)}
+        }finally{if([IO.File]::Exists($pending)){[IO.File]::Delete($pending)}}
+    }
+}
+function Invoke-WithIdlePolicy([scriptblock]$Operation){
+    # Deployment already stopped the service. Its last policy worker or WMI
+    # bridge can survive it. Hold both locks across the binary/config swap.
+    if(Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-inflight.json')){Invoke-Policy 'Reconcile'}
+    $policy=[Threading.Mutex]::new($false,'Global\GManager.Client.Policy')
+    $bridge=[Threading.Mutex]::new($false,'Global\GManager.Client.CspBridge')
+    $held=$false;$bridgeHeld=$false
+    try{
+        $held=Enter-ClientMutex $policy 180000
+        if(!$held){throw 'Prethodni proces politike još radi.'}
+        $bridgeHeld=Enter-ClientMutex $bridge 180000
+        if(!$bridgeHeld){throw 'Prethodni CSP proces još radi.'}
+        if(Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-inflight.json')){throw 'Pre zamene instalacije potreban je završen oporavak CSP poziva.'}
+        & $Operation
+    }finally{
+        if($bridgeHeld){$bridge.ReleaseMutex()};$bridge.Dispose()
+        if($held){$policy.ReleaseMutex()};$policy.Dispose()
+    }
 }
 function Resolve-ClientTransaction {
     $path=Join-Path $script:ClientState 'deployment.json'
@@ -280,23 +341,28 @@ function Resolve-ClientTransaction {
     Stop-ClientService -Force
     $previous=$script:ClientRoot+'.previous';$candidate=$script:ClientRoot+'.candidate'
     Assert-NoReparse $previous;Assert-NoReparse $candidate;Assert-NoReparse $script:ClientRoot
-    if(Test-Path -LiteralPath $previous){Remove-ClientTree $script:ClientRoot;Move-Item -LiteralPath $previous -Destination $script:ClientRoot}
+    if(Test-Path -LiteralPath $previous){
+        Invoke-WithIdlePolicy {Remove-ClientTree $script:ClientRoot;Move-Item -LiteralPath $previous -Destination $script:ClientRoot}
+    }
     elseif(!$journal.hadInstallation){
         # Restore owned policies before removing the recovery tasks. A failed policy restore must remain retryable.
-        if(Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json')){Invoke-Policy 'Remove'}
-        Remove-ClientTree $script:ClientRoot
+        if((Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json')) -or (Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-ownership.json'))){Invoke-Policy 'Remove'}
+        Invoke-WithIdlePolicy {Remove-ClientTree $script:ClientRoot}
         foreach($name in @('GManagerClientShell','GManagerClientUpdate','GManagerClientRecovery','GManagerClientMaintenanceExpiry')){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
         if(Get-Service GManagerClient -ErrorAction SilentlyContinue){Invoke-Native 'sc.exe' @('delete','GManagerClient')}
     }
     Remove-ClientTree $candidate
     if($journal.previousConfig){Write-AtomicJson (Join-Path $script:ClientState 'client.json') $journal.previousConfig}
+    if($journal.hadInstallation -and $journal.previousConfig -and (Test-Path -LiteralPath (Join-Path $script:ClientState 'recovery\gmanagerctl.ps1'))){
+        Save-RecoveryTools $script:ClientRoot $journal.previousConfig.Package.SigningSubject $journal.previousConfig.Package.SigningThumbprint
+    }
     foreach($entry in $journal.tasks.PSObject.Properties){Register-ScheduledTask -TaskName $entry.Name -Xml $entry.Value -Force|Out-Null}
     if($journal.hadInstallation){Start-ClientService}
     Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='ROLLED_BACK';timestamp=[DateTimeOffset]::UtcNow.ToString('o')}
     # Commit last so an interrupted or failed service start remains retryable by the watchdog.
     $journal.phase='RolledBack';Write-AtomicJson $path $journal
 }
-function Assert-Healthy([int]$TimeoutSeconds=240,[switch]$RequireConnected) {
+function Assert-Healthy([int]$TimeoutSeconds=840,[switch]$RequireConnected) {
     $until=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $expectedVersion=(Read-ClientConfig).Client.Version
     do{
@@ -336,9 +402,11 @@ function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery
         Stop-ClientShell
         $journal.phase='Replacing';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal
         Assert-NoReparse $script:ClientRoot;Assert-NoReparse $previous;Assert-NoReparse $candidate
-        if(Test-Path -LiteralPath $script:ClientRoot){Move-Item -LiteralPath $script:ClientRoot -Destination $previous}
-        Move-Item -LiteralPath $candidate -Destination $script:ClientRoot
-        Write-AtomicJson $configPath $Config
+        Invoke-WithIdlePolicy {
+            if(Test-Path -LiteralPath $script:ClientRoot){Move-Item -LiteralPath $script:ClientRoot -Destination $previous}
+            Move-Item -LiteralPath $candidate -Destination $script:ClientRoot
+            Write-AtomicJson $configPath $Config
+        }
         $journal.phase='Installed';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal
     }catch{Resolve-ClientTransaction;throw}
 }
@@ -416,6 +484,7 @@ function Remove-OwnedPublisher {
     if($record.thumbprint -notmatch '^[a-fA-F0-9]{40}$'){throw 'Neispravna evidencija izdavača.'}
     $cert="Cert:\LocalMachine\TrustedPublisher\$($record.thumbprint)"
     if(Test-Path -LiteralPath $cert){Remove-Item -LiteralPath $cert -Force}
+    if(Test-Path -LiteralPath $cert){throw 'Uklanjanje privremenog poverenja izdavaču nije potvrđeno.'}
     $record.phase='Removed';Write-AtomicJson $path $record
     Write-Operation 'PUBLISHER_REMOVED' 'OWNED_CERTIFICATE_ONLY'
 }

@@ -208,8 +208,17 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
         foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-File",Path.Combine(AppContext.BaseDirectory,"apply-policy.ps1"),"-Action",action,"-StateDirectory",environment.StateDirectory}) info.ArgumentList.Add(arg);
         if(verify) info.ArgumentList.Add("-VerifyEnforcement");
+        var deadline = DateTime.UtcNow.AddMinutes(12);
+        info.ArgumentList.Add("-DeadlineUtcTicks");
+        info.ArgumentList.Add(deadline.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Policy process could not start");
-        if(!process.WaitForExit(240000)) { process.Kill(true); appliedActive=null; throw new InvalidOperationException("Windows policy timed out"); }
+        if(!process.WaitForExit(TimeSpan.FromMinutes(13)))
+        {
+            // The worker owns the station mutex. A bridge still in WMI owns a
+            // second mutex until reconciliation finishes. Recovery waits on both.
+            appliedActive=null;
+            throw new InvalidOperationException($"Windows policy worker {process.Id} did not confirm completion.", new TimeoutException());
+        }
         if(process.ExitCode != 0) { appliedActive=null; throw new InvalidOperationException("G-Manager Windows politika nije primenjena; koristite administratorski recovery."); }
     }
     void Validate(PolicyApplication app)

@@ -42,11 +42,15 @@ try {
             (Get-Content -Encoding UTF8 -LiteralPath $uninstall -Raw|ConvertFrom-Json).phase -in @('Restoring','PolicyRemoved')){
             & (Join-Path $PSScriptRoot 'uninstall-service.ps1') -Resume;return
         }
+        if($Command -eq 'watchdog'){
+            # The deployment journal is written before client.json on first install.
+            Resolve-ClientTransaction
+            if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')) -and !(Get-Service GManagerClient -ErrorAction SilentlyContinue)){return}
+        }
         $config=Read-ClientConfig
         if($config.Client.Mode -ne 'Production'){throw 'Produkcioni CLI odbija development konfiguraciju.'}
         $leasePath=Join-Path $script:ClientState 'maintenance.json'
         if($Command -eq 'watchdog'){
-            Resolve-ClientTransaction
             $healthPath=Join-Path $script:ClientState 'health.json'
             $stale=$true
             if(Test-Path -LiteralPath $healthPath){
@@ -73,6 +77,13 @@ try {
             if(Get-Maintenance){if($stale -and (Get-Service GManagerClient).Status -ne 'Running'){Start-ClientService};return}
             Restore-ExpiredClientMaintenance $config.Client.PlayerSid
             if($stale){
+                $workerPath=Join-Path $script:ClientState 'policy-worker.json'
+                if(!(Test-Path -LiteralPath $desktopJournal) -and (Test-Path -LiteralPath $workerPath) -and (Get-Service GManagerClient).Status -eq 'Running'){
+                    $worker=Get-Content -Raw -Encoding UTF8 -LiteralPath $workerPath|ConvertFrom-Json
+                    $process=Get-Process -Id $worker.pid -ErrorAction SilentlyContinue
+                    if($worker.action -eq 'Apply' -and $process -and $process.Path -eq $script:PowerShell -and
+                        $process.StartTime.ToUniversalTime().Ticks -eq $worker.processStart -and [datetimeoffset]::Parse($worker.deadline) -gt [datetimeoffset]::UtcNow){return}
+                }
                 Stop-ClientService -Force
                 Stop-PlayerSessions $config.Client.PlayerSid
                 Suspend-LocalSession

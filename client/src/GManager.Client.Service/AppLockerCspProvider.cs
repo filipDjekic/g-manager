@@ -1,6 +1,7 @@
 using System.Management;
 using System.Net;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
@@ -11,11 +12,18 @@ namespace GManager.Client.Service;
 internal interface ICspCollectionStore
 {
     XElement? Read(Guid group, string type);
+    XElement? Read(Guid group, string type, XElement? expected) => Read(group, type);
+    void CheckPendingMutation() { }
     void Replace(Guid group, string type, XElement? previous, XElement? next);
+    void Replace(Guid group, string type, XElement? previous, XElement? next, Action beforeMutation)
+    {
+        beforeMutation();
+        Replace(group, type, previous, next);
+    }
     bool TryRemoveIncompleteCreate(Guid group, string type, XElement pending) => false;
 }
 
-internal sealed class AppLockerCspProvider : ICspCollectionStore
+internal sealed class AppLockerCspProvider(CspDiagnostics? trace = null, CspMutationFence? fence = null, string? directory = null) : ICspCollectionStore
 {
     internal static readonly Dictionary<string, (string ClassName, string Instance)> Collections = new()
     {
@@ -26,17 +34,58 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
         ["Exe"] = ("MDM_AppLocker_ApplicationLaunchRestrictions01_EXE03", "EXE")
     };
     readonly ManagementScope scope = new(@"\\.\root\cimv2\mdm\dmmap");
-    static string Parent(Guid group) => $"./Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/GManager-{group:D}";
+    public void CheckPendingMutation() => fence?.Check();
+    internal static string Parent(Guid group) => $"./Vendor/MSFT/AppLocker/ApplicationLaunchRestrictions/GManager-{group:D}";
 
-    ManagementObject? Find(Guid group, string type)
+    static string ExtraFields(ManagementBaseObject instance)
+    {
+        var fields = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        foreach (PropertyData p in instance.Properties)
+            if (p.Name is not ("ParentID" or "InstanceID" or "Policy"))
+                fields.Add(p.Name, new { type = p.Type.ToString(), p.IsArray, p.Value });
+        return JsonSerializer.Serialize(fields);
+    }
+
+    string? FieldReceipt(Guid group, string type) => directory == null ? null :
+        Path.Combine(directory, $"csp-instance-{group:D}-{type}.json");
+
+    T Step<T>(string operation, string type, Func<T> call, CspDiagnostics.Payload? payload = null, int? encodedBytes = null)
+        => trace == null ? call() : trace.Measure(operation, call, type, payload, encodedBytes);
+
+    T Mutate<T>(string operation, string type, Func<T> call, CspDiagnostics.Payload? payload, int? encodedBytes = null)
+    {
+        T Invoke() => Step(operation, type, call, payload, encodedBytes);
+        return fence == null ? Invoke() : fence.Run(type, operation, Invoke);
+    }
+
+    ManagementObject? Find(Guid group, string type, CspDiagnostics.Payload? payload)
     {
         var (name, instance) = Collections[type];
         using var search = new ManagementObjectSearcher(scope, new ObjectQuery(
-            $"SELECT * FROM {name} WHERE ParentID='{Parent(group)}' AND InstanceID='{instance}'"));
-        using var rows = search.Get();
-        return rows.Cast<ManagementObject>().SingleOrDefault(row =>
+            $"SELECT * FROM {name} WHERE ParentID='{Parent(group)}' AND InstanceID='{instance}'"),
+            new System.Management.EnumerationOptions { ReturnImmediately = true, Rewindable = false, Timeout = CspPolicyTransaction.CallBudget() });
+        using var rows = Step("QueryInstances", type, search.Get, payload);
+        var item = Step("EnumerateInstances", type, () => rows.Cast<ManagementObject>().SingleOrDefault(row =>
             string.Equals((string?)row["ParentID"], Parent(group), StringComparison.OrdinalIgnoreCase) &&
-            string.Equals((string?)row["InstanceID"], instance, StringComparison.OrdinalIgnoreCase));
+            string.Equals((string?)row["InstanceID"], instance, StringComparison.OrdinalIgnoreCase)), payload);
+        if (item == null) return null;
+        try
+        {
+            var receipt = FieldReceipt(group, type);
+            string expected;
+            if (receipt != null && File.Exists(receipt)) expected = File.ReadAllText(receipt);
+            else
+            {
+                // Legacy journals predate whole-instance receipts. Never adopt
+                // a live value as the expected value for an additional field.
+                using var definition = new ManagementClass(scope, new ManagementPath(name), null);
+                using var defaults = definition.CreateInstance();
+                expected = ExtraFields(defaults);
+            }
+            if (ExtraFields(item) != expected) throw new InvalidDataException($"CSP ownership conflict: {name}.");
+            return item;
+        }
+        catch { item.Dispose(); throw; }
     }
 
     static XElement? Decode(ManagementObject? item)
@@ -56,6 +105,9 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
     {
         if (XNode.DeepEquals(left, right)) return true;
         if (left == null || right == null) return false;
+        if (left.Name == "RuleCollection" && right.Name == left.Name &&
+            !left.Elements().Select(e => (string?)e.Attribute("Id")).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(right.Elements().Select(e => (string?)e.Attribute("Id")))) return false;
         return XNode.DeepEquals(Normalize(left), Normalize(right));
     }
 
@@ -68,19 +120,32 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
 
         // Rule order and the order of path exceptions do not affect AppLocker decisions.
         // Retain duplicates, every attribute, and the order of unknown or mixed content.
-        if ((result.Name == "RuleCollection" && result.Elements().All(e => e.Attribute("Id") != null)
-            || result.Name == "Exceptions" && result.Elements().All(e => e.Name == "FilePathCondition"))
-            && result.Nodes().All(n => n is XElement))
-            result.ReplaceNodes(result.Elements().OrderBy(e => e.ToString(SaveOptions.DisableFormatting), StringComparer.Ordinal).ToArray());
+        if (!result.Nodes().All(n => n is XElement)) return result;
+        if (result.Name == "RuleCollection" && result.Elements().All(e => e.Attribute("Id") != null))
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var unique = result.Elements().All(e => ids.Add(e.Attribute("Id")!.Value));
+            result.ReplaceNodes(result.Elements().OrderBy(e => unique ? e.Attribute("Id")!.Value :
+                e.ToString(SaveOptions.DisableFormatting), StringComparer.Ordinal).ToArray());
+        }
+        else if (result.Name == "Exceptions" && result.Elements().All(e => e.Name == "FilePathCondition"))
+        {
+            string Key(XElement e) => !e.Nodes().Any() && e.Attributes().Count() == 1 && e.Attribute("Path") is XAttribute path
+                ? "P" + path.Value : "X" + e.ToString(SaveOptions.DisableFormatting);
+            result.ReplaceNodes(result.Elements().OrderBy(Key, StringComparer.Ordinal).ToArray());
+        }
         return result;
     }
 
-    public XElement? Read(Guid group, string type)
+    public XElement? Read(Guid group, string type) => Read(group, type, null);
+
+    public XElement? Read(Guid group, string type, XElement? expected)
     {
         try
         {
-            using var item = Find(group, type);
-            var policy = Decode(item);
+            var payload = expected == null ? null : trace?.Metadata(expected);
+            using var item = Find(group, type, payload);
+            var policy = Step("DecodeReadback", type, () => Decode(item), payload);
             if (policy != null && (policy.Name != "RuleCollection" || (string?)policy.Attribute("Type") != type))
                 throw new InvalidDataException($"Neočekivan XML CSP kolekcije {type}.");
             return policy;
@@ -98,7 +163,8 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
         {
             if (pending.Name != "RuleCollection" || (string?)pending.Attribute("Type") != type)
                 return false;
-            using var item = Find(group, type);
+            var metadata = trace?.Metadata(pending);
+            using var item = Find(group, type, metadata);
             if (item == null) return true;
             var raw = (string?)item["Policy"];
             try
@@ -116,9 +182,9 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
                     !(value.StartsWith("<RuleCollection ", StringComparison.Ordinal) && payload.StartsWith(value, StringComparison.Ordinal)) &&
                     !(value.StartsWith("&lt;RuleCollection ", StringComparison.Ordinal) && EncodePolicy(pending).StartsWith(value, StringComparison.Ordinal)))
                     return false;
-                item.Delete();
+                Mutate("DeleteIncompleteInstance", type, () => { item.Delete(new DeleteOptions { Timeout = CspPolicyTransaction.CallBudget() }); return true; }, metadata);
             }
-            using var remaining = Find(group, type);
+            using var remaining = Find(group, type, null);
             if (remaining != null) throw new InvalidDataException($"Brisanje nepotpune CSP kolekcije {type} nije potvrđeno.");
             return true;
         }
@@ -129,35 +195,52 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
         }
     }
 
-    public void Replace(Guid group, string type, XElement? previous, XElement? next)
+    public void Replace(Guid group, string type, XElement? previous, XElement? next) =>
+        Replace(group, type, previous, next, () => { });
+
+    public void Replace(Guid group, string type, XElement? previous, XElement? next, Action beforeMutation)
     {
         var operation = "Compare";
         var encodedLength = 0;
         try
         {
-            using var existing = Find(group, type);
-            if (!Equivalent(Decode(existing), previous))
+            var candidate = next ?? previous;
+            var payload = candidate == null || trace == null ? null :
+                Step("SerializeCollection", type, () => trace.Metadata(candidate));
+            using var existing = Find(group, type, payload);
+            if (!Step("CompareOwnership", type, () => Equivalent(Decode(existing), previous), payload))
                 throw new InvalidDataException($"CSP kolekcija {type} je promenjena izvan transakcije.");
             if (next == null)
             {
                 operation = "Delete";
-                existing?.Delete();
+                beforeMutation();
+                if (existing != null) Mutate("DeleteInstance", type, () => { existing.Delete(new DeleteOptions { Timeout = CspPolicyTransaction.CallBudget() }); return true; }, payload);
                 return;
             }
             operation = existing == null ? "Create" : "Update";
             var (name, instance) = Collections[type];
-            using var definition = new ManagementClass(scope, new ManagementPath(name), null);
-            using var item = existing == null ? definition.CreateInstance() : null;
+            using var definition = existing == null ? new ManagementClass(scope, new ManagementPath(name), null) : null;
+            using var item = definition == null ? null : Step("CreateInstance", type, definition.CreateInstance, payload);
             var target = existing ?? item ?? throw new InvalidOperationException($"CSP ne može da napravi kolekciju {type}.");
             if (existing == null)
             {
                 target["ParentID"] = Parent(group);
                 target["InstanceID"] = instance;
             }
-            var encoded = EncodePolicy(next);
+            var encoded = Step("EncodeCollection", type, () => payload == null ? EncodePolicy(next) :
+                System.Security.SecurityElement.Escape(payload.Xml)!, payload);
             encodedLength = encoded.Length;
             target["Policy"] = encoded;
-            target.Put(new PutOptions { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly });
+            beforeMutation();
+            if (existing == null && FieldReceipt(group, type) is string receipt)
+            {
+                var fields = ExtraFields(target);
+                if (File.Exists(receipt) && File.ReadAllText(receipt) != fields)
+                    throw new InvalidDataException("CSP instance schema differs from ownership receipt.");
+                ProtectedIdentityStore.AtomicWrite(receipt, Encoding.UTF8.GetBytes(fields));
+            }
+            Mutate(operation + "Put", type, () => target.Put(new PutOptions
+                { Type = existing == null ? PutType.CreateOnly : PutType.UpdateOnly, Timeout = CspPolicyTransaction.CallBudget() }), payload, Encoding.UTF8.GetByteCount(encoded));
         }
         catch (Exception ex)
         {
@@ -168,49 +251,95 @@ internal sealed class AppLockerCspProvider : ICspCollectionStore
     }
 }
 
-internal sealed class CspPolicyTransaction(ICspCollectionStore store, string directory, Guid group)
+internal sealed class CspPolicyTransaction(ICspCollectionStore store, string directory, Guid group, CspDiagnostics? trace = null, string? isolatedType = null)
 {
     record Journal(Guid Group, string Current, string? Pending);
+    static readonly JsonSerializerOptions JournalFormat = new()
+    {
+        // A private JSON data file. Keep the original XML recoverable without
+        // expanding each markup character into a six-character HTML-safe escape.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
     string PathName => Path.Combine(directory, "csp-ownership.json");
     static XElement Empty => new("AppLockerPolicy", new XAttribute("Version", "1"));
-    static IEnumerable<string> Types => AppLockerCspProvider.Collections.Keys;
+    IEnumerable<string> Types => isolatedType == null ? AppLockerCspProvider.Collections.Keys : new[] { isolatedType };
     static XElement? Collection(XElement policy, string type) =>
         policy.Elements("RuleCollection").SingleOrDefault(c => (string?)c.Attribute("Type") == type);
-    void Save(Journal journal) => ProtectedIdentityStore.AtomicWrite(PathName, JsonSerializer.SerializeToUtf8Bytes(journal));
+    T Step<T>(string name, Func<T> work) => trace == null ? work() : trace.Measure(name, work);
+    void Save(Journal journal) => Step("SaveOwnershipJournal", () =>
+    {
+        ProtectedIdentityStore.AtomicWrite(PathName, JsonSerializer.SerializeToUtf8Bytes(journal, JournalFormat));
+        return true;
+    });
 
-    Journal Load()
+    (Journal Journal, XElement Current) Load()
     {
         if (File.Exists(PathName))
         {
             var existing = JsonSerializer.Deserialize<Journal>(File.ReadAllBytes(PathName));
             if (existing?.Group != group) throw new InvalidDataException("Nepodudaranje vlasništva CSP grupe.");
-            return existing;
+            return Step("ReconcileOwnership", () => Recover(existing));
         }
         var journal = new Journal(group, Empty.ToString(), null);
+        // Establish ownership only after verifying a previously unjournaled group.
         Verify(journal.Group, Empty);
         Save(journal);
-        return journal;
+        return (journal, Empty);
     }
 
     void Verify(Guid group, XElement policy)
     {
         foreach (var type in Types)
-            if (!AppLockerCspProvider.Equivalent(store.Read(group, type), Collection(policy, type)))
+        {
+            var expected = Collection(policy, type);
+            var actual = store.Read(group, type, expected);
+            bool Check()
+            {
+                if (AppLockerCspProvider.Equivalent(actual, expected)) return true;
                 throw new InvalidDataException($"Sadržaj CSP kolekcije {type} ne odgovara dnevniku vlasništva.");
+            }
+            if (trace == null) Check();
+            else trace.Measure("VerifyCollection", Check, type, actual == null ? null : trace.Metadata(actual));
+        }
     }
 
-    Journal Recover(Journal journal)
+    (Journal Journal, XElement Current) Recover(Journal journal)
     {
+        store.CheckPendingMutation();
         var original = XElement.Parse(journal.Current);
-        if (journal.Pending != null)
+        if (journal.Pending == null)
         {
+            Verify(journal.Group, original);
+            return (journal, original);
+        }
+        var phase = trace?.Phase;
+        try
+        {
+            if (trace != null) trace.Phase += "/Rollback";
             var pending = XElement.Parse(journal.Pending);
+            // An interrupted isolated Remove must only converge toward absence.
+            // Recreating a successfully deleted canary policy during recovery
+            // would unnecessarily re-enable enforcement.
+            if (isolatedType != null && !pending.HasElements && original.HasElements)
+            {
+                var before = Collection(original, isolatedType) ?? throw new InvalidDataException("Missing isolated collection.");
+                var live = store.Read(group, isolatedType, before);
+                if (live != null)
+                {
+                    if (!AppLockerCspProvider.Equivalent(before, live)) throw new InvalidDataException("Isolated removal ownership conflict.");
+                    store.Replace(group, isolatedType, live, null, CheckDeadline);
+                }
+                Verify(group, pending);
+                journal = journal with { Current = journal.Pending, Pending = null };
+                Save(journal);
+                return (journal, pending);
+            }
             foreach (var type in Types.Reverse())
             {
                 var before = Collection(original, type);
                 var intended = Collection(pending, type);
                 XElement? actual;
-                try { actual = store.Read(journal.Group, type); }
+                try { actual = store.Read(journal.Group, type, intended ?? before); }
                 catch (XmlException) when (before == null && intended != null)
                 {
                     if (!store.TryRemoveIncompleteCreate(journal.Group, type, intended)) throw;
@@ -221,13 +350,15 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
                     throw new InvalidDataException($"Vraćanje je zaustavljeno zbog promene vlasništva kolekcije {type}.");
                 store.Replace(journal.Group, type, actual, before);
             }
+            Verify(journal.Group, original);
+            journal = journal with { Pending = null };
+            Save(journal);
+            return (journal, original);
         }
-        Verify(journal.Group, original);
-        if (journal.Pending != null) Save(journal = journal with { Pending = null });
-        return journal;
+        finally { if (trace != null && phase != null) trace.Phase = phase; }
     }
 
-    public XElement Read() => XElement.Parse(Recover(Load()).Current);
+    public XElement Read() => Load().Current;
 
     public void Write(XElement policy, string playerSid)
     {
@@ -235,8 +366,8 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             throw new InvalidDataException("Neispravan format AppLocker politike.");
         if (policy.HasElements)
         {
-            if (policy.Elements().Count() != AppLockerCspProvider.Collections.Count)
-                throw new InvalidDataException("CSP zahteva svih pet kolekcija.");
+            if (policy.Elements().Count() != Types.Count())
+                throw new InvalidDataException("Unexpected number of CSP collections.");
             foreach (var type in Types)
             {
                 var node = Collection(policy, type);
@@ -246,8 +377,8 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
                     throw new InvalidDataException($"Nedostaju pravila za igrača i ostale naloge u kolekciji {type}.");
             }
         }
-        var journal = Recover(Load());
-        var previous = XElement.Parse(journal.Current);
+        var (journal, previous) = Load();
+        if (AppLockerCspProvider.Equivalent(previous, policy)) return; // Recover already verified live contents.
         journal = journal with { Pending = policy.ToString(SaveOptions.DisableFormatting) };
         Save(journal);
         try
@@ -256,14 +387,19 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             {
                 var before = Collection(previous, type);
                 var next = Collection(policy, type);
-                if (!AppLockerCspProvider.Equivalent(before, next)) store.Replace(journal.Group, type, before, next);
+                if (!AppLockerCspProvider.Equivalent(before, next))
+                {
+                    CheckDeadline();
+                    store.Replace(journal.Group, type, before, next, CheckDeadline);
+                }
             }
             Verify(journal.Group, policy);
+            CheckDeadline();
             Save(journal with { Current = journal.Pending, Pending = null });
         }
         catch (Exception apply)
         {
-            try { Recover(journal); }
+            try { Step("RecoverFailedWrite", () => Recover(journal)); }
             catch (Exception rollback) { apply.Data["Rollback"] = Describe(rollback); }
             throw;
         }
@@ -271,20 +407,42 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
 
     static string Describe(Exception ex)
     {
-        var message = ex.Message.Length <= 2048 ? ex.Message : ex.Message[..2048] + " [skraćeno]";
+        var message = ex.Message.Contains('<') || ex.Message.Contains("&lt;") ? "XML CSP greška." :
+            ex.Message.Length <= 2048 ? ex.Message : ex.Message[..2048] + " [skraćeno]";
         var size = ex.Data["EncodedChars"] is int length ? $" ({length} kodiranih znakova)" : "";
         return $"{ex.Data["WmiOperation"]}{size} {ex.GetType().Name} (0x{ex.HResult:X8}) {message}";
     }
 
-    static void UnderMutex(string name, Action operation)
+    internal static void CheckDeadline()
+    {
+        if (long.TryParse(Environment.GetEnvironmentVariable("GM_POLICY_DEADLINE"), out long ticks) &&
+            DateTime.UtcNow.Ticks >= ticks) throw new TimeoutException("Istekao je rok CSP zahteva.");
+    }
+
+    internal static TimeSpan CallBudget()
+    {
+        var cap = TimeSpan.FromMinutes(3);
+        if (!long.TryParse(Environment.GetEnvironmentVariable("GM_POLICY_DEADLINE"), out var ticks)) return cap;
+        long remaining = ticks - DateTime.UtcNow.Ticks;
+        if (remaining <= 0) throw new TimeoutException("CSP deadline expired.");
+        return TimeSpan.FromTicks(Math.Min(cap.Ticks, remaining));
+    }
+
+    static void UnderMutex(string name, Action operation, CspDiagnostics? trace = null)
     {
         using var mutex = new Mutex(false, name);
         var held = false;
         try
         {
-            try { held = mutex.WaitOne(TimeSpan.FromMinutes(3)); }
-            catch (AbandonedMutexException) { held = true; }
-            if (!held) throw new TimeoutException($"Prethodna CSP operacija još drži zaključavanje {name}.");
+            bool Acquire()
+            {
+                try { held = mutex.WaitOne(CallBudget()); }
+                catch (AbandonedMutexException) { held = true; }
+                if (!held) throw new TimeoutException($"Prethodna CSP operacija još drži zaključavanje {name}.");
+                return true;
+            }
+            if (trace == null) Acquire();
+            else trace.Measure("WaitBridgeMutex", Acquire);
             operation();
         }
         finally { if (held) mutex.ReleaseMutex(); }
@@ -318,10 +476,17 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
 
     static void Execute(string scope, string operation, Guid? runId = null)
     {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GManager", scope);
+        Guid.TryParse(Environment.GetEnvironmentVariable("GM_POLICY_RUN"), out var parentRun);
+        Guid.TryParseExact(Environment.GetEnvironmentVariable("GM_CSP_COMMAND"), "N", out var command);
+        Guid.TryParse(Environment.GetEnvironmentVariable("GM_POLICY_TRANSACTION"), out var parentTransaction);
+        var trace = new CspDiagnostics(directory, runId ?? (parentRun == Guid.Empty ? Guid.NewGuid() : parentRun),
+            parentTransaction == Guid.Empty ? Guid.NewGuid() : parentTransaction,
+            command == Guid.Empty ? Guid.NewGuid() : command, Environment.GetEnvironmentVariable("GM_POLICY_PHASE") ?? operation);
         // The bridge can outlive a stopped PowerShell task. Serialize WMI operations in the bridge itself.
         UnderMutex(@"Global\GManager.Client.CspBridge", () =>
         {
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GManager", scope);
+            CheckDeadline();
             if (runId.HasValue)
             {
                 using var result = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "probe-result.json")));
@@ -337,11 +502,48 @@ internal sealed class CspPolicyTransaction(ICspCollectionStore store, string dir
             if (journal.RootElement.GetProperty("provider").GetString() != "CSP") throw new InvalidOperationException("CSP nije izabrani provider.");
             var group = journal.RootElement.GetProperty("group").GetGuid();
             if (group == Guid.Empty) throw new InvalidDataException("Neispravna CSP grupa.");
-            var tx = new CspPolicyTransaction(new AppLockerCspProvider(), directory, group);
-            var file = Path.Combine(directory, "policy-transaction.xml");
+            trace.Group = group;
+            var fence = new CspMutationFence(directory, group, trace);
+            trace.Measure("CheckIncompleteWmiCall", () => { fence.Check(); return true; });
+            string? selected = null;
+            if (scope == "CspProbe")
+            {
+                using var result = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "probe-result.json")));
+                var state = result.RootElement;
+                if (state.GetProperty("runId").GetGuid() != (runId ?? parentRun))
+                    throw new InvalidOperationException("Stale probe worker.");
+                if (state.TryGetProperty("collection", out var selector) && selector.ValueKind == JsonValueKind.String)
+                {
+                    selected = selector.GetString();
+                    if (group != state.GetProperty("runId").GetGuid() || selected == null ||
+                        !AppLockerCspProvider.Collections.ContainsKey(selected) ||
+                        journal.RootElement.GetProperty("collection").GetString() != selected)
+                        throw new InvalidDataException("Isolated collection ownership mismatch.");
+                    if (operation != "recover" && state.GetProperty("restoring").GetBoolean() != (trace.Phase == "Remove"))
+                        throw new InvalidOperationException("Stale probe phase.");
+                }
+            }
+            var tx = new CspPolicyTransaction(new AppLockerCspProvider(trace, fence, directory), directory, group, trace, selected);
+            var file = Path.Combine(directory, command == Guid.Empty ? "policy-transaction.xml" : $"policy-{command:N}.xml");
             if (operation == "recover") tx.Read();
-            else if (operation == "read") tx.Read().Save(file, SaveOptions.DisableFormatting);
-            else tx.Write(XElement.Load(file), client.GetProperty("PlayerSid").GetString()!);
-        });
+            else if (operation == "read")
+            {
+                var verified = tx.Read();
+                CheckDeadline();
+                trace.Measure("SerializeVerifiedPolicy", () => { verified.Save(file, SaveOptions.DisableFormatting); return true; });
+            }
+            else
+            {
+                var policy = trace.Measure("LoadPolicyXml", () => XElement.Load(file));
+                if (selected != null)
+                {
+                    if (policy.HasElements != (trace.Phase == "Apply") ||
+                        policy.HasElements && !AppLockerCspProvider.Equivalent(policy,
+                            XElement.Parse(journal.RootElement.GetProperty("policy").GetString()!)))
+                        throw new InvalidDataException("Isolated payload differs from its recorded intent.");
+                }
+                tx.Write(policy, client.GetProperty("PlayerSid").GetString()!);
+            }
+        }, trace);
     }
 }

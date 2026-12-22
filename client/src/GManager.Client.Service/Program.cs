@@ -1,6 +1,18 @@
 ﻿using GManager.Client.Protocol;
 using GManager.Client.Service;
 
+if (args is ["--csp-probe-watchdog", var probeRun])
+{
+    Environment.ExitCode = CspProbeWatchdog.Run(probeRun);
+    return;
+}
+
+if (args.FirstOrDefault() == "--collection-canary")
+{
+    Environment.ExitCode = WindowsEnforcementProbe.CollectionCanary(args);
+    return;
+}
+
 if (args.FirstOrDefault() == "--applocker-csp")
 {
     Environment.ExitCode = CspPolicyTransaction.Run(args);

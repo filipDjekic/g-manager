@@ -28,6 +28,11 @@ if(!(Enter-ClientMutex $mutex)){throw 'Instalacija ili ažuriranje je već u tok
 $addedCertificate=$null
 try {
     if(Get-ScheduledTask -TaskName GManagerCspProbeRollback -ErrorAction SilentlyContinue){throw 'Prvo završite rollback nezavisne CSP probe.'}
+    $probeReport=Join-Path (Split-Path $script:ClientState -Parent) 'CspProbe\probe-result.json'
+    if(Test-Path -LiteralPath $probeReport){
+        $probe=Get-Content -Raw -Encoding UTF8 -LiteralPath $probeReport|ConvertFrom-Json
+        if($probe.restoring -or ($probe.applyRequested -and !$probe.rollback)){throw 'Nezavisna CSP proba nema potvrđen rollback.'}
+    }
     $uninstallPath=Join-Path $script:ClientState 'uninstall.json'
     if((Test-Path -LiteralPath $uninstallPath) -and (Get-Content -Raw -Encoding UTF8 -LiteralPath $uninstallPath|ConvertFrom-Json).phase -ne 'Complete'){throw 'Prvo završite započetu deinstalaciju iz recovery direktorijuma.'}
     if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')) -and (Get-Service GManagerClient -ErrorAction SilentlyContinue)){
@@ -114,10 +119,12 @@ try {
         }
     }
     if($maintenanceSid){$config.Client.MaintenanceSid=$maintenanceSid}
-    Save-RecoveryTools $PackageDirectory $SigningSubject $SigningThumbprint
+    $existingRecovery=Test-Path -LiteralPath (Join-Path $script:ClientState 'recovery\gmanagerctl.ps1')
+    if(!$existingRecovery){Save-RecoveryTools $PackageDirectory $SigningSubject $SigningThumbprint}
     Register-RecoveryTasks
     Write-Host 'G-MANAGER · Installation'
     Install-ClientFiles $PackageDirectory $config
+    if($existingRecovery){Save-RecoveryTools $script:ClientRoot $SigningSubject $SigningThumbprint}
     if(!(Get-Service GManagerClient -ErrorAction SilentlyContinue)){
         New-Service -Name GManagerClient -BinaryPathName ('"'+(Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe')+'"') -StartupType Automatic -DisplayName 'G-Manager Gaming Client'|Out-Null
     }

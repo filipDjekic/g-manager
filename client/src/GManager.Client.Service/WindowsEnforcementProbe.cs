@@ -103,6 +103,66 @@ public static class WindowsEnforcementProbe
         finally { Marshal.FinalReleaseComObject(activation); }
     }
 
+    // Reserved results: 0 completed, 42 denied, 43 metadata-only MSI reached
+    // Windows Installer, 44 script host rejected script. The SYSTEM observer
+    // independently requires the matching AppLocker block event for any denial.
+    internal static int CollectionCanary(string[] args)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (args.Length != 4 || identity.IsSystem || identity.User?.Value != args[1] ||
+            !Guid.TryParseExact(args[2], "N", out _)) return 91;
+        string prefix = Path.Combine(AppContext.BaseDirectory, "enforcement-probe", args[2]);
+        try
+        {
+            switch (args[3])
+            {
+                case "Exe":
+                case "Script":
+                    bool script = args[3] == "Script";
+                    var start = new ProcessStartInfo(script ? Path.Combine(Environment.SystemDirectory, "cscript.exe") : prefix + ".exe")
+                        { UseShellExecute = false, CreateNoWindow = true };
+                    if (script)
+                        foreach (var arg in new[] { "//B", "//NoLogo", prefix + ".vbs" }) start.ArgumentList.Add(arg);
+                    using (var child = Process.Start(start))
+                    {
+                        if (child == null || !child.WaitForExit(8000)) return 92;
+                        return child.ExitCode == (script ? 73 : 0) ? 0 : script ? 44 : 93;
+                    }
+                case "Dll":
+                    var module = LoadLibraryEx(prefix + ".dll", IntPtr.Zero, 0);
+                    if (module == IntPtr.Zero) return Marshal.GetLastPInvokeError() is 1260 or 577 or 5 ? 42 : 94;
+                    return FreeLibrary(module) ? 0 : 95;
+                case "Msi":
+                    MsiSetInternalUI(2, IntPtr.Zero);
+                    return MsiInstallProduct(prefix + ".msi", "REBOOT=ReallySuppress") switch
+                    { 1625 => 42, 0 => 0, 1603 or 1620 or 1627 => 43, _ => 96 };
+                case "Appx":
+                    var cls = Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"), true)!;
+                    var activation = (IApplicationActivationManager)Activator.CreateInstance(cls)!;
+                    try
+                    {
+                        var canary = File.ReadAllLines(prefix + ".aumid");
+                        if (canary.Length != 2 || !canary[0].StartsWith("Microsoft.WindowsCalculator_", StringComparison.OrdinalIgnoreCase)) return 99;
+                        var since = DateTime.UtcNow;
+                        if (activation.ActivateApplication(canary[0], "", 0, out var pid) < 0) return 42;
+                        using var calculator = Process.GetProcessById(checked((int)pid));
+                        using var self = Process.GetCurrentProcess();
+                        string? image = calculator.MainModule?.FileName;
+                        if (calculator.StartTime.ToUniversalTime() < since || calculator.SessionId != self.SessionId || image == null ||
+                            !Path.GetFullPath(image).StartsWith(Path.TrimEndingDirectorySeparator(canary[1]) + Path.DirectorySeparatorChar,
+                                StringComparison.OrdinalIgnoreCase)) return 99; // Leave an existing user application alone.
+                        calculator.CloseMainWindow();
+                        if (!calculator.WaitForExit(2000)) calculator.Kill();
+                        return calculator.WaitForExit(2000) ? 0 : 99;
+                    }
+                    finally { Marshal.FinalReleaseComObject(activation); }
+                default: return 97;
+            }
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1260) { return 42; }
+        catch { return 98; }
+    }
+
     public static int Run(string[] args)
     {
         if (args.Length != 3 || args[0] != "--enforcement-probe" || !Guid.TryParseExact(args[2], "N", out _)) return 10;

@@ -27,7 +27,10 @@ try{
         Stop-PlayerSessions $config.Client.PlayerSid
         Suspend-LocalSession
         Stop-ClientShell
+        if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json'))){throw 'Deinstalacija zahteva dnevnik instalirane Windows politike.'}
         Invoke-Policy 'Remove'
+        $restored=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $script:ClientState 'policy-journal.json')|ConvertFrom-Json
+        if($restored.phase -ne 'Removed' -or @($restored.owned).Count -or @($restored.pending).Count -or $restored.appIdService){throw 'Uklanjanje politike nije potvrđeno.'}
         $plan.phase='PolicyRemoved';Write-AtomicJson $journalPath $plan
     }
     foreach($name in @('GManagerClientShell','GManagerClientUpdate','GManagerClientMaintenanceExpiry')){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
