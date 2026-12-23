@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
 import { Alert, Badge, Button, Select, Skeleton } from '../components/ui'
 import { formatBusinessDateTime } from '../reservations/dateTime'
+import type { GamingStationCard } from '../types/gamingSession.types'
+import { useGamingCommands } from '../gaming/useGamingCommands'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { stationTimer } from '../gaming/operationsPresentation'
 import { stationError } from './stationPresentation.model'
 
@@ -19,9 +22,10 @@ const labels: Record<AccessStatus, string> = {
   ASSIGNED: 'Dodeljena administratoru', ACTIVE: 'Aktivna administratorska sesija', LOCKING: 'Čeka potvrdu zaključavanja', ENDED: 'Završena',
 }
 
-export function StationAdministrativeAccess({ stationId, owner, disabled, now }: {
-  stationId: string; owner: boolean; disabled: boolean; now: number
+export function StationAdministrativeAccess({ stationId, owner, disabled, now, gaming }: {
+  stationId: string; owner: boolean; disabled: boolean; now: number; gaming?: GamingStationCard
 }) {
+  const end = useGamingCommands()
   const client = useQueryClient()
   const key = ['stations', stationId, 'administrative-access']
   const path = `/stations/${stationId}/administrative-access`
@@ -66,6 +70,19 @@ export function StationAdministrativeAccess({ stationId, owner, disabled, now }:
         <Button variant="secondary" type="button" onClick={() => setConfirmEnd(undefined)}>Otkaži</Button>
       </div> : <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirmEnd(access.id)}>{access.status === 'ACTIVE' ? 'Završi administratorsku sesiju' : 'Opozovi pristup'}</Button>)}
     </> : <>
+      {gaming && <Button type="button" variant="secondary" disabled={busy || end.busy} onClick={() => end.openEnd(gaming)}>
+        Završi gaming sesiju radi administracije
+      </Button>}
+      <ConfirmDialog open={!!end.endStation} title="Završi gaming sesiju radi administracije" variant="danger"
+        description={<><p>Sesija i njen obračun biće završeni. Posle potvrde zaključavanja i pripreme stanice možete dodeliti administratorski pristup.</p>{end.feedback}</>}
+        reasonLabel="Razlog završetka" reasonRequired loading={end.busy} disabled={end.hasPending} autoClose={false}
+        confirmLabel="Potvrdi završetak" onClose={() => { if (!end.busy && !end.hasPending) end.setEndStation(null) }}
+        onConfirm={async reason => {
+          if (end.endStation && !end.hasPending && reason) {
+            await end.terminateRequest(end.endStation, reason)
+            await refresh()
+          }
+        }} />
       {!open && <Button type="button" disabled={busy || !canGrant || !candidates.some(value => value.inScope)} onClick={() => { setRequestId(crypto.randomUUID()); setOpen(true) }}>Odobri administratorski pristup</Button>}
       {open && <form onSubmit={event => { event.preventDefault(); grant.mutate() }}>
         <label>Administrator <Select required value={administratorId} onChange={event => { setAdministratorId(event.target.value); setRequestId(crypto.randomUUID()) }}>

@@ -25,6 +25,10 @@ try{
         $config=Read-ClientConfig
         Stop-ClientService -Force
         Stop-PlayerSessions $config.Client.PlayerSid
+        if(Test-Path -LiteralPath (Join-Path $script:ClientState 'station-shell.json')){
+            . (Join-Path $PSScriptRoot 'station-shell.ps1')
+            Set-StationShell $config $false $false @()
+        }
         Suspend-LocalSession
         Stop-ClientShell
         if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json'))){throw 'Deinstalacija zahteva dnevnik instalirane Windows politike.'}

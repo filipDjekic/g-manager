@@ -97,7 +97,7 @@ if (args is ["--restore-administrative-desktop"])
     var policy = new StationPolicyEnforcer(settings, new ProtectedIdentityStore(environment), environment);
     policy.ReapplyLocked();
     policy.StopCustomerProcesses();
-    new AdministrativeWindowsSession(environment).Close();
+    new AdministrativeWindowsSession(environment).Close(policy.VerifyDesktopClosed);
     return;
 }
 using var developmentInstance = environment.Development ? new FileStream(Path.Combine(environment.StateDirectory,"service.instance"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None) : null;
@@ -109,6 +109,7 @@ builder.Configuration.AddConfiguration(settings);
 builder.Services.AddSingleton(environment);
 builder.Services.AddWindowsService(options => options.ServiceName = "GManagerClient");
 builder.Services.AddSingleton<ProtectedIdentityStore>();
+builder.Services.AddSingleton<IRestrictionEnforcer>(_ => IRestrictionEnforcer.Create(environment, settings));
 builder.Services.AddSingleton<StationPolicyEnforcer>();
 builder.Services.AddSingleton<SessionLeaseVerifier>();
 builder.Services.AddSingleton<OperationalEventWriter>();
@@ -119,6 +120,7 @@ builder.Services.AddHttpClient<IMachineProtocolClient, MachineProtocolClient>(ht
     http.Timeout = TimeSpan.FromSeconds(5);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false });
 if (!enroll) builder.Services.AddHostedService<ClientWorker>();
+if (!enroll && !environment.Development) builder.Services.AddHostedService<ProcessSupervisor>();
 using var host = builder.Build();
 if (enroll)
 {

@@ -1,10 +1,12 @@
 ﻿param(
-    [ValidateSet('status','manage','exit','maintenance','update','repair','restart','uninstall','diagnostics','watchdog')][string]$Command='status',
+    [ValidateSet('status','manage','exit','maintenance','update','repair','restart','uninstall','diagnostics','watchdog','station-shell')][string]$Command='status',
     [ValidateSet('enable','disable')][string]$Action,
     [ValidateRange(1,60)][int]$Minutes=15,
     [switch]$Recovery,
     [switch]$PurgeData,
-    [string]$PurgeConfirmation
+    [string]$PurgeConfirmation,
+    [switch]$PrototypeValidated,
+    [ValidateSet('Shell','TaskManager','CommandPrompt','RegistryTools')][string[]]$ShellFeatures=@('Shell','TaskManager','CommandPrompt','RegistryTools')
 )
 . (Join-Path $PSScriptRoot 'client-management.ps1')
 try {
@@ -17,6 +19,18 @@ try {
         Get-CimInstance Win32_Service -Filter "Name='GManagerClient'"|Select-Object Name,State,StartMode,ExitCode|Format-List
         Get-ScheduledTask -TaskName 'GManagerClient*' -ErrorAction SilentlyContinue|Select-Object TaskName,State|Format-Table
         Get-Service AppIDSvc -ErrorAction SilentlyContinue|Select-Object Name,Status,StartType|Format-List
+        foreach ($file in @('station-shell.json','health.json')) {
+            $path=Join-Path $script:ClientState $file
+            if(Test-Path -LiteralPath $path -ErrorAction SilentlyContinue){
+                try{
+                    $record=Get-Content -Encoding UTF8 -Raw -LiteralPath $path|ConvertFrom-Json
+                    if($file -eq 'station-shell.json'){$record|Select-Object phase,sid|Format-List}
+                    elseif($record.PSObject.Properties.Name -contains 'shell'){
+                        $record|Select-Object timestamp,@{n='shell';e={$_.shell|ConvertTo-Json -Compress}}|Format-List
+                    }
+                }catch{Write-Output 'Shell diagnostics unavailable.'}
+            }
+        }
         Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'|Select-Object EditionID,CurrentBuildNumber,UBR|Format-List
         foreach($name in @('windows-capabilities.json','enforcement-verification.json')){
             $path=Join-Path $script:ClientState $name
@@ -47,8 +61,32 @@ try {
             Resolve-ClientTransaction
             if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')) -and !(Get-Service GManagerClient -ErrorAction SilentlyContinue)){return}
         }
+        if($Command -eq 'station-shell' -and $Action -eq 'disable' -and $Recovery){
+            $journalPath=Join-Path $script:ClientState 'station-shell.json'
+            if(!(Test-Path -LiteralPath $journalPath)){return}
+            $saved=Get-Content -Raw -Encoding UTF8 -LiteralPath $journalPath|ConvertFrom-Json
+            . (Join-Path $PSScriptRoot 'station-shell.ps1')
+            Set-StationShell @{Client=@{PlayerSid=$saved.sid}} $false $false @()
+            Write-Operation 'STATION_SHELL' 'RECOVERY_DISABLED'
+            return
+        }
         $config=Read-ClientConfig
         if($config.Client.Mode -ne 'Production'){throw 'Produkcioni CLI odbija development konfiguraciju.'}
+        if($Command -eq 'station-shell'){
+            if(!$Action){throw 'Specify station-shell enable or station-shell disable.'}
+            . (Join-Path $PSScriptRoot 'station-shell.ps1')
+            $hadShellJournal=Test-Path -LiteralPath (Join-Path $script:ClientState 'station-shell.json')
+            try{Set-StationShell $config ($Action -eq 'enable') $PrototypeValidated.IsPresent $ShellFeatures}
+            catch{
+                $failure=$_
+                if($Action -eq 'enable' -and !$hadShellJournal -and (Test-Path -LiteralPath (Join-Path $script:ClientState 'station-shell.json'))){
+                    try{Set-StationShell $config $false $false @()}catch{Write-Warning "Rollback pending: $($_.Exception.Message)"}
+                }
+                throw $failure
+            }
+            Write-Operation 'STATION_SHELL' $Action
+            return
+        }
         $leasePath=Join-Path $script:ClientState 'maintenance.json'
         if($Command -eq 'watchdog'){
             $healthPath=Join-Path $script:ClientState 'health.json'
@@ -75,6 +113,14 @@ try {
                 }
             }
             if(Get-Maintenance){if($stale -and (Get-Service GManagerClient).Status -ne 'Running'){Start-ClientService};return}
+            $shellJournal=Join-Path $script:ClientState 'station-shell.json'
+            if(!$stale -and (Test-Path -LiteralPath $shellJournal) -and $health.PSObject.Properties.Name -contains 'shell' -and !$health.shell.responsive){
+                $shellState=Get-Content -Encoding UTF8 -Raw -LiteralPath $shellJournal|ConvertFrom-Json
+                if($shellState.phase -eq 'Active' -and 'Shell' -in @($shellState.entries|ForEach-Object {$_.feature}) -and
+                    (Test-Path "Registry::HKEY_USERS\$($config.Client.PlayerSid)")){
+                    Start-ScheduledTask -TaskName 'GManagerClientShell' -ErrorAction SilentlyContinue
+                }
+            }
             Restore-ExpiredClientMaintenance $config.Client.PlayerSid
             if($stale){
                 $workerPath=Join-Path $script:ClientState 'policy-worker.json'

@@ -82,7 +82,7 @@ public sealed class ClientWorker(ClientRuntime runtime, ClientEnvironment enviro
                     continue;
                 }
                 var shell = !admin && playerCaller
-                    && request.Type is "status" or "login" or "administrative-login" or "administrative-operation" ? InstalledShell(pipe) : default;
+                    && request.Type is "status" or "login" or "launch" or "administrative-login" or "administrative-operation" or "desktop-confirm" ? InstalledShell(pipe) : default;
                 var response=authorized ? await runtime.Handle(request,admin,timeout.Token,shell) : new LocalResponse(false,"Potrebna je administratorska autorizacija kroz UAC.",runtime.State);
                 response=response with { State=response.State with { ServerConnected=runtime.ServerConnected } };
                 if(request.Type=="status" && !playerCaller && !admin) response=response with { State=response.State with { CustomerName=null,SessionId=null,Heading=response.State.Mode==ClientMode.Active?"Aktivna gaming sesija":response.State.Heading } };

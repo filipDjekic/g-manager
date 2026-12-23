@@ -8,26 +8,33 @@ using NSec.Cryptography;
 
 namespace GManager.Client.Service;
 
-public sealed class StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment)
+public sealed class StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment, IRestrictionEnforcer restrictions) : IDisposable
 {
+    public StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment)
+        : this(configuration, store, environment, IRestrictionEnforcer.Create(environment, configuration)) { }
+
     static readonly SignatureAlgorithm Signature = SignatureAlgorithm.Ed25519;
     readonly Dictionary<string, PolicyApplication> allowed = new(StringComparer.OrdinalIgnoreCase);
     readonly object sync = new();
     readonly object osSync = new();
+    internal GameLaunchTracker Games { get; } = new(environment, configuration);
+    public void Dispose() => Games.Dispose();
     long version;
     bool active;
     bool? appliedActive;
-    bool enforcementVerified;
-    public bool EnforcementVerified => !environment.Development && enforcementVerified;
+    public bool EnforcementVerified => restrictions.EnforcementVerified;
     public bool LockedVerified { get { lock(osSync) return EnforcementVerified && !active && appliedActive == false; } }
     public bool CheckApplicationIdentity()
     {
-        if(environment.Development || !enforcementVerified) return true;
-        using var service=new System.ServiceProcess.ServiceController("AppIDSvc");
-        if(service.Status==System.ServiceProcess.ServiceControllerStatus.Running) return true;
-        lock(osSync) { enforcementVerified=false; appliedActive=null; }
+        if (restrictions.CheckHealth()) return true;
+        lock(osSync)
+        {
+            restrictions.Invalidate();
+            appliedActive = null;
+        }
         return false;
     }
+
     public void ResetDevelopmentCache()
     {
         if(!environment.Development) throw new InvalidOperationException("Development only");
@@ -71,8 +78,9 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
                 try
                 {
                     lock(sync) { allowed.Clear(); foreach (var app in policy.Applications) allowed.Add(app.Code,app); }
-                    ApplyOsPolicy(ct).GetAwaiter().GetResult();
+                    ApplyOsPolicy(ct);
                     store.SavePolicy(signed);
+                    Games.SetManifest(policy.Applications);
                     version=policy.ConfigurationVersion;
                 }
                 catch
@@ -95,12 +103,13 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     {
         lock(osSync)
         {
+            if (!value) Games.End();
             lock(sync) { if(active == value && appliedActive == value) return; }
             if(value && File.Exists(Path.Combine(environment.StateDirectory,"startup-review.json"))) throw new InvalidOperationException("Potrebna je provera promena pri prijavi igrača.");
             if(value) { PolicyApplication[] applications; lock(sync) applications=allowed.Values.ToArray(); foreach(var app in applications) Validate(app); }
             lock(sync) active=value;
-            try { ApplyOsPolicy(CancellationToken.None).GetAwaiter().GetResult(); }
-            catch { lock(sync) { active=false; appliedActive=null; enforcementVerified=false; } throw; }
+            try { ApplyOsPolicy(CancellationToken.None); }
+            catch { lock(sync) { active=false; appliedActive=null; restrictions.Invalidate(); } throw; }
         }
     }
     public void ReapplyLocked()
@@ -112,17 +121,22 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     {
         lock(sync)
         {
-            if (!active || appliedActive != true || !allowed.TryGetValue(code,out var app) || app.Type == "HELPER") throw new UnauthorizedAccessException("Application is not launchable");
-            Validate(app);
-            return new(app.ExecutablePath,app.Arguments);
+            if (!active || appliedActive != true || !allowed.TryGetValue(code,out var app) || app.Type is not ("GAME" or "LAUNCHER")) throw new UnauthorizedAccessException("Application is not launchable");
+            return PrepareLaunch(app);
         }
     }
     public IReadOnlyList<ClientLaunch> AutoApplications()
     {
         if(!active || appliedActive != true) throw new UnauthorizedAccessException("Windows policy has not authorized this session");
-        lock(sync) return allowed.Values.Where(x => x.AutoStart).OrderBy(x => x.LaunchOrder).Select(x => { Validate(x); return new ClientLaunch(x.ExecutablePath,x.Arguments); }).ToList();
+        lock(sync) return allowed.Values.Where(x => x.AutoStart).OrderBy(x => x.LaunchOrder).Select(PrepareLaunch).ToList();
     }
-    static HashSet<string> LockedExecutables()
+    ClientLaunch PrepareLaunch(PolicyApplication app)
+    {
+        Validate(app);
+        Games.Expect(app);
+        return new(app.ExecutablePath, app.Arguments);
+    }
+    internal static HashSet<string> LockedExecutables()
     {
         string shell = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","shell","GManager.Client.Shell.exe"));
         string[] essentials = ["LogonUI.exe","userinit.exe","winlogon.exe","dwm.exe","fontdrvhost.exe","ctfmon.exe","RuntimeBroker.exe","sihost.exe","taskhostw.exe"];
@@ -146,81 +160,54 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         }
     }
 
-    public void StopCustomerProcesses()
+    public void StopCustomerProcesses() => Games.End();
+    internal BasicRestrictionEnforcer? Basic => restrictions as BasicRestrictionEnforcer;
+
+    internal ProcessVerdict EvaluateInstance(PlayerProcess instance, Guid? businessSession, Action<ProcessVerdict>? commit)
     {
-        if (environment.Development) return;
-        // Includes processes left behind by a previous Service instance; never targets another account.
-        var essentialPaths = LockedExecutables();
-        string probe = Path.Combine(AppContext.BaseDirectory,"GManager.Client.Service.exe");
-        foreach(var process in Process.GetProcesses())
+        if (!Monitor.TryEnter(osSync)) return new("Unknown", "PolicyTransition");
+        try
         {
-            using(process)
+            if (!EnforcementVerified || version == 0 || appliedActive != active || active != businessSession.HasValue)
+                return new("Unknown", "PolicyUnconfirmed");
+            var entries = allowed.Values.Where(app => string.Equals(app.ExecutablePath, instance.Path,
+                StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (entries.Length > 1) return new("Unknown", "AmbiguousManifest");
+            var app = entries.SingleOrDefault();
+            if (businessSession is Guid session)
             {
-                try
-                {
-                    if (!WindowsProcessOwner.IsPlayer(process, environment.PlayerSid!)) continue;
-                    string? executable=process.MainModule?.FileName;
-                    if(process.SessionId==0 && string.Equals(executable,probe,StringComparison.OrdinalIgnoreCase)) continue;
-                    if (executable is not null && essentialPaths.Contains(executable)) continue;
-                    process.Kill();
-                    if(!process.WaitForExit(3000)) throw new InvalidOperationException("Customer process could not be stopped");
-                }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) when(process.HasExited) { }
-                catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("Customer process enforcement failed",ex); }
+                bool? owned = Games.Owns(session, instance.SessionId, instance.Pid, instance.Created);
+                if (owned is null) return new("OutsideScope", "DifferentGamingSession");
+                if (owned == true && app != null) return new("Allow", "VerifiedLaunch");
+                // Brokered or delayed launches may still acquire provenance at reconciliation.
+                if (app != null) return new("Unknown", "ManifestWithoutVerifiedLaunch");
             }
+            var denied = new ProcessVerdict("Deny", active ? "OutsideCatalog" : "StationLocked",
+                app?.Type == "GAME" ? app.ExecutableSha256 : null, version, businessSession);
+            commit?.Invoke(denied);
+            return denied;
         }
+        finally { Monitor.Exit(osSync); }
     }
-    Task ApplyOsPolicy(CancellationToken ct)
+    void ApplyOsPolicy(CancellationToken ct)
     {
-        if(environment.Development) { appliedActive=active; return Task.CompletedTask; }
-        lock(osSync)
-        {
-        string path = Path.Combine(environment.StateDirectory,"allowed-paths.json");
-        string[] paths; lock(sync) paths = active ? allowed.Values.Select(x => x.ExecutablePath).ToArray() : [];
-        ProtectedIdentityStore.AtomicWrite(path,JsonSerializer.SerializeToUtf8Bytes(paths));
-        string[] trustedPaths; lock(sync) trustedPaths=allowed.Values.Select(x=>x.ExecutablePath).ToArray();
-        ProtectedIdentityStore.AtomicWrite(Path.Combine(environment.StateDirectory,"trusted-applications.json"),JsonSerializer.SerializeToUtf8Bytes(trustedPaths));
-        bool requireProbe=!enforcementVerified;
-        enforcementVerified=false;
-        ct.ThrowIfCancellationRequested();
-        RunPolicy("Apply",requireProbe);
-        using var verification=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(environment.StateDirectory,"enforcement-verification.json")));
-        enforcementVerified=verification.RootElement.GetProperty("verified").GetBoolean();
-        if(!enforcementVerified) throw new InvalidOperationException("Windows enforcement has not been verified");
-        appliedActive=active;
-        return Task.CompletedTask;
-        }
+        string[] paths;
+        lock(sync) paths = allowed.Values.Select(app => app.ExecutablePath).ToArray();
+        restrictions.Apply(active ? ClientMode.Active : ClientMode.Locked, paths, ct);
+        appliedActive = active;
     }
+
     internal void ReleaseDesktop()
     {
         lock(osSync)
         {
-            if(environment.Development || !enforcementVerified || active)
+            if(environment.Development || !EnforcementVerified || active)
                 throw new InvalidOperationException("Zaključana zaštita nije potvrđena.");
             appliedActive=null;
-            enforcementVerified=false;
-            RunPolicy("Desktop",false);
+            restrictions.ReleaseDesktop();
         }
     }
-    void RunPolicy(string action, bool verify)
-    {
-        var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
-        foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-File",Path.Combine(AppContext.BaseDirectory,"apply-policy.ps1"),"-Action",action,"-StateDirectory",environment.StateDirectory}) info.ArgumentList.Add(arg);
-        if(verify) info.ArgumentList.Add("-VerifyEnforcement");
-        var deadline = DateTime.UtcNow.AddMinutes(12);
-        info.ArgumentList.Add("-DeadlineUtcTicks");
-        info.ArgumentList.Add(deadline.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Policy process could not start");
-        if(!process.WaitForExit(TimeSpan.FromMinutes(13)))
-        {
-            // The worker owns the station mutex. A bridge still in WMI owns a
-            // second mutex until reconciliation finishes. Recovery waits on both.
-            appliedActive=null;
-            throw new InvalidOperationException($"Windows policy worker {process.Id} did not confirm completion.", new TimeoutException());
-        }
-        if(process.ExitCode != 0) { appliedActive=null; throw new InvalidOperationException("G-Manager Windows politika nije primenjena; koristite administratorski recovery."); }
-    }
+
     void Validate(PolicyApplication app)
     {
         try { ValidateApplication(app); }
@@ -230,14 +217,19 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
             throw;
         }
     }
-    static void ValidateApplication(PolicyApplication app)
+    internal static void ValidateApplication(PolicyApplication app)
     {
+        if (app.Type is not ("GAME" or "LAUNCHER" or "HELPER")) throw new InvalidDataException("Unknown catalog application type.");
         ApplicationExecutionPolicy.ValidatePath(app.ExecutablePath);
         if(!File.Exists(app.ExecutablePath)) throw new FileNotFoundException("Configured executable is unavailable",app.ExecutablePath);
+        for (FileSystemInfo? item = new FileInfo(app.ExecutablePath); item != null;
+            item = item is FileInfo file ? file.Directory : ((DirectoryInfo)item).Parent)
+            if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Executable paths through reparse points are not supported.");
         ApplicationExecutionPolicy.ValidateProgram(app.ExecutablePath,FileVersionInfo.GetVersionInfo(app.ExecutablePath).OriginalFilename);
+        using var stream = File.Open(app.ExecutablePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         if(app.ExecutableSha256 is not null)
         {
-            using var stream=File.OpenRead(app.ExecutablePath);
             if(!Convert.ToHexString(SHA256.HashData(stream)).Equals(app.ExecutableSha256,StringComparison.OrdinalIgnoreCase)) throw new CryptographicException("Executable hash mismatch");
         }
         if(app.PublisherCertificateThumbprint is not null || app.Publisher is not null)
@@ -246,12 +238,15 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
             using var signer=X509Certificate.CreateFromSignedFile(app.ExecutablePath);
 #pragma warning restore SYSLIB0057
             using var certificate=X509CertificateLoader.LoadCertificate(signer.GetRawCertData());
-            if(app.PublisherCertificateThumbprint is not null && !certificate.Thumbprint.Equals(app.PublisherCertificateThumbprint,StringComparison.OrdinalIgnoreCase)) throw new CryptographicException("Executable signer mismatch");
-            if(app.Publisher is not null && !certificate.Subject.Contains(app.Publisher,StringComparison.OrdinalIgnoreCase)) throw new CryptographicException("Executable publisher mismatch");
+            if(app.PublisherCertificateThumbprint is string pin && !certificate.Thumbprint.Equals(pin,StringComparison.OrdinalIgnoreCase) &&
+                !certificate.GetCertHashString(HashAlgorithmName.SHA256).Equals(pin,StringComparison.OrdinalIgnoreCase)) throw new CryptographicException("Executable signer mismatch");
+            if(app.Publisher is string publisher && !certificate.Subject.Equals(publisher,StringComparison.OrdinalIgnoreCase) &&
+                !certificate.GetNameInfo(X509NameType.SimpleName,false).Equals(publisher,StringComparison.OrdinalIgnoreCase)) throw new CryptographicException("Executable publisher mismatch");
             var verify=new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
             verify.ArgumentList.Add("-NoProfile");verify.ArgumentList.Add("-NonInteractive");verify.ArgumentList.Add("-Command");
-            verify.ArgumentList.Add("$s=Get-AuthenticodeSignature -LiteralPath $env:GM_VERIFY_PATH; if($s.Status -ne 'Valid'){exit 1}");
+            verify.ArgumentList.Add("$s=Get-AuthenticodeSignature -LiteralPath $env:GM_VERIFY_PATH; if($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -ne $env:GM_VERIFY_SIGNER){exit 1}");
             verify.Environment["GM_VERIFY_PATH"]=app.ExecutablePath;
+            verify.Environment["GM_VERIFY_SIGNER"]=certificate.Thumbprint;
             using var process=Process.Start(verify) ?? throw new CryptographicException("Authenticode verification unavailable");
             if(!process.WaitForExit(15000)) { process.Kill(); throw new CryptographicException("Authenticode verification timed out"); }
             if(process.ExitCode!=0) throw new CryptographicException("Executable Authenticode signature is invalid");

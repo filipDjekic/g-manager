@@ -19,20 +19,16 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
             throw new InvalidOperationException("Potrebna je provera trajnih postavki naloga igrača.");
         ProtectedIdentityStore.AtomicWrite(Journal, JsonSerializer.SerializeToUtf8Bytes(new { deadline, playerSid=environment.PlayerSid }));
     }
-    public void Close(bool preserveSession = false)
+    public void Close(Action verifyLocked)
     {
-        if (!Configured || !Pending) return;
+        if (!Pending) return;
+        if (!Configured) throw new InvalidOperationException("Identitet naloga za oporavak nije potvrđen.");
         using var record=JsonDocument.Parse(File.ReadAllBytes(Journal));
         if(record.RootElement.TryGetProperty("playerSid",out var player))
         {
             if(player.GetString()!=environment.PlayerSid) throw new InvalidOperationException("SID u dnevniku održavanja je promenjen.");
-            if (!preserveSession || File.Exists(Path.Combine(environment.StateDirectory, "startup-review.json")))
-            {
-                var playerId = new SecurityIdentifier(environment.PlayerSid!);
-                foreach (int session in Sessions(playerId))
-                    if (!WTSLogoffSession(IntPtr.Zero, session, true)) throw Failure("Odjava naloga igrača nije potvrđena.");
-                if (Sessions(playerId).Count != 0) throw new InvalidOperationException("Windows sesija igrača je i dalje otvorena.");
-            }
+            LogOffPlayer(environment.PlayerSid!);
+            verifyLocked();
             File.Delete(Journal);
             return;
         }
@@ -42,7 +38,16 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
         foreach (int session in Sessions(sid))
             if (!WTSLogoffSession(IntPtr.Zero, session, true)) throw Failure("Odjava namenske Windows sesije nije potvrđena.");
         if (Sessions(sid).Count > 0) throw new InvalidOperationException("Namenska Windows sesija je i dalje otvorena.");
+        verifyLocked();
         File.Delete(Journal);
+    }
+
+    internal static void LogOffPlayer(string playerSid)
+    {
+        var sid = new SecurityIdentifier(playerSid);
+        foreach (int session in Sessions(sid))
+            if (!WTSLogoffSession(IntPtr.Zero, session, true)) throw Failure("Odjava naloga igrača nije potvrđena.");
+        if (Sessions(sid).Count != 0) throw new InvalidOperationException("Windows sesija igrača je i dalje otvorena.");
     }
 
     (SecurityIdentifier Sid, string Name, uint Flags) Account()

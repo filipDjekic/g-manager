@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using GManager.Client.Domain;
@@ -10,6 +12,49 @@ public partial class MainWindow
     string? administrativeResult;
     bool administrativePanelOpen;
 
+
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string className, string? title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+
+    static (int Pid, long Created) ExplorerDesktop()
+    {
+        if (GetWindowThreadProcessId(GetShellWindow(), out int pid) == 0 ||
+            GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out int tray) == 0 || pid != tray) return default;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return (pid, process.StartTime.ToUniversalTime().ToFileTimeUtc());
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return default; }
+    }
+
+    async Task<LocalResponse> EstablishDesktop(Guid access, Guid ticket, ClientViewState approved)
+    {
+        var desktop = ExplorerDesktop();
+        try
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            if (development || user.IsSystem || new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) ||
+                approved.Administrative?.LeaseDeadline is not DateTimeOffset deadline || DateTimeOffset.UtcNow + approved.ServerOffset >= deadline)
+                throw new InvalidOperationException();
+            if (desktop.Pid == 0)
+            {
+                string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                using var launch = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(windows, "explorer.exe"))
+                    { UseShellExecute = false, WorkingDirectory = windows });
+                for (int i = 0; i < 20 && desktop.Pid == 0; i++)
+                {
+                    await Task.Delay(200);
+                    desktop = ExplorerDesktop();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        { desktop = default; }
+        return await Send(new("desktop-confirm", ticket.ToString(), SessionId: access, DesktopPid: desktop.Pid, DesktopCreated: desktop.Created));
+    }
 
     async void Administrative_Click(object sender, RoutedEventArgs e)
     {
@@ -39,18 +84,17 @@ public partial class MainWindow
         {
             bool confirmed = confirmation is not null;
             var response = await Send(new("administrative-operation", Guid.NewGuid().ToString("N"), SessionId: accessId,
-                AdministrativeAction: action, Confirmed: confirmed));
+                AdministrativeAction: action, Confirmed: confirmed, SupportsDesktopConfirmation: true));
+            if (action == AdministrativeAction.DESKTOP && response.Success && response.DesktopTicket is Guid ticket)
+                response = await EstablishDesktop(accessId, ticket, response.State);
             administrativeResult = response.AdministrativeResult ?? administrativeResult;
             Render(response.State);
             AdministrativeNotice.Text = response.Error ?? "";
             if (!response.Success || response.State.Mode != ClientMode.AdministrativeSession) return;
             if (action == AdministrativeAction.MINIMIZE) WindowState = WindowState.Minimized;
             if (action == AdministrativeAction.PANEL) { administrativePanelOpen = true; RenderAdministration(); }
-            if (action == AdministrativeAction.DESKTOP)
-            {
-                using var explorer = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute=false });
-                WindowState=WindowState.Minimized;
-            }
+            if (action == AdministrativeAction.DESKTOP && response.State.Administrative?.DesktopActive == true)
+                WindowState = WindowState.Minimized;
         }
         catch
         {
@@ -73,6 +117,7 @@ public partial class MainWindow
             $"Identitet stanice  ·  {(view.IdentityReady ? "Registrovan" : "Nije dostupan")}",
             $"Client  ·  Instalirano {view.InstalledVersion}  /  Dostupno {view.AvailableVersion ?? "Nije potvrđeno"}",
             $"Ažuriranje  ·  {UpdateLabel(view.UpdateStatus)}",
+            $"Windows radna površina  ·  {(view.DesktopActive ? "Potvrđena" : "Zatvorena")}",
             $"Održavanje  ·  {(view.MaintenanceActive ? "Aktivno" : "Isključeno")}",
             view.Warning is null ? "" : $"Sistemsko upozorenje  ·  {UpdateLabel(view.Warning)} ({view.Warning})"
         }).TrimEnd();

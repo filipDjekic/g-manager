@@ -16,11 +16,13 @@ public sealed record ClientViewState(ClientMode Mode,string Connectivity,string 
 }
 public sealed record LocalRequest(string Type,string RequestId,string? Email=null,string? Password=null,Guid? SessionId=null,
     string? ApplicationCode=null,IReadOnlyList<ClientOrderItem>? OrderItems=null,decimal? ExpectedOrderTotal=null,
-    ClientOrderHistoryQuery? OrderHistoryQuery=null, AdministrativeAction? AdministrativeAction=null, bool Confirmed=false);
+    ClientOrderHistoryQuery? OrderHistoryQuery=null, AdministrativeAction? AdministrativeAction=null, bool Confirmed=false,
+    bool StationShell=false, string? HookStatus=null, long? HookCallbackAgeSeconds=null, bool CustomShellEntry=false,
+    int DesktopPid=0, long DesktopCreated=0, bool SupportsDesktopConfirmation=false);
 public enum AdministrativeAction { MINIMIZE, DESKTOP, PANEL, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, DIAGNOSTICS, SUPPORT_BUNDLE, REPAIR, END, LOCK }
 public sealed record AdministrativeView(string StationName, string? Name, string? Reason, DateTimeOffset? LeaseDeadline,
     bool SystemOperations, bool DesktopAvailable, bool MaintenanceActive, bool ProtectionVerified,
-    string InstalledVersion, string? AvailableVersion, string? UpdateStatus, bool IdentityReady, string? Warning);
+    string InstalledVersion, string? AvailableVersion, string? UpdateStatus, bool IdentityReady, string? Warning, bool DesktopActive=false);
 public sealed record ClientApplication(string Code,string Name,string Type);
 public sealed record ClientLaunch(string ExecutablePath,string? Arguments);
 public sealed record ClientOrderProduct(Guid Id,string Name,decimal Price,string? ImageUrl=null);
@@ -35,4 +37,5 @@ public sealed record ClientOrderHistoryEntry(Guid Id, ClientOrderStatus Status, 
 public sealed record ClientOrderHistoryPage(IReadOnlyList<ClientOrderHistoryEntry> Content, int Page, int TotalPages);
 public sealed record LocalResponse(bool Success,string? Error,ClientViewState State,IReadOnlyList<ClientApplication>? Applications=null,
     IReadOnlyList<ClientLaunch>? Launches=null,IReadOnlyList<ClientOrderProduct>? OrderProducts=null,
-    ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false,ClientOrderHistoryPage? OrderHistory=null, string? AdministrativeResult=null);
+    ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false,ClientOrderHistoryPage? OrderHistory=null, string? AdministrativeResult=null,
+    bool StationShortcutsEnabled=false, Guid? DesktopTicket=null);

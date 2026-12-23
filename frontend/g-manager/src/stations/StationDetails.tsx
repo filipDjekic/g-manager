@@ -12,7 +12,7 @@ import { stationApi } from '../api/stationApi'
 import { Badge, Button, Drawer, EmptyState, ErrorState, Skeleton } from '../components/ui'
 import { Tabs } from '../components/ui/Tabs'
 import { enforcementLabels } from '../gaming/presentation'
-import { stationSeconds, stationTimer } from '../gaming/operationsPresentation'
+import { permitsStationAction, stationSeconds, stationTimer } from '../gaming/operationsPresentation'
 import { formatBusinessDateTime } from '../reservations/dateTime'
 import type { AuthUser } from '../types/auth.types'
 import type { ApplicationDefinition, ApplicationProfile } from '../types/station.types'
@@ -68,7 +68,7 @@ export function StationDetails({ station, user, now, initialTab, profiles, defin
         <section id={`${id}-panel-${tab}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`} tabIndex={0}>
           {tab === 'OVERVIEW' && <>
             <StationIllustration />
-            {station.clientEnabled && hasCapability(user, 'STATION_ADMIN_ACCESS') && <StationAdministrativeAccess key={station.resourceId} stationId={station.resourceId} owner={user?.role === 'OWNER'} disabled={stale} now={now} />}
+            {station.clientEnabled && hasCapability(user, 'STATION_ADMIN_ACCESS') && <StationAdministrativeAccess key={station.resourceId} stationId={station.resourceId} gaming={live && permitsStationAction(user, live, 'TERMINATE') ? live : undefined} owner={user?.role === 'OWNER'} disabled={stale} now={now} />}
             <h3 className="gm-stations-detail-section-title">Identitet i stanje</h3>
             <dl className="gm-stations-detail-fields">
               <div><dt>Naziv</dt><dd>{station.resourceName}</dd></div><div><dt>Kod</dt><dd>{station.resourceCode}</dd></div>

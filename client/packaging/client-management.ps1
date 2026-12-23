@@ -297,7 +297,7 @@ function Register-MaintenanceExpiry([DateTimeOffset]$Expiry) {
 function Save-RecoveryTools([string]$PackageDirectory,[string]$Subject,[string]$Thumbprint) {
     $recovery=Join-Path $script:ClientState 'recovery';New-ProtectedDirectory $recovery
     $sources=@('service\windows-enforcement.ps1','service\apply-policy.ps1','client-management.ps1','gmanagerctl.ps1','update-client.ps1','uninstall-service.ps1','support-bundle.ps1')
-    foreach($optional in @('pilot-diagnostics.ps1','GManager-Management.ps1')){
+    foreach($optional in @('pilot-diagnostics.ps1','GManager-Management.ps1','station-shell.ps1')){
         if(Test-Path -LiteralPath (Join-Path $PackageDirectory $optional)){$sources+=$optional}
     }
     foreach($source in $sources){

@@ -32,6 +32,8 @@ public partial class MainWindow : Window
     ClientMode? displayedMode;
     Guid? displayedSessionId;
     bool serviceAvailable, serviceUnavailable, loggingIn, syncingPassword;
+    readonly StationShortcutHook shortcuts = new();
+    bool shortcutsAuthorized;
 
     public MainWindow()
     {
@@ -52,10 +54,10 @@ public partial class MainWindow : Window
         Dashboard.LogoutRequested += Dashboard_LogoutRequested;
         Dashboard.OrderRequestAsync = SendOrder;
         RenderView();
-        timer.Tick += async (_, _) => { UpdateSessionClock(); await RefreshStatus(); };
+        timer.Tick += async (_, _) => { UpdateSessionClock(); if (shortcuts.Status == "InstallFailed") RenderView(); await RefreshStatus(); };
         timer.Start();
         Loaded += async (_, _) => await RefreshStatus();
-        Closed += (_, _) => { timer.Stop(); Dashboard.EndSession(); ClearCredentials(); };
+        Closed += (_, _) => { timer.Stop(); shortcuts.Dispose(); Dashboard.EndSession(); ClearCredentials(); };
     }
 
     async Task<LocalResponse> Send(LocalRequest request)
@@ -133,12 +135,16 @@ public partial class MainWindow : Window
         long version = actionVersion;
         try
         {
-            var response = await Send(new("status", Guid.NewGuid().ToString("N")));
+            var desktop = currentState.Administrative?.DesktopActive == true ? ExplorerDesktop() : default;
+            var response = await Send(new("status", Guid.NewGuid().ToString("N"), StationShell: App.StationShell,
+                HookStatus: shortcuts.Status, HookCallbackAgeSeconds: shortcuts.CallbackAgeSeconds, CustomShellEntry: App.CustomEntry, DesktopPid: desktop.Pid, DesktopCreated: desktop.Created));
             if (!acting && version == actionVersion)
             {
                 apps = response.Applications ?? [];
                 if (response.State.Mode == ClientMode.AdministrativeSession) administrativeResult = response.AdministrativeResult;
+                shortcutsAuthorized = response.StationShortcutsEnabled;
                 Render(response.State);
+                UpdateShortcuts();
                 if(development && response.Error is not null) Error.Text="Development: "+response.Error;
             }
         }
@@ -269,10 +275,19 @@ public partial class MainWindow : Window
         RenderView();
     }
 
+    private void UpdateShortcuts() => shortcuts.SetEnabled(App.StationShell && shortcutsAuthorized &&
+        (serviceUnavailable || sessionExpired || currentState.Mode is ClientMode.Locked or ClientMode.Login or ClientMode.AdministrativeLogin));
+
     void ServiceUnavailable()
     {
         serviceAvailable = false;
         serviceUnavailable = true;
+        if (App.StationShell)
+        {
+            maintenance = false;
+            if (!IsVisible) Show();
+            WindowState = WindowState.Maximized;
+        }
         if (currentState.Mode == ClientMode.AdministrativeSession && !development) WindowState = WindowState.Maximized;
         Dashboard.UpdateConnection(currentState, false);
         Dashboard.CloseLogout();
@@ -281,8 +296,9 @@ public partial class MainWindow : Window
 
     void RenderView()
     {
-        var mode = serviceUnavailable ? ClientMode.Offline : sessionExpired || currentState.Mode == ClientMode.Active && sessionId is null
+        var mode = serviceUnavailable ? (App.StationShell ? ClientMode.Locked : ClientMode.Offline) : sessionExpired || currentState.Mode == ClientMode.Active && sessionId is null
             ? ClientMode.Locked : currentState.Mode;
+        UpdateShortcuts();
         if (displayedMode != mode || displayedSessionId != currentState.SessionId)
         {
             ClearCredentials();
