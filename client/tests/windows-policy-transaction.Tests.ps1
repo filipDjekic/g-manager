@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.ServiceProcess
 function Get-GManagerWindowsCapabilities {return (Capabilities)}
 function Assert-GManagerProtectedPath {param($Path,[switch]$Directory) if($script:unsafePath){throw 'Unsafe test application'}}
-function Get-GManagerDllPaths {param($Applications,$InstallRoot,$StateDirectory) return @(Join-Path $env:WINDIR 'System32\version.dll')}
+function Get-GManagerDllPaths {param($Applications,$InstallRoot) return @(Join-Path $env:WINDIR 'System32\version.dll')}
 function Get-LocalUser {param($SID) return @{Enabled=$true}}
 function Get-LocalGroupMember {param($SID) return @{SID=@{Value='S-1-5-21-1-2-3-500'}}}
 function Get-ItemProperty {param($Path,$LiteralPath) $settings=@{Start=$script:appIdStart};if($script:delayedPresent){$settings.DelayedAutoStart=$script:delayed};return [pscustomobject]$settings}

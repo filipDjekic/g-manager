@@ -4,11 +4,7 @@ $script:gmanagerTrace=$null
 
 # Provider operations run under the station transaction mutex. Only the PowerShell
 # implementation has an effective GPO view. CSP reads always use the WMI Bridge.
-class AppLockerPolicyProvider {
-    [xml] Read([bool]$effective) { throw 'Nepoznat provider.' }
-    [void] Write([xml]$policy) { throw 'Nepoznat provider.' }
-}
-class AppLockerPowerShellProvider : AppLockerPolicyProvider {
+class AppLockerPowerShellProvider {
     [string]$File
     [string]$ExpectedLocal
     [xml] Read([bool]$effective) {
@@ -23,7 +19,7 @@ class AppLockerPowerShellProvider : AppLockerPolicyProvider {
         Set-AppLockerPolicy -XmlPolicy $this.File -ErrorAction Stop
     }
 }
-class CspServiceAdapter : AppLockerPolicyProvider {
+class CspServiceAdapter {
     [string]$File
     [string]$Service
     [string]$Scope
@@ -269,7 +265,7 @@ function Assert-GManagerProtectedPath([string]$Path,[switch]$Directory,[hashtabl
     }
     if($null -ne $AncestorCache){foreach($parent in $checkedParents){$AncestorCache[$parent]=$true}}
 }
-function Get-GManagerDllPaths([string[]]$Applications,[string]$InstallRoot,[string]$StateDirectory) {
+function Get-GManagerDllPaths([string[]]$Applications,[string]$InstallRoot) {
     $comparer=[StringComparer]::OrdinalIgnoreCase
     $roots=[Collections.Generic.HashSet[string]]::new($comparer)
     foreach($name in @('shell','service')){[void]$roots.Add([IO.Path]::GetFullPath((Join-Path $InstallRoot $name)))}
@@ -1447,7 +1443,7 @@ function Invoke-GManagerPolicyWrite {
             if(Test-Path -LiteralPath $trustedFile){$trustedPaths=Read-GManagerPathList $trustedFile}
             foreach($path in $trustedPaths){if($path -notin $executables){Assert-GManagerProtectedPath $path}}
             $stage=Write-ProbeStage 'InventoryDllPaths'
-            $dlls=@(Get-GManagerDllPaths $trustedPaths $config.Client.InstallRoot $StateDirectory)
+            $dlls=@(Get-GManagerDllPaths $trustedPaths $config.Client.InstallRoot)
             $evidence=$null
             if(!$VerifyEnforcement -and !$strict){
                 $evidence=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $StateDirectory 'enforcement-verification.json') -Raw|ConvertFrom-Json

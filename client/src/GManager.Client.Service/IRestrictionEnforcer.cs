@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace GManager.Client.Service;
 
 /// <summary>Windows restriction operations. The station serializes mutations and polls health independently.</summary>
-public interface IRestrictionEnforcer
+public interface IRestrictionEnforcer : IDisposable
 {
     bool EnforcementVerified { get; }
     bool CheckHealth();

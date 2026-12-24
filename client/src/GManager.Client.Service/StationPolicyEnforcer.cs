@@ -8,11 +8,9 @@ using NSec.Cryptography;
 
 namespace GManager.Client.Service;
 
-public sealed class StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment, IRestrictionEnforcer restrictions) : IDisposable
+public sealed class StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment) : IDisposable
 {
-    public StationPolicyEnforcer(IConfiguration configuration, ProtectedIdentityStore store, ClientEnvironment environment)
-        : this(configuration, store, environment, IRestrictionEnforcer.Create(environment, configuration)) { }
-
+    readonly IRestrictionEnforcer restrictions = IRestrictionEnforcer.Create(environment, configuration);
     static readonly SignatureAlgorithm Signature = SignatureAlgorithm.Ed25519;
     readonly Dictionary<string, PolicyApplication> allowed = new(StringComparer.OrdinalIgnoreCase);
     readonly object sync = new();
@@ -21,7 +19,7 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     public void Dispose()
     {
         Games.Dispose();
-        (restrictions as IDisposable)?.Dispose();
+        restrictions.Dispose();
     }
     long version;
     bool active;

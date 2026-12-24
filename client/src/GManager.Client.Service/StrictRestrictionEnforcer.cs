@@ -5,7 +5,7 @@ using GManager.Client.Domain;
 namespace GManager.Client.Service;
 
 internal sealed class StrictRestrictionEnforcer(ClientEnvironment environment, BasicRestrictionEnforcer basic, bool legacy)
-    : IRestrictionEnforcer, IDisposable
+    : IRestrictionEnforcer
 {
     internal BasicRestrictionEnforcer Basic => basic;
     public bool EnforcementVerified { get; private set; }

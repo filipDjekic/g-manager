@@ -7,7 +7,7 @@ namespace GManager.Client.Service;
 internal sealed record PlayerProcess(int Pid, long Created, int SessionId, string Sid, string Path);
 internal sealed record ProcessVerdict(string Decision, string Reason, string? GameHash = null, long Version = 0, Guid? Session = null);
 
-internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer, IDisposable
+internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer
 {
     private readonly ClientEnvironment environment;
     private readonly Dictionary<string, string> reviewed = new(StringComparer.OrdinalIgnoreCase);
