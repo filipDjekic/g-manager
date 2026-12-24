@@ -75,14 +75,14 @@ public class AdministrativeAccessService {
         @Override public String toString() { return "AdministrativeLogin[REDACTED]"; }
     }
     public enum Action {
-        MINIMIZE, DESKTOP, PANEL, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, DIAGNOSTICS, SUPPORT_BUNDLE, REPAIR, END, LOCK;
+        MINIMIZE, DESKTOP, PANEL, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, DIAGNOSTICS, SUPPORT_BUNDLE, REPAIR, END, LOCK, DESKTOP_LOGOFF;
 
         boolean system() { return switch (this) {
-            case DESKTOP, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, SUPPORT_BUNDLE, REPAIR -> true;
+            case DESKTOP, DESKTOP_LOGOFF, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, SUPPORT_BUNDLE, REPAIR -> true;
             default -> false;
         }; }
         boolean endsAccess() { return switch (this) {
-            case RESTART, UPDATE, REPAIR, END, LOCK -> true;
+            case RESTART, UPDATE, REPAIR, END, LOCK, DESKTOP_LOGOFF -> true;
             default -> false;
         }; }
     }

@@ -45,6 +45,7 @@ try{
     $config.Client.Version=$manifest.version
     Install-ClientFiles $candidate $config
     Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
+    Set-ClientServiceRecovery
     Start-ClientService
     Assert-Healthy
     # Recovery tooling is outside the binary swap and remains usable during a power-loss rollback.

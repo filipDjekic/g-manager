@@ -128,6 +128,10 @@ function Remove-ClientTree([string]$Path) {
 function Stop-ClientShell {
     foreach($process in Get-Process -Name 'GManager.Client.Shell' -ErrorAction SilentlyContinue){if($process.Path -eq (Join-Path $script:ClientRoot 'shell\GManager.Client.Shell.exe')){Stop-Process -Id $process.Id -Force -ErrorAction Stop;if(!$process.WaitForExit(10000)){throw 'Shell se nije zaustavio na vreme.'}}}
 }
+function Set-ClientServiceRecovery {
+    Invoke-Native 'sc.exe' @('failure','GManagerClient','reset=','86400','actions=','restart/5000/restart/15000/restart/60000')
+    Invoke-Native 'sc.exe' @('failureflag','GManagerClient','1')
+}
 function Stop-ClientService([switch]$Force) {
     $service=Get-Service GManagerClient -ErrorAction SilentlyContinue
     if(!$service){return}
@@ -262,7 +266,8 @@ function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
 function Get-Maintenance {
     $path=Join-Path $script:ClientState 'maintenance.json'
     if(!(Test-Path -LiteralPath $path)){return $false}
-    return [DateTimeOffset]::Parse((Get-Content -Encoding UTF8 -LiteralPath $path -Raw|ConvertFrom-Json).ExpiresAt) -gt [DateTimeOffset]::UtcNow
+    try{return [DateTimeOffset]::Parse((Get-Content -Encoding UTF8 -LiteralPath $path -Raw|ConvertFrom-Json).ExpiresAt) -gt [DateTimeOffset]::UtcNow}
+    catch{return $false}
 }
 function Restore-ClientLockdown([string]$PlayerSid) {
     Stop-PlayerSessions $PlayerSid
@@ -370,7 +375,12 @@ function Assert-Healthy([int]$TimeoutSeconds=840,[switch]$RequireConnected) {
         if((Get-Service GManagerClient -ErrorAction SilentlyContinue).Status -eq 'Running' -and (Test-Path -LiteralPath $healthPath)){
             $health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json
             $verified=$health.PSObject.Properties.Name -contains 'enforcementVerified' -and $health.enforcementVerified
-            if([DateTimeOffset]::Parse($health.timestamp) -gt [DateTimeOffset]::UtcNow.AddSeconds(-5) -and $health.initialized -and $health.version -eq $expectedVersion -and !$health.development -and $verified -and (!$RequireConnected -or ($health.PSObject.Properties.Name -contains 'serverConnected' -and $health.serverConnected -eq $true)) -and $health.errorCode -in @($null,'BACKEND_UNAVAILABLE','BACKEND_TIMEOUT','SESSION_RECONCILIATION_REQUIRED')){return}
+            $sameProcess=$true
+            if($health.PSObject.Properties.Name -contains 'servicePid'){
+                $running=Get-CimInstance Win32_Service -Filter "Name='GManagerClient'"
+                $sameProcess=$running -and $running.State -eq 'Running' -and $health.servicePid -eq $running.ProcessId
+            }
+            if($sameProcess -and [DateTimeOffset]::Parse($health.timestamp) -gt [DateTimeOffset]::UtcNow.AddSeconds(-5) -and $health.initialized -and $health.version -eq $expectedVersion -and !$health.development -and $verified -and (!$RequireConnected -or ($health.PSObject.Properties.Name -contains 'serverConnected' -and $health.serverConnected -eq $true)) -and $health.errorCode -in @($null,'BACKEND_UNAVAILABLE','BACKEND_TIMEOUT','SESSION_RECONCILIATION_REQUIRED')){return}
         }
         Start-Sleep -Seconds 1
     }while([DateTime]::UtcNow -lt $until)
@@ -436,11 +446,19 @@ namespace GManager {
 }
 
 function Suspend-LocalSession {
+    # Only the rollback release consumes the legacy journal. The current service always
+    # blocks interrupted sessions at startup and owns writes to its DPAPI snapshot.
     $path=Join-Path $script:ClientState 'snapshot.json'
     if(Test-Path -LiteralPath $path){
-        $snapshot=Get-Content -Encoding UTF8 -LiteralPath $path -Raw|ConvertFrom-Json
-        if($snapshot.Lease.SessionId){
-            $snapshot|Add-Member -MemberType NoteProperty -Name BlockedSessionId -Value $snapshot.Lease.SessionId -Force
+        try{
+            $snapshot=Get-Content -Encoding UTF8 -LiteralPath $path -Raw|ConvertFrom-Json
+            $sessionId=$snapshot.Lease.SessionId
+        }catch{
+            Write-Operation 'LEGACY_RECOVERY_REJECTED' 'LOCKED'
+            return
+        }
+        if($sessionId){
+            $snapshot|Add-Member -MemberType NoteProperty -Name BlockedSessionId -Value $sessionId -Force
             $snapshot|Add-Member -MemberType NoteProperty -Name LocallyLocked -Value $true -Force
             Write-AtomicJson $path $snapshot
             Write-Operation 'SESSION_RECONCILIATION_REQUIRED' 'LOCAL_ADMIN'

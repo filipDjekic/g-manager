@@ -9,8 +9,9 @@ $healthPath=Join-Path $state 'health.json'
 if(Test-Path -LiteralPath $healthPath){
     try{
         $health=Get-Content -LiteralPath $healthPath -Raw | ConvertFrom-Json
-        $health | Select-Object timestamp,mode,version,initialized,development,enforcementVerified,errorCode,serverConnected,deadline |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'health.json') -Encoding UTF8
+        $health | Select-Object timestamp,mode,operationalMode,sessionState,servicePid,startedAt,version,initialized,development,
+            enforcementVerified,lockedVerified,errorCode,serverConnected,deadline,offlineContinuation,businessSession,recovery,ipc,processSupervisor,shell |
+            ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'health.json') -Encoding UTF8
     }catch{'Health data could not be read; inspect service recovery.'|Set-Content -LiteralPath (Join-Path $destination 'health-error.txt') -Encoding UTF8}
 }
 # Paths, hashes and Authenticode status support explicit helper/launcher rules. No command lines,

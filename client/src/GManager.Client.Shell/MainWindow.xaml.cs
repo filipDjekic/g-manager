@@ -32,6 +32,8 @@ public partial class MainWindow : Window
     ClientMode? displayedMode;
     Guid? displayedSessionId;
     bool serviceAvailable, serviceUnavailable, loggingIn, syncingPassword;
+    long lastPipeFailure;
+    int reconnectDelaySeconds;
     readonly StationShortcutHook shortcuts = new();
     bool shortcutsAuthorized;
 
@@ -65,8 +67,12 @@ public partial class MainWindow : Window
         await requestGate.WaitAsync();
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.Type is "order-products" or "order" or "order-history"
-                or "administrative-login" or "administrative-operation" ? 12 : 5));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request switch
+            {
+                { Type: "administrative-operation", AdministrativeAction: AdministrativeAction.DESKTOP } => 35,
+                { Type: "order-products" or "order" or "order-history" or "administrative-login" or "administrative-operation" } => 12,
+                _ => 5
+            }));
             using var identity = development ? WindowsIdentity.GetCurrent() : null;
             string name = development ? "GManager.Client.Dev." + identity!.User!.Value : "GManager.Client";
             await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
@@ -75,9 +81,9 @@ public partial class MainWindow : Window
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true };
             using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
             await writer.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(), timeout.Token);
-            string line = await reader.ReadLineAsync(timeout.Token) ?? throw new InvalidOperationException("Empty service response");
+            string line = await reader.ReadLineAsync(timeout.Token) ?? throw new EndOfStreamException("Empty service response");
             return JsonSerializer.Deserialize<LocalResponse>(line)
-                ?? throw new InvalidOperationException("Empty service response");
+                ?? throw new InvalidDataException("Empty service response");
         }
         finally { requestGate.Release(); }
     }
@@ -86,7 +92,11 @@ public partial class MainWindow : Window
     {
         if (acting || !serviceAvailable || sessionExpired || currentState.Mode != ClientMode.Active || request.SessionId != sessionId)
             return new(false, "Naručivanje trenutno nije dostupno.", currentState, OrderOutcomeUnknown: request.Type == "order");
-        if (request.Type == "order-history") return await Send(request);
+        if (request.Type == "order-history")
+        {
+            try { return await Send(request); }
+            catch { ServiceUnavailable(); throw; }
+        }
         acting = true;
         actionVersion++;
         UpdateControls();
@@ -95,6 +105,11 @@ public partial class MainWindow : Window
             var response = await Send(request);
             Render(response.State);
             return response;
+        }
+        catch
+        {
+            ServiceUnavailable();
+            throw;
         }
         finally
         {
@@ -130,7 +145,8 @@ public partial class MainWindow : Window
 
     async Task RefreshStatus()
     {
-        if (refreshing || acting) return;
+        if (refreshing || acting || reconnectDelaySeconds>0 &&
+            Stopwatch.GetElapsedTime(lastPipeFailure)<TimeSpan.FromSeconds(reconnectDelaySeconds)) return;
         refreshing = true;
         long version = actionVersion;
         try
@@ -238,6 +254,7 @@ public partial class MainWindow : Window
         if (endedAdministration && !development) WindowState = WindowState.Maximized;
         serviceAvailable = true;
         serviceUnavailable = false;
+        reconnectDelaySeconds=0;
         maintenance = value.Mode == ClientMode.Maintenance;
         if (!development) { if (maintenance) Hide(); else if (!IsVisible) Show(); }
         sessionId = value.SessionId;
@@ -282,13 +299,14 @@ public partial class MainWindow : Window
     {
         serviceAvailable = false;
         serviceUnavailable = true;
-        if (App.StationShell)
+        lastPipeFailure=Stopwatch.GetTimestamp();
+        reconnectDelaySeconds=Math.Min(5,Math.Max(1,reconnectDelaySeconds*2));
+        if (!development)
         {
             maintenance = false;
             if (!IsVisible) Show();
             WindowState = WindowState.Maximized;
         }
-        if (currentState.Mode == ClientMode.AdministrativeSession && !development) WindowState = WindowState.Maximized;
         Dashboard.UpdateConnection(currentState, false);
         Dashboard.CloseLogout();
         RenderView();
@@ -296,7 +314,7 @@ public partial class MainWindow : Window
 
     void RenderView()
     {
-        var mode = serviceUnavailable ? (App.StationShell ? ClientMode.Locked : ClientMode.Offline) : sessionExpired || currentState.Mode == ClientMode.Active && sessionId is null
+        var mode = serviceUnavailable ? (development ? ClientMode.Offline : ClientMode.Locked) : sessionExpired || currentState.Mode == ClientMode.Active && sessionId is null
             ? ClientMode.Locked : currentState.Mode;
         UpdateShortcuts();
         if (displayedMode != mode || displayedSessionId != currentState.SessionId)

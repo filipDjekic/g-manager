@@ -21,8 +21,23 @@ internal sealed class ProcessSupervisor(ClientEnvironment environment, StationPo
     private readonly string shellPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "shell", "GManager.Client.Shell.exe"));
     private long dropped;
 
-    protected override Task ExecuteAsync(CancellationToken token) =>
-        Task.WhenAll(WatchAsync(token), ConsumeAsync(token));
+    protected override async Task ExecuteAsync(CancellationToken token)
+    {
+        await runtime.WaitForRecovery(token);
+        while(!token.IsCancellationRequested)
+        {
+            using var cycle=CancellationTokenSource.CreateLinkedTokenSource(token);
+            var watcher=WatchAsync(cycle.Token);
+            var inventory=ConsumeAsync(cycle.Token);
+            await Task.WhenAny(watcher,inventory);
+            cycle.Cancel();
+            try { await Task.WhenAll(watcher,inventory); }
+            catch(OperationCanceledException) when(token.IsCancellationRequested) { return; }
+            catch(Exception ex) { logger.LogWarning(ex,"Process supervisor interrupted. Restarting the trace and inventory."); }
+            runtime.ReportProcessInventory(null,0);
+            await Task.Delay(TimeSpan.FromSeconds(5),token);
+        }
+    }
 
     private async Task WatchAsync(CancellationToken token)
     {
@@ -43,10 +58,12 @@ internal sealed class ProcessSupervisor(ClientEnvironment environment, StationPo
                 {
                     starts.Start();
                     stops.Start();
+                    runtime.SetProcessTraceConnected(true);
                     await stopped.Task.WaitAsync(token);
                 }
                 finally
                 {
+                    runtime.SetProcessTraceConnected(false);
                     try { starts.Stop(); }
                     finally { stops.Stop(); }
                 }
@@ -90,6 +107,7 @@ internal sealed class ProcessSupervisor(ClientEnvironment environment, StationPo
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception ex) { logger.LogWarning(ex, "Process audit reconciliation failed."); }
                 long missed = Interlocked.Exchange(ref dropped, 0);
+                runtime.ReportProcessInventory(unavailable,missed);
                 try
                 {
                     log.Write(new { kind = "Inventory", utc = DateTime.UtcNow, unavailable, dropped = missed });

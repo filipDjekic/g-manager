@@ -26,6 +26,40 @@ internal static class WindowsProcessOwner
         using (token)
         using (var owner = new WindowsIdentity(token.DangerousGetHandle())) return owner.User?.Value == sid;
     }
+
+    internal static (int Session, long AuthenticationId)? PlayerConsoleLogon(SafeProcessHandle process, string sid)
+    {
+        if (TokenSession(process) is not int session || session <= 0 || WTSGetActiveConsoleSessionId() != (uint)session ||
+            !WTSQueryUserToken((uint)session, out var consoleToken)) return null;
+        using (consoleToken)
+        {
+            if (!OpenProcessToken(process.DangerousGetHandle(), 8, out var processToken)) return null;
+            using (processToken)
+            using (var console = new WindowsIdentity(consoleToken.DangerousGetHandle()))
+            using (var owner = new WindowsIdentity(processToken.DangerousGetHandle()))
+            {
+                if (console.User?.Value != sid || owner.User != console.User || owner.IsSystem ||
+                    !GetTokenInformation(processToken, 18, out int elevationType, sizeof(int), out _) || elevationType != 1 ||
+                    !GetTokenInformation(processToken, 20, out int elevated, sizeof(int), out _) || elevated != 0 ||
+                    !ReadTokenStatistics(processToken, 10, out var actual, Marshal.SizeOf<TokenStatistics>(), out _) ||
+                    !ReadTokenStatistics(consoleToken, 10, out var current, Marshal.SizeOf<TokenStatistics>(), out _) ||
+                    actual.AuthenticationId != current.AuthenticationId) return null;
+                return (session, actual.AuthenticationId);
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TokenStatistics
+    {
+        public long TokenId, AuthenticationId, ExpirationTime;
+        public uint TokenType, ImpersonationLevel, DynamicCharged, DynamicAvailable, GroupCount, PrivilegeCount;
+        public long ModifiedId;
+    }
+
+    [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool ReadTokenStatistics(SafeAccessTokenHandle token, int kind, out TokenStatistics value, int length, out int needed);
     [DllImport("kernel32.dll")]
     private static extern uint GetProcessId(SafeProcessHandle process);
     [DllImport("kernel32.dll")]

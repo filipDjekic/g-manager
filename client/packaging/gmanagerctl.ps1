@@ -26,7 +26,11 @@ try {
                     $record=Get-Content -Encoding UTF8 -Raw -LiteralPath $path|ConvertFrom-Json
                     if($file -eq 'station-shell.json'){$record|Select-Object phase,sid|Format-List}
                     elseif($record.PSObject.Properties.Name -contains 'shell'){
-                        $record|Select-Object timestamp,@{n='shell';e={$_.shell|ConvertTo-Json -Compress}}|Format-List
+                        $record|Select-Object timestamp,servicePid,operationalMode,lockedVerified,errorCode,
+                            @{n='recovery';e={$_.recovery|ConvertTo-Json -Compress}},
+                            @{n='ipc';e={$_.ipc|ConvertTo-Json -Compress}},
+                            @{n='processSupervisor';e={$_.processSupervisor|ConvertTo-Json -Compress}},
+                            @{n='shell';e={$_.shell|ConvertTo-Json -Compress}}|Format-List
                     }
                 }catch{Write-Output 'Shell diagnostics unavailable.'}
             }
@@ -90,15 +94,22 @@ try {
         $leasePath=Join-Path $script:ClientState 'maintenance.json'
         if($Command -eq 'watchdog'){
             $healthPath=Join-Path $script:ClientState 'health.json'
+            $service=Get-CimInstance Win32_Service -Filter "Name='GManagerClient'"
+            if(!$service){return}
             $stale=$true
             if(Test-Path -LiteralPath $healthPath){
                 try{
                     $health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json
                     $age=[DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($health.timestamp)
                     $stale=$age.TotalSeconds -lt 0 -or $age.TotalSeconds -gt 30
+                    if($health.PSObject.Properties.Name -contains 'servicePid' -and $health.servicePid -ne $service.ProcessId){$stale=$true}
                 }catch{$stale=$true}
             }
-            if((Get-Service GManagerClient).Status -ne 'Running'){$stale=$true}
+            if($service.State -ne 'Running'){$stale=$true}
+            if($stale -and $service.State -in @('Start Pending','Running') -and $service.ProcessId -gt 0){
+                $starting=Get-Process -Id $service.ProcessId -ErrorAction SilentlyContinue
+                if($starting -and ([DateTime]::UtcNow-$starting.StartTime.ToUniversalTime()).TotalSeconds -lt 30){return}
+            }
             $desktopJournal=Join-Path $script:ClientState 'administrative-desktop.json'
             if(Test-Path -LiteralPath $desktopJournal){
                 $expired=$true
@@ -114,21 +125,41 @@ try {
             }
             if(Get-Maintenance){if($stale -and (Get-Service GManagerClient).Status -ne 'Running'){Start-ClientService};return}
             $shellJournal=Join-Path $script:ClientState 'station-shell.json'
-            if(!$stale -and (Test-Path -LiteralPath $shellJournal) -and $health.PSObject.Properties.Name -contains 'shell' -and !$health.shell.responsive){
-                $shellState=Get-Content -Encoding UTF8 -Raw -LiteralPath $shellJournal|ConvertFrom-Json
-                if($shellState.phase -eq 'Active' -and 'Shell' -in @($shellState.entries|ForEach-Object {$_.feature}) -and
-                    (Test-Path "Registry::HKEY_USERS\$($config.Client.PlayerSid)")){
-                    Start-ScheduledTask -TaskName 'GManagerClientShell' -ErrorAction SilentlyContinue
+            if(Test-Path -LiteralPath $shellJournal){
+                try{
+                    $shellProfile=Get-Content -Raw -Encoding UTF8 -LiteralPath $shellJournal|ConvertFrom-Json
+                    if($shellProfile.sid -ne $config.Client.PlayerSid){throw 'Station shell SID mismatch.'}
+                    if($shellProfile.phase -in @('Preparing','Applying','Restoring') -and
+                        !(Test-Path "Registry::HKEY_USERS\$($config.Client.PlayerSid)")){
+                        . (Join-Path $PSScriptRoot 'station-shell.ps1')
+                        Set-StationShell $config $false $false @()
+                        Write-Operation 'STATION_PROFILE_RECOVERY' 'ROLLED_BACK'
+                    }
+                }catch{Write-Operation 'STATION_PROFILE_RECOVERY' 'REVIEW_REQUIRED'}
+            }
+            if(!$stale -and !(Test-Path -LiteralPath $desktopJournal) -and $health.PSObject.Properties.Name -contains 'shell' -and
+                (Test-Path "Registry::HKEY_USERS\$($config.Client.PlayerSid)")){
+                $shellMissing=if($health.shell.PSObject.Properties.Name -contains 'alive'){!$health.shell.alive}else{!$health.shell.responsive}
+                if($shellMissing){
+                    $task=Get-ScheduledTask -TaskName 'GManagerClientShell' -ErrorAction SilentlyContinue
+                    if($task -and $task.State -eq 'Ready'){
+                        try{
+                            Start-ScheduledTask -TaskName 'GManagerClientShell'
+                            Write-Operation 'SHELL_RECOVERY' 'START_REQUESTED'
+                        }catch{Write-Operation 'SHELL_RECOVERY' 'START_FAILED'}
+                    }
                 }
             }
             Restore-ExpiredClientMaintenance $config.Client.PlayerSid
             if($stale){
                 $workerPath=Join-Path $script:ClientState 'policy-worker.json'
                 if(!(Test-Path -LiteralPath $desktopJournal) -and (Test-Path -LiteralPath $workerPath) -and (Get-Service GManagerClient).Status -eq 'Running'){
-                    $worker=Get-Content -Raw -Encoding UTF8 -LiteralPath $workerPath|ConvertFrom-Json
-                    $process=Get-Process -Id $worker.pid -ErrorAction SilentlyContinue
-                    if($worker.action -eq 'Apply' -and $process -and $process.Path -eq $script:PowerShell -and
-                        $process.StartTime.ToUniversalTime().Ticks -eq $worker.processStart -and [datetimeoffset]::Parse($worker.deadline) -gt [datetimeoffset]::UtcNow){return}
+                    try{
+                        $worker=Get-Content -Raw -Encoding UTF8 -LiteralPath $workerPath|ConvertFrom-Json
+                        $process=Get-Process -Id $worker.pid -ErrorAction SilentlyContinue
+                        if($worker.action -eq 'Apply' -and $process -and $process.Path -eq $script:PowerShell -and
+                            $process.StartTime.ToUniversalTime().Ticks -eq $worker.processStart -and [datetimeoffset]::Parse($worker.deadline) -gt [datetimeoffset]::UtcNow){return}
+                    }catch{Write-Operation 'POLICY_WORKER_RECOVERY' 'JOURNAL_REJECTED'}
                 }
                 Stop-ClientService -Force
                 Stop-PlayerSessions $config.Client.PlayerSid
@@ -181,6 +212,7 @@ try {
             Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
             Invoke-Policy 'Apply'
             Register-RecoveryTasks
+            Set-ClientServiceRecovery
             Start-ClientService
             Assert-Healthy
             if($Command -eq 'repair'){$deployment=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json;$deployment.phase='Complete';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $deployment}

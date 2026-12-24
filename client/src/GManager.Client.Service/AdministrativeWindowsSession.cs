@@ -13,9 +13,9 @@ internal sealed class AdministrativeWindowsSession(ClientEnvironment environment
     string Journal => Path.Combine(environment.StateDirectory, "administrative-desktop.json");
     public bool Configured => !environment.Development && environment.PlayerSid != null;
     public bool Pending => File.Exists(Journal);
-    public void Arm(DateTimeOffset deadline)
+    public void Arm(DateTimeOffset deadline, bool forLogoff = false)
     {
-        if (!Configured || File.Exists(Path.Combine(environment.StateDirectory,"startup-review.json")))
+        if (!Configured || !forLogoff && File.Exists(Path.Combine(environment.StateDirectory,"startup-review.json")))
             throw new InvalidOperationException("Potrebna je provera trajnih postavki naloga igrača.");
         ProtectedIdentityStore.AtomicWrite(Journal, JsonSerializer.SerializeToUtf8Bytes(new { deadline, playerSid=environment.PlayerSid }));
     }

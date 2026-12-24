@@ -16,11 +16,13 @@ public partial class MainWindow
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string className, string? title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);
 
     static (int Pid, long Created) ExplorerDesktop()
     {
-        if (GetWindowThreadProcessId(GetShellWindow(), out int pid) == 0 ||
-            GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out int tray) == 0 || pid != tray) return default;
+        var taskbar = FindWindow("Shell_TrayWnd", null);
+        if (GetWindowThreadProcessId(GetShellWindow(), out int pid) == 0 || !IsWindowVisible(taskbar) ||
+            GetWindowThreadProcessId(taskbar, out int tray) == 0 || pid != tray) return default;
         try
         {
             using var process = Process.GetProcessById(pid);
@@ -30,25 +32,24 @@ public partial class MainWindow
         { return default; }
     }
 
-    async Task<LocalResponse> EstablishDesktop(Guid access, Guid ticket, ClientViewState approved)
+    async Task<LocalResponse> EstablishDesktop(Guid access, Guid ticket, LocalResponse approved)
     {
-        var desktop = ExplorerDesktop();
+        (int Pid, long Created) desktop = default;
         try
         {
             using var user = WindowsIdentity.GetCurrent();
             if (development || user.IsSystem || new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) ||
-                approved.Administrative?.LeaseDeadline is not DateTimeOffset deadline || DateTimeOffset.UtcNow + approved.ServerOffset >= deadline)
+                approved.DesktopLaunchDeadline is not DateTimeOffset deadline || DateTimeOffset.UtcNow + approved.State.ServerOffset >= deadline ||
+                GetShellWindow() != IntPtr.Zero)
                 throw new InvalidOperationException();
-            if (desktop.Pid == 0)
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            using var launch = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(windows, "explorer.exe"))
+                { UseShellExecute = false, WorkingDirectory = windows });
+            for (int i = 0; i < 20 && DateTimeOffset.UtcNow + approved.State.ServerOffset < deadline; i++)
             {
-                string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-                using var launch = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(windows, "explorer.exe"))
-                    { UseShellExecute = false, WorkingDirectory = windows });
-                for (int i = 0; i < 20 && desktop.Pid == 0; i++)
-                {
-                    await Task.Delay(200);
-                    desktop = ExplorerDesktop();
-                }
+                desktop = ExplorerDesktop();
+                if (desktop.Pid != 0) break;
+                await Task.Delay(200);
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
@@ -65,6 +66,7 @@ public partial class MainWindow
         string? confirmation = action switch
         {
             AdministrativeAction.DESKTOP => "Otvoriće se Windows radna površina pod standardnim nalogom igrača. Sačuvajte rad pre isteka dozvole.",
+            AdministrativeAction.DESKTOP_LOGOFF => "Sačuvajte rad. Servis će završiti G-Manager pristup, vratiti zaštitu i odjaviti nalog igrača. Za održavanje se zatim prijavite postojećim zasebnim Windows nalogom, ako imate njegove akreditive.",
             AdministrativeAction.MAINTENANCE_START => "Aktivirati održavanje ove stanice?",
             AdministrativeAction.MAINTENANCE_END => "Završiti održavanje i odjaviti Windows sesiju igrača? Sačuvajte otvorene datoteke.",
             AdministrativeAction.RESTART => "Završiti administratorsku sesiju i ponovo pokrenuti Client?",
@@ -86,7 +88,7 @@ public partial class MainWindow
             var response = await Send(new("administrative-operation", Guid.NewGuid().ToString("N"), SessionId: accessId,
                 AdministrativeAction: action, Confirmed: confirmed, SupportsDesktopConfirmation: true));
             if (action == AdministrativeAction.DESKTOP && response.Success && response.DesktopTicket is Guid ticket)
-                response = await EstablishDesktop(accessId, ticket, response.State);
+                response = await EstablishDesktop(accessId, ticket, response);
             administrativeResult = response.AdministrativeResult ?? administrativeResult;
             Render(response.State);
             AdministrativeNotice.Text = response.Error ?? "";
@@ -134,6 +136,7 @@ public partial class MainWindow
         foreach (var child in AdministrativeTools.Children.OfType<Button>())
             child.IsEnabled = view?.SystemOperations == true || Equals(child.Tag, "DIAGNOSTICS");
         AdministrativeDesktopButton.IsEnabled = view is { SystemOperations: true, DesktopAvailable: true };
+        AdministrativeDesktopLogoffButton.IsEnabled = !development && view?.SystemOperations == true;
         AdministrativeMaintenanceStart.IsEnabled = view is { SystemOperations: true, MaintenanceActive: false };
         AdministrativeMaintenanceEnd.IsEnabled = view is { SystemOperations: true, MaintenanceActive: true };
         AdministrativeUpdateButton.IsEnabled = view?.SystemOperations == true && Version.TryParse(view.AvailableVersion, out var availableVersion)

@@ -1,6 +1,10 @@
-using System.Security.Cryptography;using System.Text.Json;using GManager.Client.Protocol;using NSec.Cryptography;
+using System.Security.Cryptography;using System.Text.Json;using System.Text.Json.Serialization;using GManager.Client.Protocol;using NSec.Cryptography;
 namespace GManager.Client.Service;
-public sealed record ClientRecoveryState(SignedSessionLease Envelope,SessionLease Lease,long AppliedSequence,DateTimeOffset TrustedUtcFloor,long? PendingLockSequence,Guid? PendingLockSessionId,bool LocallyLocked,Guid? BlockedSessionId=null,long? PendingCommandAckSequence=null)
+public sealed record ClientRecoveryState(
+ [property: JsonRequired] SignedSessionLease Envelope,SessionLease Lease,
+ [property: JsonRequired] long AppliedSequence,[property: JsonRequired] DateTimeOffset TrustedUtcFloor,
+ long? PendingLockSequence,Guid? PendingLockSessionId,[property: JsonRequired] bool LocallyLocked,
+ Guid? BlockedSessionId=null,long? PendingCommandAckSequence=null)
 {
  public ClientRecoveryState AcceptStarted(Guid sessionId,long sequence) => Lease.Directive=="ACTIVE" && Lease.SessionId==sessionId && sequence>0 && sequence<=Lease.CommandCursor && (PendingLockSequence is null || sequence>PendingLockSequence)
     ? this with { BlockedSessionId=null,PendingLockSequence=null,PendingLockSessionId=null } : this;
@@ -33,6 +37,17 @@ public enum SequenceDecision { Duplicate,Apply,Gap }
 public static class CommandSequenceReducer {public static SequenceDecision Decide(long applied,long incoming)=>incoming<=applied?SequenceDecision.Duplicate:incoming==applied+1?SequenceDecision.Apply:SequenceDecision.Gap;}
 public static class LeaseRecoveryPolicy
 {
+ internal static void ValidateSnapshot(ClientRecoveryState saved,SessionLease verified)
+ {
+  if(saved.AppliedSequence<0 || saved.AppliedSequence>verified.CommandCursor ||
+     saved.TrustedUtcFloor<verified.IssuedAt || saved.TrustedUtcFloor==default ||
+     saved.TrustedUtcFloor>DateTimeOffset.MaxValue.AddDays(-1) ||
+     (saved.PendingLockSequence is null)!=(saved.PendingLockSessionId is null) ||
+     saved.PendingLockSequence is long lockSequence && (lockSequence<=0 || lockSequence>saved.AppliedSequence || saved.PendingLockSessionId==Guid.Empty) ||
+     saved.PendingCommandAckSequence is long ack && (ack<=0 || ack!=saved.AppliedSequence) ||
+     saved.BlockedSessionId==Guid.Empty)
+   throw new InvalidDataException("Recovery snapshot has inconsistent command or clock metadata");
+ }
  public static void Validate(ClientRecoveryState? previous,SessionLease incoming)
  {
   if(previous is null)return;

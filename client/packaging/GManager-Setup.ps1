@@ -130,7 +130,7 @@ try {
     }
     # The system policy broker runs as SYSTEM. Games are launched only by the standard-account Shell.
     Invoke-Native 'sc.exe' @('config','GManagerClient','obj=','LocalSystem','start=','auto')
-    Invoke-Native 'sc.exe' @('failure','GManagerClient','reset=','86400','actions=','restart/5000/restart/15000/restart/60000')
+    Set-ClientServiceRecovery
     Invoke-Native 'sc.exe' @('sdset','GManagerClient','D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;BU)')
     Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
     Invoke-Policy 'Apply'

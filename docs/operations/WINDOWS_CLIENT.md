@@ -12,11 +12,21 @@ Iz **Stanice → Detalji → Pregled**, OWNER dodeljuje stanicu u opseg ADMIN na
 
 Za svakodnevni rad koristite administratorski dashboard u Client Shell-u. **Otvori administratorski panel** prikazuje održavanje, dijagnostiku, restart, odobreno ažuriranje, izvoz paketa za podršku i popravku. Za promene koje utiču na računar dashboard traži potvrdu i serversku proveru dozvole. Restart, ažuriranje i popravka završavaju administratorsku sesiju. Paket za podršku čuva se u `%ProgramData%\GManager\Client\support` i dostupan je iz zasebnog Windows administratorskog naloga. Lokalni `gmanagerctl manage`, deinstalacija i emergency recovery dostupni su iz povišenog Windows naloga.
 
-Za **Pristupi Windows desktopu** koristite postojeću prijavu standardnog naloga igrača. Servis proverava potpisanu administratorsku dozvolu, trajno beleži rok i proverava nezavisni SYSTEM zadatak za oporavak pre uklanjanja sopstvenih pravila.
+### Windows radna površina — FAZA 6
 
-Shell pokreće Explorer pod nalogom igrača i omogućava minimiziranje. Lokalna Windows ovlašćenja i nezavisne politike važe tokom čitave sesije. Pri izlasku servis vraća zaključanu politiku, proverava preostale procese i upoređuje korisničke Run ključeve, Startup sadržaj i zakazane zadatke. Redovan povratak zadržava istu prijavu. Oporavak posle pada ili nepoznatog stanja može odjaviti nalog. Trajne promene zahtevaju lokalni pregled pre naredne gaming sesije.
+Sa zaključane stanice administrator ulazi u administratorski panel posle prijave dodeljenim G-Manager nalogom. Sa gaming stanice prvo završite sesiju ili oslobodite dodelu kroz postojeći Gaming Sessions tok i sačekajte potvrdu zaključavanja. Zatim dodelite administratorski pristup. Dodelu kontroliše `STATION_ADMIN_ACCESS`, a desktop i kontrolisanu odjavu `STATION_ADMIN_SYSTEM`. Windows nalog igrača ostaje standardni nalog.
 
-Backend sa migracijama V56 i V57 instalirajte pre novog potpisanog Service/Shell paketa. Kompatibilan heartbeat omogućava dodelu. Završite aktivne sesije pre ažuriranja. Dnevnik otvorenog namenskog Windows naloga iz starijeg izdanja služi za jednokratni oporavak te instalacije.
+**Pristupi Windows desktopu** traži odobrenje backend-a i Windows servisa. Servis proverava instalirani Shell, aktivnu konzolu, SID standardnog naloga i identitet konkretne Windows prijave. Pre privremenog uklanjanja sopstvenih pravila beleži rok u zaštićeni dnevnik i proverava nezavisni SYSTEM zadatak za oporavak pri pokretanju i svakog minuta.
+
+Shell pokreće Explorer pod istim standardnim nalogom. Radna površina se prikazuje kao potvrđena tek kada Shell vidi desktop prozor i vidljiv taskbar istog procesa, a servis potvrdi putanju, PID, vreme pokretanja i pripadnost istoj Windows prijavi. File Explorer prozor, prethodno pokrenut Explorer i izostanak potvrde vode u povratak pod ograničenja. Lokalna Windows ovlašćenja i nezavisne politike važe tokom sesije. Ponašanje na Windows Home ostaje nepotvrđeno do fizičke provere desktopa, taskbara, Start menija i ponovljenih ulazaka i izlazaka na ciljnom izdanju.
+
+**Završi pristup**, **Zaključaj**, kraj održavanja sa otvorenim desktopom, opoziv, istek, gubitak potvrde Shell-a ili veze sa backend-om pokreću obnovu zaključane politike i odjavu naloga igrača ako je desktop bio otvoren ili je njegovo otvaranje započeto. Servis proverava preostale procese i beleži promene u korisničkim Run ključevima, Startup sadržaju i zakazanim zadacima. `startup-review.json` zahteva lokalni pregled ako se stanje promenilo ili poređenje nije bilo moguće. `process-audit.jsonl` u zaštićenom direktorijumu povezuje evidentirane procese sa ID-jem administratorskog pristupa. Evidencija uključuje podatke o izgubljenim ili nepotvrđenim WMI opažanjima.
+
+**Odjavi Windows radi održavanja** završava G-Manager pristup, vraća zaključanu politiku i odjavljuje nalog igrača bez pokretanja Explorer-a. Posle odjave se za održavanje ručno prijavite zasebnim postojećim Windows nalogom, uz njegove Windows akreditive. Ovaj postupak važi i ako pokušaj otvaranja desktopa već dovede do odjave. Po završetku odjavite taj nalog, ponovo prijavite nalog igrača i proverite da se Shell vratio u zaključano stanje. Za novi G-Manager administratorski pristup potrebna je nova dodela i prijava.
+
+Ako Windows politika, odjava ili provera procesa ne uspeju, stanica ostaje u postupku zaključavanja. Sačuvajte `administrative-desktop.json` i proverite `GManagerClientRecovery`, servis `GManagerClient` i grešku `ADMIN_DESKTOP_LOCK_FAILED`. Ako se oporavak ne završi, koristite postojeći emergency recovery iz zasebnog Windows administratorskog naloga. Posle pada ili restarta servis prvo pokušava zatvaranje prethodnog pristupa. Sačuvani lease služi za usaglašavanje sa backend-om, a desktop zahteva novo odobrenje.
+
+Backend sa migracijama V56 i V57 i podrškom za `DESKTOP_LOGOFF` instalirajte pre novog potpisanog Service/Shell paketa. Kompatibilan heartbeat omogućava dodelu. Završite aktivne sesije pre ažuriranja. Dnevnik otvorenog namenskog Windows naloga iz starijeg izdanja služi za jednokratni oporavak te instalacije.
 
 Wizard koristi postojeći transakcioni Setup: capability proveru Home/Pro, potpis/CMS/SHA, Service/Shell, lokalne zaštite, autostart i rollback. Finish zahteva svežu potvrdu stvarne backend komunikacije i lokalnog enforcement-a. Neuspeh ostavlja kontrolisani recovery journal; pregledati rezultat pre ponavljanja. Fizičku lock/game/reboot proveru izvršiti pre kupaca.
 
@@ -194,17 +204,29 @@ Potpisani apply-policy.ps1 i windows-enforcement.ps1 generišu pravila za Exe, S
 
 | Situacija | Implementirano ponašanje i operatorov postupak |
 | --- | --- |
-| Kratak prekid mreže | Poslednji verifikovani lease važi najdalje do `graceEndsAt` i nikad preko `sessionEndsAt`; monotoni tajmer i trusted UTC floor sprečavaju dobijanje dodatnog vremena |
-| Istek lease/grace ili server outage | Production zatvara customer procese i zaključava prikaz; nema lokalnog produženja. Station ostaje nedostupna do ACK/reconciliation |
+| Prekid interneta | Već autorizovana gaming sesija u istom procesu servisa i pod istim potvrđenim Shell-om može da radi po poslednjem potvrđenom lease-u do ranijeg od `graceEndsAt` i `sessionEndsAt`. Offline vreme se troši po postojećim pravilima. Prijava i usaglašavanje zahtevaju backend. |
+| Istek lease-a | Servis vraća zaključanu politiku, zatvara praćene procese igre i odjavljuje Windows nalog igrača. Backend primenjuje postojeće `recovery` i LOCK ACK tokove. |
+| Pad WPF Shell-a | Servis zaključava aktivnu sesiju vezanu za ugašeni Shell i odjavljuje igrača. Postojeći `GManagerClientShell` zadatak može ponovo da pokrene Shell u prijavljenom nalogu igrača. Posle odjave Shell se podiže pri narednoj Windows prijavi. |
+| Prekid Named Pipes veze | Shell prikazuje zaključani ekran i ponavlja samo status upit uz pauzu do pet sekundi. Servis odbacuje nepotpun zahtev i zadržava listener za novu konekciju. Aktivni režim zahteva kontakt potvrđenog Shell-a u roku od 45 sekundi. Gubitak odgovora na korisničku akciju može ostaviti njen ishod nepoznatim. |
 | Duplikat ili zakašnjela komanda | Cursor i pending ACK se čuvaju; već primenjena komanda se ne izvršava ponovo |
 | Sequence gap | Ne preskakati cursor ručno; poll/reconnect mora doneti nedostajuću komandu |
 | Istekla komanda | Backend je vraća sa `expired`; Client persistuje/ACK-uje sequence bez ponavljanja efekta i ne dozvoljava login pre potpisanog lease cursor-a |
-| Restart Service-a/Windows-a | Učitava potpisano stanje, cursor, pending lock ACK i trusted UTC floor; proverava istek pre login/active prikaza |
+| Pad ili restart servisa | SCM koristi postojeće restart akcije od 5, 15 i 60 sekundi. Postojeći zakazani recovery pokušava oporavak pri zastoju ili neuspešnom podizanju. Servis počinje u `LOCKED`, vraća Windows politiku za nalog igrača, zatvara prekinut pristup i podiže WMI praćenje sa inventarom postojećih procesa. |
+| Restart Windows-a ili nestanak struje | Pri startu važi ista `LOCKED` procedura. Učitava se poslednji atomskim upisom završen zapis. Snapshot služi za postojeće usaglašavanje poslovne sesije. Pristup `ADMINISTRATIVE` zahteva novu autorizaciju, a lokalni maintenance lease se pri pokretanju servisa ukida. Započeta transakcija korisničkog profila vraća prethodne vrednosti kroz postojeći recovery zadatak kada je igrač odjavljen. |
+| Oštećena ili nepotpuna lokalna evidencija | Servis odbacuje neispravan zapis, vraća zaključanu politiku i prijavljuje razlog u lokalnom auditu. Sveže stanje dolazi kroz potpisanu politiku, potpisani lease i redosled komandi sa backenda. Ako nedostaje potrebna istorija komandi, operater mora da usaglasi stanicu. |
 | Neispravan potpis/ID/verzija | Fail closed; proveriti deployment ključa i pin-a, ne isključivati verifikaciju |
 | Prekid update-a | Write-through journal i candidate/previous direktorijumi omogućavaju rollback; identity/config/recovery su izvan binarnog direktorijuma |
 | Prekid uninstall-a | Recovery task ponavlja owned-policy restore i završavanje; ne brisati journal |
 
 Gaming board „Ponovo pošalji force-lock” kreira novu ordered komandu, ali ne potvrđuje fizičko stanje. „Potvrdi fizički lock” koristiti samo posle stvarne provere da player desktop i procesi ne rade. Obe radnje imaju `station_reconciliation_audit` trag. Development nema fizičko sprovođenje ni fizički LOCK_ACK, pa njime ne sertifikovati produkcioni oporavak.
+
+`snapshot.dpapi` čuva potpisani poslovni lease, prethodni lokalni status zaključavanja, trusted UTC floor, cursor i ACK stanje. Windows DPAPI u opsegu naloga servisa i ProgramData ACL štite zapis. Pri prvom pokretanju može se uvesti prethodni ACL-zaštićeni `snapshot.json` uz proveru potpisa, stanice i metapodataka. Stari fajl ostaje dostupan prethodnom izdanju pri rollback-u. Ako postoji neispravan `snapshot.dpapi`, servis odbacuje zapis bez učitavanja starog fajla. Nijedan lokalni snapshot samostalno ne obnavlja gaming ili administratorski pristup.
+
+`health.json` odvojeno prikazuje poslovni lease, efektivni Windows režim i potvrdu zaključane politike. Sadrži PID i vreme pokretanja servisa, ishod recovery-ja, stanje IPC listenera, prijavu Shell-a i stanje WMI praćenja i inventara. Koristiti svež zapis odgovarajućeg PID-a. `operational.jsonl` i `management.jsonl` beleže oporavak, uključujući razliku između zahteva za start Shell-a i kontakta kada se podigne.
+
+Setup, repair i updater iz ovog izdanja postavljaju SCM `failureflag`. Posle sledećeg pokretanja Windows-a restart akcije obuhvataju i servis koji SCM-u prijavi neuspešan izlaz. [Microsoft SCM dokumentacija](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_failure_actions_flag)
+
+Dok LocalSystem servis ne radi, Basic nadzor i zatvaranje procesa ne rade. Sačuvana AppLocker pravila zavise od aktivnog Windows enforcement-a i prethodno primenjene politike. WMI događaji mogu kasniti ili izostati, a inventar je naknadna provera. Zaglavljen Shell može zahtevati odjavu ili lokalni recovery. DPAPI štiti integritet zapisa u okviru Windows naloga, dok privilegovani korisnik ili vraćanje ranije slike diska mogu vratiti stariji važeći zapis. Fizički pristup disku, Safe Mode i boot van instaliranog Windows-a zahtevaju zasebnu zaštitu.
 
 ## Dashboard i lokalne preference
 

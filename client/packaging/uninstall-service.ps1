@@ -51,7 +51,7 @@ try{
     Remove-OwnedCa
     if($PurgeData){
         # Only our recorded files are removed. Audit and policy ownership journal remain for review/recovery.
-        foreach($name in @('identity.dpapi','snapshot.json','station-policy.json','client.json','health.json','allowed-paths.json','trusted-applications.json','dll-paths.json','windows-capabilities.json','enforcement-verification.json','deployment.json','update-status.json')){
+        foreach($name in @('identity.dpapi','snapshot.dpapi','snapshot.dpapi.tmp','snapshot.json','station-policy.json','client.json','health.json','allowed-paths.json','trusted-applications.json','dll-paths.json','windows-capabilities.json','enforcement-verification.json','deployment.json','update-status.json')){
             $path=Join-Path $script:ClientState $name;Assert-NoReparse $path;if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}
         }
     }

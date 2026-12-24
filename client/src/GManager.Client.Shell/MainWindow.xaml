@@ -179,6 +179,7 @@
             <WrapPanel x:Name="AdministrativeActions">
                 <Button Tag="MINIMIZE" Click="Administrative_Click" Margin="0,0,8,8">Minimiziraj Client</Button>
                 <Button x:Name="AdministrativeDesktopButton" Tag="DESKTOP" Click="Administrative_Click" Margin="0,0,8,8">Pristupi Windows desktopu</Button>
+                <Button x:Name="AdministrativeDesktopLogoffButton" Tag="DESKTOP_LOGOFF" Click="Administrative_Click" Margin="0,0,8,8">Odjavi Windows radi održavanja</Button>
                 <Button Tag="PANEL" Click="Administrative_Click" Margin="0,0,8,8">Otvori administratorski panel</Button>
                 <Button Tag="END" Click="Administrative_Click" Margin="0,0,8,8">Završi administratorsku sesiju</Button>
                 <Button Tag="LOCK" Click="Administrative_Click" Margin="0,0,8,8">Zaključaj stanicu</Button>

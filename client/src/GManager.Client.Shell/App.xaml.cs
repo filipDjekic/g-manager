@@ -7,6 +7,7 @@ public partial class App : Application
 {
     FileStream? instance;
     Mutex? stationInstance;
+    bool ownsStationInstance;
     internal static bool StationShell { get; private set; }
     internal static bool CustomEntry { get; private set; }
     protected override void OnStartup(StartupEventArgs e)
@@ -29,10 +30,12 @@ public partial class App : Application
             if (e.Args.Contains("--station-shell") && !CustomEntry) { Shutdown(); return; }
             // Give Winlogon's entry priority over the existing logon/recovery task.
             if (StationShell && !CustomEntry) Thread.Sleep(TimeSpan.FromSeconds(5));
-            if (StationShell)
+            if (sid is not null)
             {
-                stationInstance = new Mutex(true, @"Local\GManager.Client.Shell." + sid, out bool first);
-                if (!first) { Shutdown(); return; }
+                stationInstance = new Mutex(false, @"Local\GManager.Client.Shell." + sid);
+                try { ownsStationInstance=stationInstance.WaitOne(0); }
+                catch(AbandonedMutexException) { ownsStationInstance=true; }
+                if (!ownsStationInstance) { Shutdown(); return; }
             }
         }
         base.OnStartup(e);
@@ -46,5 +49,11 @@ public partial class App : Application
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return false; }
     }
-    protected override void OnExit(ExitEventArgs e) { stationInstance?.Dispose(); instance?.Dispose(); base.OnExit(e); }
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if(ownsStationInstance) stationInstance!.ReleaseMutex();
+        stationInstance?.Dispose();
+        instance?.Dispose();
+        base.OnExit(e);
+    }
 }

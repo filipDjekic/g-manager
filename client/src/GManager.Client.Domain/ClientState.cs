@@ -19,7 +19,7 @@ public sealed record LocalRequest(string Type,string RequestId,string? Email=nul
     ClientOrderHistoryQuery? OrderHistoryQuery=null, AdministrativeAction? AdministrativeAction=null, bool Confirmed=false,
     bool StationShell=false, string? HookStatus=null, long? HookCallbackAgeSeconds=null, bool CustomShellEntry=false,
     int DesktopPid=0, long DesktopCreated=0, bool SupportsDesktopConfirmation=false);
-public enum AdministrativeAction { MINIMIZE, DESKTOP, PANEL, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, DIAGNOSTICS, SUPPORT_BUNDLE, REPAIR, END, LOCK }
+public enum AdministrativeAction { MINIMIZE, DESKTOP, PANEL, MAINTENANCE_START, MAINTENANCE_END, RESTART, UPDATE, DIAGNOSTICS, SUPPORT_BUNDLE, REPAIR, END, LOCK, DESKTOP_LOGOFF }
 public sealed record AdministrativeView(string StationName, string? Name, string? Reason, DateTimeOffset? LeaseDeadline,
     bool SystemOperations, bool DesktopAvailable, bool MaintenanceActive, bool ProtectionVerified,
     string InstalledVersion, string? AvailableVersion, string? UpdateStatus, bool IdentityReady, string? Warning, bool DesktopActive=false);
@@ -38,4 +38,4 @@ public sealed record ClientOrderHistoryPage(IReadOnlyList<ClientOrderHistoryEntr
 public sealed record LocalResponse(bool Success,string? Error,ClientViewState State,IReadOnlyList<ClientApplication>? Applications=null,
     IReadOnlyList<ClientLaunch>? Launches=null,IReadOnlyList<ClientOrderProduct>? OrderProducts=null,
     ClientOrderReceipt? OrderReceipt=null,bool OrderOutcomeUnknown=false,ClientOrderHistoryPage? OrderHistory=null, string? AdministrativeResult=null,
-    bool StationShortcutsEnabled=false, Guid? DesktopTicket=null);
+    bool StationShortcutsEnabled=false, Guid? DesktopTicket=null, DateTimeOffset? DesktopLaunchDeadline=null);

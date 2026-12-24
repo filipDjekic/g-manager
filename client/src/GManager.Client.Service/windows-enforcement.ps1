@@ -633,6 +633,7 @@ function Assert-GManagerRecoveryTask([string]$StateDirectory){
     $task=Get-ScheduledTask -TaskName GManagerClientRecovery -ErrorAction Stop
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "'+(Join-Path $StateDirectory 'recovery\gmanagerctl.ps1')+'" watchdog'
     if($task.State -eq 'Disabled' -or !$task.Settings.Enabled -or $task.Settings.DisallowStartIfOnBatteries -or $task.Settings.StopIfGoingOnBatteries -or $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -or $task.Actions[0].Arguments -ne $arguments -or !@($task.Triggers|Where-Object {$_.Enabled -and $_.Repetition -and $_.Repetition.Interval -eq 'PT1M'}).Count){throw 'Nezavisni SYSTEM oporavak nije spreman.'}
+    if(!@($task.Triggers|Where-Object {$_.Enabled -and $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'}).Count){throw 'SYSTEM oporavak pri pokretanju nije spreman.'}
 }
 function Test-GManagerDesktopTaskCompletion($TaskName,[datetime]$Started,$Sid,$Account,$Executable) {
     $xpath="*[System[EventID=100 or EventID=201 or EventID=102] and EventData[Data[@Name='TaskName']='\$TaskName']]"
@@ -1438,6 +1439,7 @@ function Invoke-GManagerPolicyWrite {
             Write-GManagerPolicyJson (Join-Path $StateDirectory 'enforcement-verification.json') @{schema=3;provider=$selected;verified=$true;timestamp=[DateTimeOffset]::UtcNow.ToString('o');physicalProbeTime=$physicalTime;bootTime=$capabilities.BootTime;build=$capabilities.Build;revision=$capabilities.Revision;playerSid=$sid;clientVersion=$config.Client.Version;collections=@('Exe','Script','Msi','Dll','Appx');physicalProbe=@('EXE_ALLOW','EXE_DENY','DLL_ALLOW','DLL_DENY','SCRIPT_DENY','MSI_DENY','APPX_DENY');interactiveAcceptance='REQUIRED'}
         }else{
             $stage=Write-ProbeStage 'RestorePolicy'
+            if($Action -eq 'Desktop'){Assert-GManagerDesktopRecovery $config $StateDirectory}
             $journal.phase='Restoring';Write-GManagerPolicyJson $journalPath $journal
             if($previousRules.Count){
                 Start-Service AppIDSvc

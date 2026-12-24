@@ -95,9 +95,17 @@ var environment = ClientEnvironment.Load(args, out var settings);
 if (args is ["--restore-administrative-desktop"])
 {
     var policy = new StationPolicyEnforcer(settings, new ProtectedIdentityStore(environment), environment);
-    policy.ReapplyLocked();
-    policy.StopCustomerProcesses();
-    new AdministrativeWindowsSession(environment).Close(policy.VerifyDesktopClosed);
+    try
+    {
+        policy.ReapplyLocked();
+        policy.StopCustomerProcesses();
+        new AdministrativeWindowsSession(environment).Close(policy.VerifyDesktopClosed);
+    }
+    catch
+    {
+        AdministrativeWindowsSession.LogOffPlayer(environment.PlayerSid!);
+        throw;
+    }
     return;
 }
 using var developmentInstance = environment.Development ? new FileStream(Path.Combine(environment.StateDirectory,"service.instance"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None) : null;
