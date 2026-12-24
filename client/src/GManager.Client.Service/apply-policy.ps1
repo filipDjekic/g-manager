@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('Apply','Suspend','Remove','Desktop','Reconcile')][string]$Action='Apply',
+    [ValidateSet('Apply','Suspend','Remove','Desktop','Reconcile','EnableStrict')][string]$Action='Apply',
     [Parameter(Mandatory=$true)][string]$StateDirectory,
     [switch]$VerifyEnforcement,
     [guid]$ProbeRunId=[guid]::Empty,

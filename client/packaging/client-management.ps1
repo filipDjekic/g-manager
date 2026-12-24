@@ -170,7 +170,7 @@ function Clear-ProbePolicyWorker([ValidateSet('Apply','Remove')][string]$Action)
 }
 function Invoke-Policy([string]$Action,[scriptblock]$OnProgress) {
     $scriptPath=Join-Path $script:ClientState 'recovery\apply-policy.ps1'
-    if($Action -notin @('Apply','Remove','Suspend','Reconcile')){throw 'Nepoznata operacija politike.'}
+    if($Action -notin @('Apply','Remove','Suspend','Reconcile','EnableStrict')){throw 'Nepoznata operacija politike.'}
     if($Action -eq 'Reconcile'){
         $scriptPath=Join-Path $script:ClientRoot 'service\apply-policy.ps1'
         $config=Read-ClientConfig

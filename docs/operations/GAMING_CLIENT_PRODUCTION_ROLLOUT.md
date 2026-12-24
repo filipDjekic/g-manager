@@ -9,7 +9,7 @@ Ovo su kriterijumi za proveru stvarnog izdanja na ciljnom MySQL okruženju i nam
 - Backend/frontend image-i imaju nepromenljive digest reference, odgovarajući checkout migracija i uspešnu proveru šeme.
 - Backend policy signing private key je u secret store-u; Client ima samo odgovarajući public SPKI key i key ID. Machine identity key i code-signing sertifikat su zasebni.
 - Novi Client ZIP je Authenticode/CMS potpisan, stvarno objavljen preko HTTPS-a i odgovara `GAMING_CLIENT_VERSION`, minimum verziji, SHA-256 i signer subject-u. GitHub artifact sam ne objavljuje taj URL.
-- Stanica ima DNS, važeći TLS chain, odvojene Windows admin/player naloge i podržan AppLocker/Application Identity. Service je **LocalSystem**, Shell radi kao standardni igrač. Putanje igara nisu upisive tom korisniku.
+- Stanica ima DNS, važeći TLS chain i odvojene Windows admin/player naloge. Service je **LocalSystem**, Shell radi kao standardni igrač. Putanje igara nisu upisive tom korisniku. Za opcioni Strict CSP obavite fizičku kvalifikaciju pre uključivanja. [Basic i Strict CSP](WINDOWS_CLIENT.md#basic-i-opcioni-strict-csp)
 - MySQL, management i Prometheus ostaju privatni. Mrežni pristup backendu/download serveru i game servisima mora biti proveren iz stanice.
 
 Za svako izdanje Windows-a zasebno popuniti [Home/Pro i Enterprise/Education acceptance matricu](WINDOWS_CLIENT_ACCEPTANCE.md). Capability i mock testovi nisu dokaz fizičkog enforcement-a.

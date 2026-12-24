@@ -18,7 +18,11 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     readonly object sync = new();
     readonly object osSync = new();
     internal GameLaunchTracker Games { get; } = new(environment, configuration);
-    public void Dispose() => Games.Dispose();
+    public void Dispose()
+    {
+        Games.Dispose();
+        (restrictions as IDisposable)?.Dispose();
+    }
     long version;
     bool active;
     bool? appliedActive;
@@ -161,7 +165,9 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
     }
 
     public void StopCustomerProcesses() => Games.End();
-    internal BasicRestrictionEnforcer? Basic => restrictions as BasicRestrictionEnforcer;
+    internal BasicRestrictionEnforcer? Basic => restrictions as BasicRestrictionEnforcer ?? (restrictions as StrictRestrictionEnforcer)?.Basic;
+    internal bool AppLockerConfigured => restrictions is StrictRestrictionEnforcer;
+    internal bool AppLockerVerified => AppLockerConfigured && EnforcementVerified;
 
     internal ProcessVerdict EvaluateInstance(PlayerProcess instance, Guid? businessSession, Action<ProcessVerdict>? commit)
     {
@@ -255,14 +261,4 @@ public sealed class StationPolicyEnforcer(IConfiguration configuration, Protecte
         if(app.MinimumFileVersion is not null && Version.Parse(FileVersionInfo.GetVersionInfo(app.ExecutablePath).FileVersion ?? "0.0") < Version.Parse(app.MinimumFileVersion)) throw new CryptographicException("Executable is too old");
     }
     static byte[] Decode(string value) { var text=value.Replace('-','+').Replace('_','/'); return Convert.FromBase64String(text+new string('=',(4-text.Length%4)%4)); }
-}
-
-// Retained for existing policy preview consumers; OS deployment is owned by apply-policy.ps1.
-public static class AppLockerXml
-{
-    public static string Create(StationPolicy policy)
-    {
-        var rules = policy.Applications.Select(app => new System.Xml.Linq.XElement("FilePathRule",new System.Xml.Linq.XAttribute("Id",Guid.NewGuid()),new System.Xml.Linq.XAttribute("Name",app.Code),new System.Xml.Linq.XAttribute("Description","G-Manager preview"),new System.Xml.Linq.XAttribute("UserOrGroupSid","S-1-5-32-545"),new System.Xml.Linq.XAttribute("Action","Allow"),new System.Xml.Linq.XElement("Conditions",new System.Xml.Linq.XElement("FilePathCondition",new System.Xml.Linq.XAttribute("Path",app.ExecutablePath)))));
-        return new System.Xml.Linq.XElement("AppLockerPolicy",new System.Xml.Linq.XAttribute("Version","1"),new System.Xml.Linq.XElement("RuleCollection",new System.Xml.Linq.XAttribute("Type","Exe"),new System.Xml.Linq.XAttribute("EnforcementMode","Enabled"),rules),new System.Xml.Linq.XElement("RuleCollection",new System.Xml.Linq.XAttribute("Type","Script"),new System.Xml.Linq.XAttribute("EnforcementMode","Enabled")),new System.Xml.Linq.XElement("RuleCollection",new System.Xml.Linq.XAttribute("Type","Msi"),new System.Xml.Linq.XAttribute("EnforcementMode","Enabled"))).ToString();
-    }
 }

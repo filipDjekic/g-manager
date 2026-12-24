@@ -4,18 +4,33 @@ using GManager.Client.Domain;
 
 namespace GManager.Client.Service;
 
-internal sealed class StrictRestrictionEnforcer(ClientEnvironment environment) : IRestrictionEnforcer
+internal sealed class StrictRestrictionEnforcer(ClientEnvironment environment, BasicRestrictionEnforcer basic, bool legacy)
+    : IRestrictionEnforcer, IDisposable
 {
+    internal BasicRestrictionEnforcer Basic => basic;
     public bool EnforcementVerified { get; private set; }
 
     public bool CheckHealth()
     {
         if (!EnforcementVerified) return true;
-        using var service = new System.ServiceProcess.ServiceController("AppIDSvc");
-        return service.Status == System.ServiceProcess.ServiceControllerStatus.Running;
+        try
+        {
+            string[] serviceNames = legacy ? ["AppIDSvc"] : ["AppIDSvc", "Winmgmt", "EventLog", "Schedule"];
+            foreach (string name in serviceNames)
+            {
+                using var service = new System.ServiceProcess.ServiceController(name);
+                if (service.Status != System.ServiceProcess.ServiceControllerStatus.Running) return false;
+            }
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
     }
 
-    public void Invalidate() => EnforcementVerified = false;
+    public void Invalidate()
+    {
+        EnforcementVerified = false;
+        basic.Invalidate();
+    }
 
     public void Apply(ClientMode mode, string[] trustedPaths, CancellationToken ct)
     {
@@ -25,22 +40,31 @@ internal sealed class StrictRestrictionEnforcer(ClientEnvironment environment) :
         ProtectedIdentityStore.AtomicWrite(Path.Combine(environment.StateDirectory, "trusted-applications.json"),
             JsonSerializer.SerializeToUtf8Bytes(trustedPaths));
 
-        bool requireProbe = !EnforcementVerified;
+        bool requireProbe = legacy && !EnforcementVerified;
         Invalidate();
         ct.ThrowIfCancellationRequested();
-        RunPolicy("Apply", requireProbe);
+        WindowsPolicyWorker.Run(environment, "Apply", requireProbe);
         using var verification = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(environment.StateDirectory, "enforcement-verification.json")));
-        EnforcementVerified = verification.RootElement.GetProperty("verified").GetBoolean();
-        if (!EnforcementVerified) throw new InvalidOperationException("Windows enforcement has not been verified");
+        if (!verification.RootElement.GetProperty("verified").GetBoolean() ||
+            !legacy && verification.RootElement.GetProperty("provider").GetString() != "CSP")
+            throw new InvalidOperationException("Windows enforcement has not been verified");
+        basic.Apply(mode, trustedPaths, ct);
+        EnforcementVerified = basic.EnforcementVerified;
     }
 
     public void ReleaseDesktop()
     {
         Invalidate();
-        RunPolicy("Desktop", false);
+        WindowsPolicyWorker.Run(environment, "Desktop");
     }
 
-    void RunPolicy(string action, bool verify)
+    public void Dispose() => basic.Dispose();
+
+}
+
+internal static class WindowsPolicyWorker
+{
+    internal static void Run(ClientEnvironment environment, string action, bool verify = false)
     {
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe")) { UseShellExecute=false,CreateNoWindow=true };
         foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","AllSigned","-File",Path.Combine(AppContext.BaseDirectory,"apply-policy.ps1"),"-Action",action,"-StateDirectory",environment.StateDirectory}) info.ArgumentList.Add(arg);

@@ -42,9 +42,9 @@ try {
     $capabilityModule=Join-Path $PackageDirectory 'service\windows-enforcement.ps1'
     Assert-Signature $capabilityModule $SigningSubject $SigningThumbprint
     . $capabilityModule
-    $capabilities=Get-GManagerWindowsCapabilities
-    Write-Host "Windows $($capabilities.WindowsVersion), $($capabilities.Edition), $($capabilities.Architecture), build $($capabilities.Build).$($capabilities.Revision). AppLocker CSP/WMI: $($capabilities.CspAvailable). AppLocker PowerShell: $($capabilities.PowerShellAvailable). AppIDSvc: $($capabilities.ApplicationIdentityStatus)."
-    Assert-GManagerWindowsCapabilities $capabilities -Preflight
+    $capabilities=Get-GManagerWindowsCapabilities -Basic
+    Write-Host "Windows $($capabilities.WindowsVersion), $($capabilities.Edition), $($capabilities.Architecture), build $($capabilities.Build).$($capabilities.Revision)."
+    Assert-GManagerWindowsCapabilities $capabilities -Basic
     if(!$PlayerAccount){$PlayerAccount=Read-Host 'Postojeći standardni lokalni Windows nalog igrača'}
     $player=Get-LocalUser -Name $PlayerAccount
     if(!$player.Enabled){throw 'Windows nalog igrača mora biti aktivan.'}
@@ -109,14 +109,23 @@ try {
     [void](Get-HttpsJson ([uri]::new($backend,'api/v1/stations/client-package').AbsoluteUri))
     Trust-PackagePublisher $PackageDirectory $SigningSubject $SigningThumbprint
     Resolve-ClientTransaction
-    $config=@{Client=@{Mode='Production';Version=$manifest.version;PlayerSid=$player.SID.Value;PlayerAccount=$PlayerAccount;VerificationSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;InstallRoot=$script:ClientRoot};Backend=@{BaseUrl=$backend.AbsoluteUri};Policy=@{SigningKeyId=$PolicySigningKeyId;SigningPublicKey=$PolicySigningPublicKey};Package=@{SigningSubject=$SigningSubject;SigningThumbprint=$SigningThumbprint};Logging=@{LogLevel=@{Default='Warning'}}}
+    $config=@{Client=@{Mode='Production';Version=$manifest.version;PlayerSid=$player.SID.Value;VerificationSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;InstallRoot=$script:ClientRoot};Backend=@{BaseUrl=$backend.AbsoluteUri};Policy=@{SigningKeyId=$PolicySigningKeyId;SigningPublicKey=$PolicySigningPublicKey};Package=@{SigningSubject=$SigningSubject;SigningThumbprint=$SigningThumbprint};Logging=@{LogLevel=@{Default='Warning'}}}
+    $policyJournalPath=Join-Path $script:ClientState 'policy-journal.json'
+    $policyJournal=if(Test-Path -LiteralPath $policyJournalPath){Get-Content -LiteralPath $policyJournalPath -Raw -Encoding UTF8|ConvertFrom-Json}
+    $hasOwnedPolicy=$policyJournal -and $policyJournal.phase -ne 'Removed'
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')){
         $previous=Read-ClientConfig
+        if($previous.PSObject.Properties['Restrictions']){$config.Restrictions=$previous.Restrictions}
+        if($hasOwnedPolicy -and (Get-GManagerRestrictionMode $previous) -eq 'StrictCsp'){$config.Client.VerificationSid=$previous.Client.VerificationSid}
         if($previous.Client.PlayerSid -ne $player.SID.Value -or $previous.Backend.BaseUrl -ne $backend.AbsoluteUri){throw 'Promena naloga ili servera zahteva zasebnu administratorsku migraciju identiteta.'}
         if($previous.Client.PSObject.Properties.Name -contains 'MaintenanceSid' -and $previous.Client.MaintenanceSid){
             if($maintenanceSid -and $maintenanceSid -ne $previous.Client.MaintenanceSid){throw 'Promena namenskog naloga zahteva završetak održavanja i migraciju iz lokalnog administratorskog naloga.'}
             $maintenanceSid=$previous.Client.MaintenanceSid
         }
+    }
+    if(!$hasOwnedPolicy){
+        if(!$config.ContainsKey('Restrictions') -or !$config.Restrictions){$config.Restrictions=[pscustomobject]@{}}
+        $config.Restrictions|Add-Member -NotePropertyName Mode -NotePropertyValue 'Basic' -Force
     }
     if($maintenanceSid){$config.Client.MaintenanceSid=$maintenanceSid}
     $existingRecovery=Test-Path -LiteralPath (Join-Path $script:ClientState 'recovery\gmanagerctl.ps1')
@@ -134,9 +143,6 @@ try {
     Invoke-Native 'sc.exe' @('sdset','GManagerClient','D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;BU)')
     Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
     Invoke-Policy 'Apply'
-    $verified=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $script:ClientState 'enforcement-verification.json')|ConvertFrom-Json
-    if(!$verified.verified -or $verified.provider -notin @('PowerShell','CSP')){throw 'Fizička enforcement proba pod nalogom igrača nije potvrđena.'}
-    Write-Host "Provider: $($verified.provider). Potvrđene kolekcije: $($verified.collections -join ', ')."
     if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi'))){
         Write-Host 'G-MANAGER · Station Enrollment'
         $secret=$EnrollmentToken;if(!$secret){$secret=Read-Host 'Jednokratni enrollment token' -AsSecureString}

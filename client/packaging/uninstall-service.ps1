@@ -31,10 +31,18 @@ try{
         }
         Suspend-LocalSession
         Stop-ClientShell
-        if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'policy-journal.json'))){throw 'Deinstalacija zahteva dnevnik instalirane Windows politike.'}
-        Invoke-Policy 'Remove'
-        $restored=Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $script:ClientState 'policy-journal.json')|ConvertFrom-Json
-        if($restored.phase -ne 'Removed' -or @($restored.owned).Count -or @($restored.pending).Count -or $restored.appIdService){throw 'Uklanjanje politike nije potvrđeno.'}
+        $policyJournalPath=Join-Path $script:ClientState 'policy-journal.json'
+        if(Test-Path -LiteralPath $policyJournalPath){
+            Invoke-Policy 'Remove'
+            $restored=Get-Content -Encoding UTF8 -Raw -LiteralPath $policyJournalPath|ConvertFrom-Json
+            if($restored.phase -ne 'Removed' -or @($restored.owned).Count -or @($restored.pending).Count -or $restored.appIdService){throw 'Uklanjanje politike nije potvrđeno.'}
+        }elseif(!$config.PSObject.Properties['Restrictions'] -or !$config.Restrictions -or
+            !$config.Restrictions.PSObject.Properties['Mode'] -or $config.Restrictions.Mode -ne 'Basic' -or
+            (Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-ownership.json')) -or
+            (Test-Path -LiteralPath (Join-Path $script:ClientState 'csp-inflight.json'))){
+            throw 'Deinstalacija zahteva dnevnik instalirane Windows politike.'
+        }
+        [IO.File]::Delete((Join-Path $script:ClientState 'strict-acceptance.json'))
         $plan.phase='PolicyRemoved';Write-AtomicJson $journalPath $plan
     }
     foreach($name in @('GManagerClientShell','GManagerClientUpdate','GManagerClientMaintenanceExpiry')){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}

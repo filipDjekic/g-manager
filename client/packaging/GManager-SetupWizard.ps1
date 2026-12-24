@@ -38,9 +38,9 @@ $window.FindName('Publisher').Text='Izdavač: '+$publisher.Subject
 $script:metadata=$null;$script:verifiedUrl=$null;$script:worker=$null;$script:invocation=$null;$script:enrollmentSecret=$null;$script:informationCount=0
 . (Join-Path $PackageDirectory 'service\windows-enforcement.ps1')
 try{
-    $os=Get-GManagerWindowsCapabilities
-    Assert-GManagerWindowsCapabilities $os -Preflight
-    $progress.Text="Windows $($os.WindowsVersion), $($os.Edition), $($os.Architecture), build $($os.Build).$($os.Revision). CSP/WMI: $($os.CspAvailable). AppLocker PowerShell: $($os.PowerShellAvailable). Konačan izbor potvrđuje SYSTEM proba."
+    $os=Get-GManagerWindowsCapabilities -Basic
+    Assert-GManagerWindowsCapabilities $os -Basic
+    $progress.Text="Windows $($os.WindowsVersion), $($os.Edition), $($os.Architecture), build $($os.Build).$($os.Revision)."
 }catch{
     $result.Text=$_.Exception.Message
     $check.IsEnabled=$false

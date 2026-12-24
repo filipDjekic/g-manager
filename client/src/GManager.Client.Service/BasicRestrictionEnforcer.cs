@@ -7,10 +7,8 @@ namespace GManager.Client.Service;
 internal sealed record PlayerProcess(int Pid, long Created, int SessionId, string Sid, string Path);
 internal sealed record ProcessVerdict(string Decision, string Reason, string? GameHash = null, long Version = 0, Guid? Session = null);
 
-// During migration the existing station transaction still owns AppLocker and its verification receipt.
 internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer, IDisposable
 {
-    private readonly StrictRestrictionEnforcer? appLocker;
     private readonly ClientEnvironment environment;
     private readonly Dictionary<string, string> reviewed = new(StringComparer.OrdinalIgnoreCase);
     // The supervisor has one consumer. A delayed trust provider must not spawn an unbounded set of verifiers.
@@ -21,7 +19,6 @@ internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer, IDisposab
     {
         this.environment = environment;
         if (environment.Development) return;
-        appLocker = new(environment);
         var basic = settings.GetSection("Restrictions:Basic");
         Enforcing = basic["Mode"] == "Enforce" && bool.TryParse(basic["PhysicallyValidated"], out bool validated) && validated;
         foreach (var item in basic.GetSection("ReviewedApplications").GetChildren())
@@ -29,11 +26,22 @@ internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer, IDisposab
                 reviewed[path] = hash;
     }
 
-    public bool EnforcementVerified => appLocker?.EnforcementVerified == true;
-    public bool CheckHealth() => appLocker?.CheckHealth() ?? true;
-    public void Invalidate() => appLocker?.Invalidate();
-    public void Apply(ClientMode mode, string[] trustedPaths, CancellationToken ct) => appLocker?.Apply(mode, trustedPaths, ct);
-    public void ReleaseDesktop() => (appLocker ?? throw new InvalidOperationException("Windows enforcement unavailable.")).ReleaseDesktop();
+    public bool EnforcementVerified { get; private set; }
+    public bool CheckHealth() => true;
+    public void Invalidate() => EnforcementVerified = false;
+    public void Apply(ClientMode mode, string[] trustedPaths, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (environment.Development) return;
+        if (File.Exists(Path.Combine(environment.StateDirectory, "administrative-startup.json")))
+            WindowsPolicyWorker.Run(environment, "Apply");
+        EnforcementVerified = true;
+    }
+    public void ReleaseDesktop()
+    {
+        Invalidate();
+        WindowsPolicyWorker.Run(environment, "Desktop");
+    }
 
     internal string HandleDenial(PlayerProcess instance, ProcessVerdict initial, ClientRuntime runtime, ProcessAuditLog log)
     {
@@ -107,5 +115,9 @@ internal sealed class BasicRestrictionEnforcer : IRestrictionEnforcer, IDisposab
         return valid;
     }
 
-    public void Dispose() => pendingVerifier?.Dispose();
+    public void Dispose()
+    {
+        pendingVerifier?.Dispose();
+        pendingVerifier = null;
+    }
 }

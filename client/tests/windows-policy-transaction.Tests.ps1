@@ -134,11 +134,13 @@ try{
     function Get-GManagerWindowsCapabilities {
         $data=Capabilities
         $data.CspAvailable=$script:cspPresent;$data.PowerShellAvailable=$script:psPresent
+        $data|Add-Member -NotePropertyName Architecture -NotePropertyValue 'X64'
         return $data
     }
     function New-GManagerPolicyProvider($Selected,$StateDirectory,$Config){
         $script:selections+=@($Selected)
         $adapter=& $script:factory 'PowerShell' $StateDirectory $Config
+        $adapter|Add-Member -NotePropertyName CommandFiles -NotePropertyValue $true
         if($Selected -eq 'CSP' -and $script:cspFails){
             $adapter|Add-Member -MemberType ScriptMethod -Name Read -Force -Value {param($effective) throw 'Simuliran prekid CSP čitanja.'}
         }
@@ -227,6 +229,62 @@ try{
         Check ((Get-Content (Join-Path $case 'policy-journal.json') -Raw|ConvertFrom-Json).provider -eq $expected) 'Uninstall retains provider ownership'
         $script:startupState='početno'
     }
+
+    $basicCase=Join-Path $transactionRoot 'Client'
+    New-Item -ItemType Directory $basicCase|Out-Null
+    $basicConfig=@{Client=$config.Client;Restrictions=@{Mode='Basic'}}
+    Write-AtomicJson (Join-Path $basicCase 'client.json') $basicConfig
+    $script:cspPresent=$false;$script:psPresent=$false;$script:selections=@()
+    Invoke-GManagerPolicyTransaction Apply $basicCase -VerifyEnforcement
+    Invoke-GManagerPolicyTransaction Suspend $basicCase -VerifyEnforcement
+    Check ($script:selections.Count -eq 0 -and !(Test-Path (Join-Path $basicCase 'policy-journal.json'))) 'Basic does not require or select an AppLocker provider'
+
+    function Assert-GManagerStrictPlatform {param($Capabilities,$Config)}
+    Reject {Invoke-GManagerPolicyTransaction EnableStrict $basicCase} 'Explicit activation without a completed physical qualification is rejected'
+    Check ($script:selections.Count -eq 0 -and !(Test-Path (Join-Path $basicCase 'policy-journal.json'))) 'Missing qualification leaves the Windows stores untouched'
+    $basicConfig.Restrictions.Mode='StrictCsp'
+    Write-AtomicJson (Join-Path $basicCase 'client.json') $basicConfig
+    Reject {Invoke-GManagerPolicyTransaction Apply $basicCase -VerifyEnforcement} 'Strict config alone cannot bootstrap a CSP policy'
+    Check ($script:selections.Count -eq 0) 'Strict has no fallback provider'
+
+    $basicConfig.Restrictions.Mode='Basic'
+    Write-AtomicJson (Join-Path $basicCase 'client.json') $basicConfig
+    Write-AtomicJson (Join-Path $basicCase 'policy-journal.json') @{provider='CSP';phase='Applying';restrictionMode='StrictCsp'}
+    Reject {Invoke-GManagerPolicyTransaction Apply $basicCase -VerifyEnforcement} 'Interrupted strict enablement requires rollback before Basic resumes'
+
+    [IO.File]::Delete((Join-Path $basicCase 'policy-journal.json'))
+    $admin='S-1-5-21-1-2-3-500'
+    $basicConfig.Client.VerificationSid=$admin
+    $basicConfig.Package=@{SigningThumbprint='test-publisher'}
+    Write-AtomicJson (Join-Path $basicCase 'client.json') $basicConfig
+    $release=Join-Path $install 'release.json'
+    Write-AtomicJson $release @{version=$basicConfig.Client.Version}
+    $physical=@{id=8004;sid=$sid;recordId=101}
+    Write-AtomicJson (Join-Path $probeCase 'probe-result.json') @{
+        collection='Exe';testPassed=$true;rollback=$true;restoring=$false;restartRequired=$false;version=$basicConfig.Client.Version
+        signingThumbprint=$basicConfig.Package.SigningThumbprint;releaseSha256=(Get-FileHash $release).Hash;runId=$run.ToString()
+        evidence=@{enforced=$true;runId=$run.ToString();windows=@{edition='Core';build=19045;revision=4046}
+            beforePlayer=@{result=0};beforeAdmin=@{result=0};activeAdmin=@{result=0;sid=$admin}
+            activePlayer=@{result=42;sid=$sid;event=$physical}}
+    }
+    $script:eventPresent=$true
+    function Confirm-GManagerFinalPolicy {
+        param($Config,$Nonce,[switch]$OtherUser,[string]$RuleId)
+        if($RuleId -and $script:eventPresent){return @{id=8004;sid=$Config.Client.PlayerSid;recordId=102;ruleId=$RuleId}}
+    }
+    $script:cspPresent=$true;$script:selections=@()
+    [xml]$script:localPolicy='<AppLockerPolicy Version="1"/>'
+    Invoke-GManagerPolicyTransaction EnableStrict $basicCase
+    $receipt=Get-Content -Raw (Join-Path $basicCase 'strict-acceptance.json')|ConvertFrom-Json
+    Check ($receipt.provider -eq 'CSP' -and $receipt.probeRun -eq $run.ToString() -and $receipt.blockEvent.recordId -eq 102) 'Strict activation binds qualification and final event to the owned group'
+    Check ('PowerShell' -notin $script:selections) 'Strict activation chooses CSP only'
+    $basicConfig.Restrictions.Mode='StrictCsp'
+    Write-AtomicJson (Join-Path $basicCase 'client.json') $basicConfig
+    $script:eventPresent=$false
+    Reject {Invoke-GManagerPolicyTransaction Apply $basicCase} 'Successful CSP reads and writes cannot replace the fresh block event'
+    Check (!(Get-Content -Raw (Join-Path $basicCase 'enforcement-verification.json')|ConvertFrom-Json).verified) 'Loss of enforcement proof clears verification'
+    Invoke-GManagerPolicyTransaction Remove $basicCase
+    Check (!$script:localPolicy.DocumentElement.HasChildNodes) 'Removal succeeds even after runtime verification fails'
 }finally{
     $resolved=[IO.Path]::GetFullPath($transactionRoot)
     if(!$resolved.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase) -or (Split-Path $resolved -Leaf) -notlike 'GManager-PolicyContracts-*'){throw 'Unsafe transaction test cleanup'}

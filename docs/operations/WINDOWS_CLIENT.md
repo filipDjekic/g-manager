@@ -94,9 +94,7 @@ Za lokalni CA dodajte `-LocalCaCertificate "C:\Deploy\root-ca.cer" -ExpectedCaSh
 
 U Stations napravite/izaberite stanicu, uključite Client, dodelite postojeći profil aplikacija i generišite jednokratni INITIAL token kroz „Identitet klijenta”. Unesite token u skrivenom installer prompt-u; prenosi se kroz stdin, bez fajla ili argumenta komandne linije. Ponovna instalacija na isti server i Windows nalog zadržava postojeći DPAPI identitet. Promena servera/naloga zahteva plansku migraciju/rotaciju identiteta.
 
-Iz raspakovanog potpisanog paketa pokrenite `GManager-Setup.cmd` uz Windows administratorsku autorizaciju. Wizard prikazuje sistemske mogućnosti. Posle potvrde servera, izdavača i standardnog naloga, SYSTEM izabere provider i izvrši stvarne probe pre enrollment-a. Proverite naziv izabranog providera, rezultat i eventualni razlog prekida u prozoru instalacije.
-
-Na Windows 10 Home 19045 bez AppLocker PowerShell modula installer pokušava AppLocker CSP preko lokalnog WMI Bridge-a. Microsoft ne navodi Home u matrici tog CSP-a. Prisustvo MOF klasa samo predlaže kandidata. Ako SYSTEM ne može da kreira i pročita sopstvena pravila ili nezavisne probe ne potvrde izvršavanje, instalacija prijavljuje konkretan razlog i zaustavlja se. Na tom laptopu stvarna zaštita je **NOT VERIFIED**.
+Iz raspakovanog potpisanog paketa pokrenite `GManager-Setup.cmd` iz zasebnog lokalnog administratorskog naloga. Nova instalacija koristi Basic i prolazi kroz enrollment bez AppLocker probe. Ponovna instalacija zadržava režim postojeće stanice i vlasništvo prethodno primenjene politike.
 
 Instalacioni direktorijum je `%ProgramFiles%\GManager Client`, a zaštićeni podaci `%ProgramData%\GManager\Client`. Servis je automatski SYSTEM policy broker; igre pokreće Shell kao standardni korisnik, bez elevacije. Shell task se pokreće pri prijavi izabranog Windows naloga. Update se proverava svakih 15 minuta; recovery na boot-u i svakog minuta.
 
@@ -194,11 +192,29 @@ Izvorne izmene ne ažuriraju raniji ZIP. Novo izdanje i dalje mora napraviti rel
 
 Ne kopirati nijedan private key u dokumentaciju ili Client paket. Backend nema automatski multi-key policy keyring: Client konfiguracija pin-uje jedan public key/key ID. Promenu planirati uz kompatibilnu Client konfiguraciju i proveru na stanici; machine identity overlap nije policy-signing key overlap.
 
-Kompatibilnost se određuje pod LocalSystem nalogom uz probe pod ograničenim nalogom igrača. AppIDSvc, odgovarajući dnevnici događaja, S4U prava i podržani skup ažuriranja su potrebni za verifikaciju. [Windows acceptance postupak](WINDOWS_CLIENT_ACCEPTANCE.md) opisuje matricu, rollback i kriterijume za prijem.
-
 Profil eksplicitno navodi `LAUNCHER`, `GAME` i `HELPER` izvršne fajlove. Dozvoljeni launcher ne dozvoljava automatski child igru. Svaka putanja mora biti apsolutna, imati publisher ili SHA-256 trust uslov, opcion minimum file version, i nalaziti se u direktorijumu koji nije upisiv neprivilegovanom korisniku. Dependency group povezuje launcher, igre i helpers; Shell šalje application code, a putanje/argumente Service uzima iz verifikovanog snapshot-a.
 
-Potpisani apply-policy.ps1 i windows-enforcement.ps1 generišu pravila za Exe, Script, Msi, Dll i Appx. Player SID ima samo proverene izuzetke za izvršne fajlove i DLL zavisnosti. Održavanje trgovinskih aplikacija, MSI datoteke i interpreteri ostaju van gaming profila. CSP adapter koristi WMI Bridge i sopstvenu grupu. Alternativni provider upisuje isključivo lokalnu AppLocker politiku. Novo izdanje politike mora imati višu konfiguracionu verziju.
+### Basic i opcioni Strict CSP
+
+Basic koristi nadzor procesa, pravila potpisanog kataloga i postojeće zaključavanje, gašenje praćenih igara i odjavu naloga. Basic počinje u audit režimu. Zatvaranje pregledanih procesa ostaje iza postojećeg fizičkog prihvata za Basic. Dijagnostika razlikuje `BASIC_AUDIT`, `BASIC_ENFORCE` i potvrđenu AppLocker zaštitu. Postojeća instalacija sa aktivnim AppLocker dnevnikom zadržava raniji provider do administratorskog prelaska na Basic.
+
+Strict nadograđuje Basic pravilima za EXE, DLL, Script, MSI i StoreApps u sopstvenoj CSP grupi. Potreban je samostalan Windows 10 klijent od build-a 14393 ili Windows 11, nativni Windows PowerShell 5.1, standardni lokalni igrač, aktivan odvojen lokalni recovery administrator, AppIDSvc, WMI, Task Scheduler i Event Log. LocalSystem proverava prisustvo potrebnih CIM klasa i svojstava, AppLocker dnevnike i sukobe sa postojećom politikom. Windows Home CSP podrška ostaje nepotvrđena dok konkretna konfiguracija ne prođe fizičku probu. [Microsoft AppLocker CSP](https://learn.microsoft.com/windows/client-management/mdm/applocker-csp)
+
+#### Fizička proba i uključivanje
+
+1. Na namenskoj fizičkoj stanici bez instaliranog G-Manager servisa, iz potpisanog raspakovanog paketa pokrenite izolovanu probu sa `-Collection EXE`. Prijavite standardnog igrača i odvojenog lokalnog administratora. Koristite iste naloge i isti paket za kasniju instalaciju. Za postojeći klijent prvo koristite podržanu deinstalaciju bez `-PurgeData` da biste zadržali identitet stanice. [Windows acceptance postupak](WINDOWS_CLIENT_ACCEPTANCE.md)
+
+   ```powershell
+   .\Test-CspCompatibility.ps1 -Collection EXE -PlayerAccount 'Igrac' -SigningThumbprint '<otisak izdavača>'
+   ```
+
+2. Proba prvo proverava izvršavanje bezazlene kopije `whoami.exe` pod oba naloga. Privremena CSP grupa mora zatim blokirati samo tu kopiju za SID igrača. Uspeh zahteva događaj AppLocker 8004 za isti SID, cilj i ID pravila, uspešno izvršavanje pod administratorom i vraćanje pristupa pod oba naloga posle uklanjanja grupe. Proverite `testPassed=true` i `rollback=true` u lokalnom `%ProgramData%\GManager\CspProbe\probe-result.json`. Ako se proba prekine, koristite potpisanu skriptu sa `-Rollback -SigningThumbprint '<otisak izdavača>'`.
+3. Instalirajte Basic iz istog paketa. U planiranom prekidu rada, sa stanice bez aktivne plaćene sesije, iz istog lokalnog recovery naloga pokrenite `gmanagerctl.cmd strict enable`. Komanda odjavljuje igrača i proverava lokalni izveštaj, izdanje i build Windows-a, SID-ove, potpisnika i SHA-256 manifesta. SYSTEM zatim proverava svih pet produkcionih kolekcija, uključujući dozvoljeni pristup administratora. Režim se upisuje tek posle potvrđenog ishoda.
+4. Posle uključivanja proverite `gmanagerctl.cmd diagnostics`, `strict-acceptance.json` i `enforcement-verification.json`. Na svakom prelazu servis proverava CSP kolekcije čitanjem i traži svež događaj 8004 za finalno pravilo igrača. CSP adapter upisuje samo kolekcije čiji se sadržaj promenio. Promena gaming sesije tipično menja samo EXE izuzetke. PowerShell `Get-AppLockerPolicy -Effective` koristi se za raniji GPO provider, dok se CSP verifikuje preko WMI stanja i stvarnog izvršavanja. [AppLocker događaji](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/applocker/using-event-viewer-with-applocker) i [ograničenja PowerShell komande](https://learn.microsoft.com/en-us/powershell/module/applocker/get-applockerpolicy)
+
+#### Povratak na Basic
+
+Iz zasebne lokalne Windows administratorske sesije, u planiranom prekidu rada, pokrenite `gmanagerctl.cmd strict disable`. Ova komanda radi i iz potpisanog `%ProgramData%\GManager\Client\recovery\gmanagerctl.ps1` ako servis ne može da se podigne. Komanda zaustavlja servis, odjavljuje igrača, usklađuje nedovršene WMI operacije i potvrđuje uklanjanje G-Manager pravila pre upisa Basic konfiguracije. Ako prijavi potreban restart radi vraćanja AppIDSvc, restartujte Windows i proverite svež `health.json`. Kod konflikta zadržite dnevnike, rešite konflikt iz recovery naloga i ponovite istu komandu. Posle promene Windows build-a ili revizije obavite novu kvalifikaciju pre ponovnog uključivanja Strict režima.
 
 ## Prekidi i oporavak
 

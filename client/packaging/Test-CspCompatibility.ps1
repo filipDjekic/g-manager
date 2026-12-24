@@ -82,7 +82,7 @@ if($DiagnosticReport){
     return
 }
 function New-ProbeResult {
-    [ordered]@{runId=[guid]::NewGuid().ToString();startedAt=[DateTimeOffset]::UtcNow.ToString('o');version=$null
+    [ordered]@{runId=[guid]::NewGuid().ToString();startedAt=[DateTimeOffset]::UtcNow.ToString('o');version=$null;releaseSha256=$null
         testPassed=$false;collection=$(if($Collection){@{EXE='Exe';DLL='Dll';Script='Script';MSI='Msi';StoreApps='Appx'}[$Collection]});signingThumbprint=$pin
         classes=$null;policyApplied=$false;applyRequested=$false;restoring=$false;verified=$false;evidence=$null;removed=$false;rollback=$false
         diagnostic=$null;coordinatorDiagnostic=$null;rollbackDiagnostic=$null;phase='Preparing';restartRequired=$null;reason=$null;rollbackReason=$null}
@@ -287,6 +287,7 @@ try{
         [void](Assert-Package $staging $subject $pin)
         if((Get-FileHash -LiteralPath (Join-Path $staging 'release.json')).Hash -ne $digest){throw 'Sačuvani probni paket ne odgovara izabranom manifestu.'}
         $result.version=$manifest.version
+        $result.releaseSha256=$digest
         Write-AtomicJson $report $result
         $probeConfig=@{Client=@{Mode='Production';Version=$manifest.version;InstallRoot=$staging;PlayerSid=$user.SID.Value;VerificationSid=$identity.User.Value}}
         Write-AtomicJson (Join-Path $script:ClientState 'client.json') $probeConfig

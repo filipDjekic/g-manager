@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('status','manage','exit','maintenance','update','repair','restart','uninstall','diagnostics','watchdog','station-shell')][string]$Command='status',
+    [ValidateSet('status','manage','exit','maintenance','update','repair','restart','uninstall','diagnostics','watchdog','station-shell','strict')][string]$Command='status',
     [ValidateSet('enable','disable')][string]$Action,
     [ValidateRange(1,60)][int]$Minutes=15,
     [switch]$Recovery,
@@ -76,6 +76,71 @@ try {
         }
         $config=Read-ClientConfig
         if($config.Client.Mode -ne 'Production'){throw 'Produkcioni CLI odbija development konfiguraciju.'}
+        if($Command -eq 'strict'){
+            if(!$Action){throw 'Navedite strict enable ili strict disable.'}
+            $actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $maintenanceSid=if($config.Client.PSObject.Properties['MaintenanceSid']){$config.Client.MaintenanceSid}
+            if($actor -in @('S-1-5-18',$config.Client.PlayerSid,$maintenanceSid)){
+                throw 'Pokrenite strict komandu iz zasebnog lokalnog administratorskog naloga.'
+            }
+            if($Action -eq 'enable'){
+                $module=Join-Path $script:ClientRoot 'service\windows-enforcement.ps1'
+                Assert-Signature $module $config.Package.SigningSubject $config.Package.SigningThumbprint
+                . $module
+                if((Get-GManagerRestrictionMode $config) -ne 'Basic' -or $actor -ne $config.Client.VerificationSid){
+                    throw 'Uključivanje zahteva Basic režim i isti lokalni recovery nalog koji je potvrdio izolovanu probu.'
+                }
+                if(Get-Maintenance){throw 'Završite održavanje pre uključivanja Strict CSP režima.'}
+                $journalPath=Join-Path $script:ClientState 'policy-journal.json'
+                if((Test-Path -LiteralPath $journalPath) -and
+                    (Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8|ConvertFrom-Json).phase -ne 'Removed'){
+                    throw 'Prvo završite rollback prethodne Windows politike komandom strict disable.'
+                }
+                # Validate the independent report before disturbing the running Basic installation.
+                $null=Get-GManagerStrictQualification $script:ClientState (Get-GManagerWindowsCapabilities -Basic) $config
+            }
+            Stop-ClientService -Force
+            Stop-PlayerSessions $config.Client.PlayerSid
+            Suspend-LocalSession
+            Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
+            $acceptance=Join-Path $script:ClientState 'strict-acceptance.json'
+            $failure=$null
+            if(!$config.PSObject.Properties['Restrictions'] -or !$config.Restrictions){
+                $config|Add-Member -NotePropertyName Restrictions -NotePropertyValue ([pscustomobject]@{}) -Force
+            }
+            if($Action -eq 'enable'){
+                try{
+                    [IO.File]::Delete($acceptance)
+                    Invoke-Policy 'EnableStrict'
+                    if(!(Test-Path -LiteralPath $acceptance)){throw 'Nedostaje završna Strict CSP potvrda.'}
+                    $config.Restrictions.Mode='StrictCsp'
+                    Write-AtomicJson (Join-Path $script:ClientState 'client.json') $config
+                    Start-ClientService
+                    Assert-Healthy
+                    Write-Operation 'STRICT_CSP_ENABLED' 'VERIFIED'
+                    return
+                }catch{
+                    $failure=$_
+                    Write-Warning "Strict CSP nije uključen. Započet je rollback. $($failure.Exception.Message)"
+                    Stop-ClientService -Force
+                }
+            }
+            Invoke-Policy 'Remove'
+            [IO.File]::Delete($acceptance)
+            $config.Restrictions|Add-Member -NotePropertyName Mode -NotePropertyValue 'Basic' -Force
+            Write-AtomicJson (Join-Path $script:ClientState 'client.json') $config
+            Invoke-Policy 'Apply'
+            Start-ClientService
+            Assert-Healthy
+            Write-Operation 'STRICT_CSP_DISABLED' 'BASIC'
+            $journalPath=Join-Path $script:ClientState 'policy-journal.json'
+            if((Test-Path -LiteralPath $journalPath) -and
+                (Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8|ConvertFrom-Json).serviceRestoreNeedsReboot){
+                Write-Warning 'Za završetak vraćanja AppIDSvc stanja potreban je restart Windows-a.'
+            }
+            if($failure){throw $failure}
+            return
+        }
         if($Command -eq 'station-shell'){
             if(!$Action){throw 'Specify station-shell enable or station-shell disable.'}
             . (Join-Path $PSScriptRoot 'station-shell.ps1')

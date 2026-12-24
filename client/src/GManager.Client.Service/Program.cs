@@ -94,7 +94,7 @@ if (args.Contains("--development-public-key", StringComparer.OrdinalIgnoreCase))
 var environment = ClientEnvironment.Load(args, out var settings);
 if (args is ["--restore-administrative-desktop"])
 {
-    var policy = new StationPolicyEnforcer(settings, new ProtectedIdentityStore(environment), environment);
+    using var policy = new StationPolicyEnforcer(settings, new ProtectedIdentityStore(environment), environment);
     try
     {
         policy.ReapplyLocked();
@@ -117,8 +117,10 @@ builder.Configuration.AddConfiguration(settings);
 builder.Services.AddSingleton(environment);
 builder.Services.AddWindowsService(options => options.ServiceName = "GManagerClient");
 builder.Services.AddSingleton<ProtectedIdentityStore>();
-builder.Services.AddSingleton<IRestrictionEnforcer>(_ => IRestrictionEnforcer.Create(environment, settings));
-builder.Services.AddSingleton<StationPolicyEnforcer>();
+builder.Services.AddSingleton<StationPolicyEnforcer>(services => new StationPolicyEnforcer(
+    services.GetRequiredService<IConfiguration>(),
+    services.GetRequiredService<ProtectedIdentityStore>(),
+    environment));
 builder.Services.AddSingleton<SessionLeaseVerifier>();
 builder.Services.AddSingleton<OperationalEventWriter>();
 builder.Services.AddSingleton<IMachineProtocolDiagnostics>(services => services.GetRequiredService<OperationalEventWriter>());

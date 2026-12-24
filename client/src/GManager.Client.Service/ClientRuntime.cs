@@ -270,7 +270,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
             shell = new { pid=observedShell.Pid, windowsSession=observedWindowsSession, lastReport=lastShellReport, custom=stationShellReported, customEntry=customShellEntry,
                 alive=shellAlive, responsive=shellAlive && DateTimeOffset.UtcNow-lastShellReport < ShellContactLimit,
                 hook=reportedHook, callbackAgeAtReportSeconds=hookCallbackAge },
-            development=environment.Development, enforcementVerified=policy.EnforcementVerified, errorCode=ErrorCode, serverConnected=ServerConnected,
+            development=environment.Development, enforcementVerified=policy.EnforcementVerified, appLockerVerified=policy.AppLockerVerified, errorCode=ErrorCode, serverConnected=ServerConnected,
             apiFailure=environment.Development?DevelopmentFailure:null,
             stationId=environment.Development?Identity?.StationId:null, clientMode=environment.Development?"DEVELOPMENT":"PRODUCTION",
             deadline=recovery?.Lease.GraceEndsAt
@@ -790,10 +790,10 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
                     missing.AddRange(items.EnumerateArray().Select(x => x.GetString() ?? ""));
             if (root.TryGetProperty("ApplicationIdentityAvailable", out var appId) && appId.ValueKind == JsonValueKind.False)
                 missing.Add("AppIDSvc");
-            bool verified = !maintenance && !DesktopTransition && !administrativeRecoveryRequired && policy.EnforcementVerified
+            bool verified = !maintenance && !DesktopTransition && !administrativeRecoveryRequired && policy.AppLockerVerified
                 && root.TryGetProperty("EnforcementVerified", out var proof) && proof.ValueKind == JsonValueKind.True;
             var reason = string.Join(", ", missing);
-            if (!verified && !desktopOpen && reason.Length == 0)
+            if (policy.AppLockerConfigured && !verified && !desktopOpen && reason.Length == 0)
             {
                 var path = Path.Combine(environment.StateDirectory, "enforcement-verification.json");
                 if (File.Exists(path))
@@ -804,7 +804,8 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
             }
             return new(Field("WindowsVersion") ?? os.ToString(), Field("Edition"), architecture, os.Build,
                 root.TryGetProperty("Revision", out var revision) && revision.TryGetInt32(out int n) ? n : null,
-                Field("SelectedProvider"), desktopOpen ? "DESKTOP" : verified ? "VERIFIED" : "UNVERIFIED",
+                policy.AppLockerConfigured ? Field("SelectedProvider") : "Basic",
+                desktopOpen ? "DESKTOP" : !policy.AppLockerConfigured ? (policy.Basic?.Enforcing == true ? "BASIC_ENFORCE" : "BASIC_AUDIT") : verified ? "VERIFIED" : "UNVERIFIED",
                 administrativeRecoveryRequired ? "REQUIRED" : Field("RecoveryStatus") ?? "UNVERIFIED",
                 reason.Length == 0 ? ErrorCode : reason[..Math.Min(500, reason.Length)]);
         }
