@@ -154,6 +154,83 @@ class GamingSessionIntegrationTest {
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     com.game_manager.gm.machine.DevelopmentStations developmentStations;
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true, false", "false, true", "true, true"})
+    void administrativeLockRecoveryResumesProductionSynchronization(boolean expired, boolean offline) throws Exception {
+        User owner = user(Role.OWNER), recipient = user(Role.ADMIN);
+        UUID stationId = station().resource().getId(), runtime = UUID.randomUUID(), accessId = UUID.randomUUID();
+        String oldMachine = prepareAdministrativeStation(stationId, owner, runtime);
+        String ownerToken = login(owner);
+        assign(recipient, stationId);
+        String accessPath = "/api/v1/stations/" + stationId + "/administrative-access";
+        mvc.perform(post(accessPath).header("Authorization", bearer(ownerToken)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("requestId", accessId, "administratorId", recipient.getId(),
+                        "minutes", 15, "reason", "Lock recovery")))).andExpect(status().isOk());
+        mvc.perform(delete(accessPath + "/" + accessId).header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isNoContent());
+        jdbc.update("UPDATE station_heartbeats SET client_version='0.1.0-dev',installation_status='DEVELOPMENT' WHERE station_id=?",
+                stationId.toString());
+
+        String machine = machineToken(stationId, owner.getId(), 2);
+        var lock = administrativeLease(machine, runtime, null);
+        String leaseId = lock.path("leaseId").asText();
+        long sequence = lock.path("administrativeAccess").path("lockSequence").asLong();
+        assertThat(lock.path("directive").asText()).isEqualTo("LOCK");
+        assertThat(lock.path("administrativeAccess").path("systemOperations").asBoolean()).isFalse();
+        assertThat(administrativeLease(machine, runtime, null).path("leaseId").asText()).isEqualTo(leaseId);
+        mvc.perform(post("/api/v1/machine/commands/{sequence}/ack", sequence).header("Authorization", bearer(machine)))
+                .andExpect(status().isOk());
+        String previous = offline ? "OFFLINE" : "LOCK_PENDING";
+        jdbc.update("UPDATE station_client_enforcement SET enforcement_status=?,last_lease_expires_at=? WHERE station_id=?",
+                previous, Timestamp.from(Instant.now().plusSeconds(expired ? -1 : 60)), stationId.toString());
+
+        String ack = json.writeValueAsString(Map.of("accessId", accessId, "leaseId", leaseId, "commandSequence", sequence));
+        String ackPath = "/api/v1/machine/administrative-access/lock-ack";
+        for (String wrongMachine : List.of(oldMachine, machineToken(station().resource().getId(), owner.getId())))
+            mvc.perform(post(ackPath).header("Authorization", bearer(wrongMachine)).contentType(MediaType.APPLICATION_JSON)
+                    .content(ack)).andExpect(status().isForbidden());
+        mvc.perform(post(ackPath).header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("accessId", accessId, "leaseId", leaseId, "commandSequence", sequence - 1))))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(ackPath).header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("accessId", accessId, "leaseId", UUID.randomUUID(), "commandSequence", sequence))))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT status FROM station_administrative_access WHERE id=?", String.class, accessId.toString()))
+                .isEqualTo("LOCKING");
+        assertThat(jdbc.queryForObject("SELECT enforcement_status FROM station_client_enforcement WHERE station_id=?",
+                String.class, stationId.toString())).isEqualTo(previous);
+
+        mvc.perform(post(ackPath).header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(ack)).andExpect(status().isNoContent());
+        var heartbeat = Map.of("clientVersion", "2.0.0", "status", "LOCKED", "lastCommandSequence", sequence,
+                "enforcementStatus", "LOCKED", "installationStatus", "INSTALLED", "administrativeRuntimeId", runtime,
+                "leaseId", leaseId, "configurationVersion", lock.path("configurationVersion").asLong());
+        mvc.perform(post("/api/v1/machine/heartbeat").header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(heartbeat))).andExpect(status().isNoContent());
+        var normalLease = administrativeLease(machine, runtime, null);
+        assertThat(normalLease.path("administrativeAccess").isNull()).isTrue();
+        assertThat(normalLease.path("directive").asText()).isEqualTo("LOCK");
+        assertThat(normalLease.path("leaseId").asText()).isNotEqualTo(leaseId);
+        mvc.perform(post(ackPath).header("Authorization", bearer(machine)).contentType(MediaType.APPLICATION_JSON)
+                .content(ack)).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("SELECT status FROM station_administrative_access WHERE id=?", String.class, accessId.toString()))
+                .isEqualTo("ENDED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE resource_id=? AND action='ADMIN_ACCESS_ENDED'",
+                Integer.class, stationId.toString())).isEqualTo(1);
+        var audit = jdbc.queryForMap("SELECT previous_status,resulting_status,command_sequence,details FROM station_reconciliation_audit "
+                + "WHERE station_id=? AND action='LOCK_ACK'", stationId.toString());
+        assertThat(audit).containsEntry("previous_status", previous).containsEntry("resulting_status", "LOCKED")
+                .containsEntry("command_sequence", sequence);
+        assertThat(audit.get("details").toString().contains("expired lock lease")).isEqualTo(expired);
+
+        assertThat(jdbc.queryForObject("SELECT client_version FROM station_heartbeats WHERE station_id=?", String.class, stationId.toString()))
+                .isEqualTo("2.0.0");
+        assertThat(jdbc.queryForObject("SELECT enforcement_status FROM station_client_enforcement WHERE station_id=?",
+                String.class, stationId.toString())).isEqualTo("LOCKED");
+        mvc.perform(get("/api/v1/machine/commands").param("afterSequence", Long.toString(sequence))
+                .header("Authorization", bearer(machine))).andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
     @Test void administrativeSimulationEndsWithoutPhysicalLockAndPersistsWindowsStatus() throws Exception {
         User owner = user(Role.OWNER), recipient = user(Role.ADMIN);
         UUID stationId = station().resource().getId(), runtime = UUID.randomUUID(), accessId = UUID.randomUUID();
@@ -366,15 +443,19 @@ class GamingSessionIntegrationTest {
     }
 
     private String machineToken(UUID stationId, UUID enrollerId) {
+        return machineToken(stationId, enrollerId, 1);
+    }
+
+    private String machineToken(UUID stationId, UUID enrollerId, long keyVersion) {
         StationMachineIdentity identity = new StationMachineIdentity();
         identity.setStationId(stationId);
         identity.setPublicKeyBase64("unused-by-token-filter");
         identity.setPublicKeyFingerprint(UUID.randomUUID().toString());
-        identity.setKeyVersion(1L);
+        identity.setKeyVersion(keyVersion);
         identity.setStatus(MachineIdentityStatus.ACTIVE);
         identity.setEnrolledAt(Instant.now());
         identity.setEnrolledBy(enrollerId);
-        return jwt.issueMachine(machineIdentities.saveAndFlush(identity).getId(), stationId, 1).value();
+        return jwt.issueMachine(machineIdentities.saveAndFlush(identity).getId(), stationId, keyVersion).value();
     }
 
     private void expectUnclaimedCount(String path, String token, int count) throws Exception {

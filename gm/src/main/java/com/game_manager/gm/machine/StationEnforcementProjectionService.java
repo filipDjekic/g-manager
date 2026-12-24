@@ -33,16 +33,20 @@ package com.game_manager.gm.machine;import com.game_manager.gm.common.error.Appl
  @Transactional(propagation=Propagation.MANDATORY)
  public void administrativeLockAck(MachinePrincipal machine, UUID leaseId, long sequence) {
   StationClientEnforcement state = state(machine.stationId());
-  if (!leaseId.equals(state.getLastLeaseId()) || state.getLastLeaseExpiresAt()==null || !state.getLastLeaseExpiresAt().isAfter(clock.instant())
+  if (!leaseId.equals(state.getLastLeaseId()) || state.getLastLeaseExpiresAt()==null
       || sequence>state.getLastCommandSequence() || !machine.identityId().equals(state.getIdentityId()))
-   throw new ApplicationException(HttpStatus.CONFLICT,"Potvrda zaključavanja ne odgovara važećoj dozvoli stanice.");
+   throw new ApplicationException(HttpStatus.CONFLICT,"Potvrda zaključavanja ne odgovara dozvoli za zaključavanje stanice.");
   StationEnforcementStatus previous = state.getEnforcementStatus();
+  Instant now = clock.instant();
+  // The bound lease identifies a close-only acknowledgement even after its deadline.
+  boolean expired = !state.getLastLeaseExpiresAt().isAfter(now);
   state.setEnforcementStatus(StationEnforcementStatus.LOCKED);
-  state.setLastLockAckAt(clock.instant());
-  state.setClientReportedAt(clock.instant());
+  state.setLastLockAckAt(now);
+  state.setClientReportedAt(now);
   state.setReason("Windows Service je potvrdio kraj administratorskog pristupa");
   states.save(state);
-  audit(state, null, null, "LOCK_ACK", previous, sequence, state.getReason());
+  audit(state, null, null, "LOCK_ACK", previous, sequence,
+      state.getReason() + (expired ? " (expired lock lease)" : ""));
  }
  @Transactional(readOnly=true)public boolean safeForNewSession(UUID stationId){return states.findById(stationId).map(value->value.getEnforcementStatus()==StationEnforcementStatus.LOCKED || development.enabled(stationId) && value.getEnforcementStatus()==StationEnforcementStatus.DEV_READY && value.getLastLeaseExpiresAt()!=null && value.getLastLeaseExpiresAt().isAfter(clock.instant()) && sessions.findByResourceIdAndStatus(stationId,GamingSessionStatus.ACTIVE).isEmpty()).orElse(false);}
 

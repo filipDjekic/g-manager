@@ -14,7 +14,9 @@ package com.game_manager.gm.machine;import static com.game_manager.gm.machine.dt
   boolean active=session!=null && session.getBillingMode()==GamingBillingMode.TIME_BALANCE && session.getStatus()==GamingSessionStatus.ACTIVE && session.getMoveTargetId()==null && session.getEndsAt().isAfter(now);
   boolean timed=active && session.getBillingMode()==GamingBillingMode.TIME_BALANCE;
   UUID leaseId=UUID.randomUUID();
-  var administrativeAccess = runtimeId==null ? null : administrative.lease(machine,runtimeId,administrativeAccessId,leaseId);
+  var administrativeLease = runtimeId==null ? null : administrative.lease(machine,runtimeId,administrativeAccessId,leaseId);
+  var administrativeAccess = administrativeLease==null ? null : administrativeLease.access();
+  if(administrativeLease!=null)leaseId=administrativeLease.leaseId();
   long cursor=commands.currentCursor(machine.stationId().toString());
   Instant expires=now.plus(duration);
   if(active && session.getEndsAt().isBefore(expires))expires=session.getEndsAt();

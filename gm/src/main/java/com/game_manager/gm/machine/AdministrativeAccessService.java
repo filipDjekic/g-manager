@@ -92,6 +92,7 @@ public class AdministrativeAccessService {
     public record Lease(UUID accessId, Status status, String administratorName, String stationName, String reason,
             Instant expiresAt, Instant loggedInAt, UUID runtimeId, UUID identityId, boolean systemOperations,
             Long lockSequence, String availableVersion) {}
+    record IssuedLease(UUID leaseId, Lease access) {}
 
     @Transactional(readOnly = true)
     public Panel panel(UUID stationId) {
@@ -176,7 +177,7 @@ public class AdministrativeAccessService {
         audit(actor(recipient), entry, "ADMIN_ACCESS_LOGIN", null);
     }
 
-    public Lease lease(MachinePrincipal machine, UUID runtimeId, UUID activeAccessId, UUID leaseId) {
+    IssuedLease lease(MachinePrincipal machine, UUID runtimeId, UUID activeAccessId, UUID leaseId) {
         if (runtimeId == null || !store.occupied(machine.stationId())) return null;
         var station = resources.lockResource(machine.stationId());
         Access entry = store.current(machine.stationId());
@@ -191,12 +192,19 @@ public class AdministrativeAccessService {
         }
         if (entry.status() == ACTIVE) jdbc.update("UPDATE station_administrative_access SET lease_until=? WHERE id=?",
                 timestamp(deadline(entry.expiresAt(), now)), id(entry.id()));
-        if (entry.status() == LOCKING) jdbc.update("UPDATE station_administrative_access SET lock_lease_id=?,identity_id=? WHERE id=?",
-                id(leaseId), id(machine.identityId()), id(entry.id()));
-        return new Lease(entry.id(), entry.status(), entry.status() == ACTIVE ? entry.administratorName() : null,
+        if (entry.status() == LOCKING) {
+            // Refreshing a lock-only lease must leave an in-flight confirmation valid for this identity.
+            if (entry.lockLeaseId() != null && machine.identityId().equals(entry.identityId())) {
+                leaseId = entry.lockLeaseId();
+            } else {
+                jdbc.update("UPDATE station_administrative_access SET lock_lease_id=?,identity_id=? WHERE id=?",
+                        id(leaseId), id(machine.identityId()), id(entry.id()));
+            }
+        }
+        return new IssuedLease(leaseId, new Lease(entry.id(), entry.status(), entry.status() == ACTIVE ? entry.administratorName() : null,
                 station.getName(), entry.status() == ACTIVE ? entry.reason() : null, entry.expiresAt(), entry.loggedInAt(),
                 runtimeId, machine.identityId(), entry.status() == ACTIVE && RolePermissions.has(recipient.getRole(), Permission.STATION_ADMIN_SYSTEM),
-                entry.lockSequence(), "RELEASED".equals(releaseStatus) ? availableVersion : null);
+                entry.lockSequence(), "RELEASED".equals(releaseStatus) ? availableVersion : null));
     }
 
     public boolean operate(Operation request) {
