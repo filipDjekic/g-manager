@@ -2,11 +2,12 @@
     [ValidateSet('win-x64','win-arm64','win-x86')][string]$Runtime='win-x64',
     [Parameter(Mandatory=$true)][string]$CertificateThumbprint,
     [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string]$Version,
-    [string]$TimestampServer='http://timestamp.digicert.com'
+    [string]$TimestampServer='http://timestamp.digicert.com',
+    [string]$OutputDirectory=(Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts')
 )
 $ErrorActionPreference='Stop'
 $client=Split-Path $PSScriptRoot -Parent
-$artifacts=Join-Path $client 'artifacts'
+$artifacts=[IO.Path]::GetFullPath($OutputDirectory)
 $stage=Join-Path $artifacts ('release-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force|Out-Null
 try{

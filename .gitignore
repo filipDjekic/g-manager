@@ -41,3 +41,18 @@ client/artifacts/audit/
 
 # Uploaded runtime files
 /data/uploads/
+
+
+# G-Manager generated deployment files
+/client-deploy/
+/client/artifacts/
+/artifacts/
+
+# Local HTTPS certificates and signing metadata
+/caddy-root.crt
+/caddy-root.cer
+/publisher.cer
+/policy-public.txt
+
+# Local setup temporary files
+*.staging/

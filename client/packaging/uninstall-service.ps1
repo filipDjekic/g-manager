@@ -57,6 +57,7 @@ try{
     Remove-ClientTree (Join-Path $script:ClientState 'repair-source')
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'maintenance.json')){Remove-Item -LiteralPath (Join-Path $script:ClientState 'maintenance.json') -Force}
     Remove-OwnedCa
+    Remove-OwnedSetupHosts
     if($PurgeData){
         # Only our recorded files are removed. Audit and policy ownership journal remain for review/recovery.
         foreach($name in @('identity.dpapi','snapshot.dpapi','snapshot.dpapi.tmp','snapshot.json','station-policy.json','client.json','health.json','allowed-paths.json','trusted-applications.json','dll-paths.json','windows-capabilities.json','enforcement-verification.json','deployment.json','update-status.json')){

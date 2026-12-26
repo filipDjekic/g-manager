@@ -77,6 +77,134 @@ function Get-HttpsFile([string]$Url,[string]$Output) {
     [void](Assert-Https $Url)
     Invoke-WebRequest -Uri $Url -OutFile $Output -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 120
 }
+function Assert-SetupOrigin([string]$Url) {
+    $uri=Assert-Https $Url
+    if($uri.AbsolutePath -ne '/' -or $uri.Query){throw 'Unesite samo HTTPS adresu servera, bez putanje ili parametara.'}
+    return $uri
+}
+function Get-SetupServer([uri]$Origin,[string]$Subject,[string]$Thumbprint) {
+    $data=Get-HttpsJson ([uri]::new($Origin,'api/v1/stations/client-package').AbsoluteUri)
+    if($data.status -ne 'RELEASED' -or $data.signingSubject -cne $Subject -or $data.signingThumbprint -ine $Thumbprint -or
+        $data.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or $data.version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$'){
+        throw 'Server nema objavljeno produkciono izdanje očekivanog izdavača.'
+    }
+    $key=[Convert]::FromBase64String($data.policySigningPublicKey)
+    if(!$data.policySigningKeyId -or $key.Length -ne 44 -or [BitConverter]::ToString($key,0,12).Replace('-','') -ne '302A300506032B6570032100'){
+        throw 'Server nema ispravan javni Ed25519 policy ključ.'
+    }
+    return $data
+}
+function Get-LocalCaCertificate([string]$Path,[string]$ExpectedSha256) {
+    $pin=$ExpectedSha256.Replace(':','').Trim()
+    if($pin -notmatch '^[a-fA-F0-9]{64}$'){throw 'Unesite SHA-256 fingerprint CA dobijen pouzdanim kanalom.'}
+    $bytes=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path).Path)
+    if($bytes.Length -gt 64KB -or [Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne 'Cert'){
+        throw 'Izaberite jedan javni root CA sertifikat (.cer ili .crt).'
+    }
+    $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+    try{
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{$actual=[BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-','')}finally{$sha.Dispose()}
+        if($actual -ine $pin){throw 'SHA-256 fingerprint lokalnog CA sertifikata se ne podudara.'}
+        $now=Get-Date
+        $constraints=$certificate.Extensions['2.5.29.19']
+        $usage=$certificate.Extensions['2.5.29.15']
+        if(!$constraints -or !$constraints.CertificateAuthority -or $certificate.HasPrivateKey -or
+            [Convert]::ToBase64String($certificate.SubjectName.RawData) -cne [Convert]::ToBase64String($certificate.IssuerName.RawData) -or
+            $certificate.NotBefore -gt $now -or $certificate.NotAfter -le $now -or
+            ($usage -and !($usage.KeyUsages -band [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyCertSign))){
+            throw 'Datoteka nije važeći root CA sertifikat.'
+        }
+        return @{Certificate=$certificate;Sha256=$actual}
+    }catch{$certificate.Dispose();throw}
+}
+function Test-SetupTcp([string]$Address,[int]$Port) {
+    $tcp=[Net.Sockets.TcpClient]::new()
+    try{
+        $connect=$tcp.ConnectAsync($Address,$Port)
+        return $connect.Wait(4000) -and $tcp.Connected
+    }catch{return $false}finally{$tcp.Dispose()}
+}
+function Read-SetupHosts([string]$Path) {
+    Assert-NoReparse $Path
+    $bytes=[IO.File]::ReadAllBytes($Path)
+    $encoding=[Text.Encoding]::GetEncoding(28591)
+    $text=$encoding.GetString($bytes)
+    if($text.Contains([char]0)){throw 'Windows hosts koristi nepodržano kodiranje. Proverite datoteku ručno.'}
+    return $text
+}
+function Get-SetupHostsPath { Join-Path $env:WINDIR 'System32\drivers\etc\hosts' }
+function Get-SetupHostEntries([string]$Text,[string]$HostName) {
+    $body=$Text -replace '^\xEF\xBB\xBF',''
+    foreach($line in ($body -split '\r?\n')){
+        $fields=($line -split '#',2)[0].Trim() -split '\s+'
+        if($fields.Count -gt 1 -and $HostName -in $fields[1..($fields.Count-1)]){$fields[0]}
+    }
+}
+function Resolve-SetupAddresses([string]$Name) {
+    try{[Net.Dns]::GetHostAddresses($Name) | ForEach-Object IPAddressToString}
+    catch [Net.Sockets.SocketException] {
+        if($_.Exception.GetBaseException().SocketErrorCode -notin @('HostNotFound','NoData')){throw}
+    }
+}
+function Get-SetupNetworkPlan([uri]$Origin,[string]$LanIPv4,[switch]$AllowHostsFallback) {
+    $addresses=@(Resolve-SetupAddresses $Origin.DnsSafeHost)
+    if($LanIPv4 -and @($addresses | Where-Object {$_ -ne $LanIPv4}).Count){
+        throw 'DNS ili hosts pokazuje na drugu adresu. Administrator prvo mora da razreši sukob.'
+    }
+    $addHosts=!$addresses.Count -and $AllowHostsFallback -and $Origin.DnsSafeHost -eq 'gmanager.test' -and $Origin.Port -eq 8443
+    if($addHosts){
+        if($LanIPv4 -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or [ipaddress]::Parse($LanIPv4).ToString() -ne $LanIPv4 -or $LanIPv4 -match '^(0\.|127\.|169\.254\.|22[4-9]\.|23\d\.|2[4-9]\d\.)'){
+            throw 'Pripremljena LAN IPv4 adresa nije ispravna.'
+        }
+        $hostsPath=Get-SetupHostsPath
+        if(@(Get-SetupHostEntries (Read-SetupHosts $hostsPath) $Origin.DnsSafeHost).Count){throw 'Zatečen je postojeći hosts zapis. Proverite ga ručno.'}
+    }elseif(!$addresses.Count){throw 'DNS ime servera nije dostupno.'}
+    $target=if($addHosts){$LanIPv4}else{$Origin.DnsSafeHost}
+    if(!(Test-SetupTcp $target $Origin.Port)){throw 'TCP veza nije dostupna. Proverite LAN, Docker mapiranje porta i Windows Firewall.'}
+    return @{AddHosts=$addHosts;Target=$target}
+}
+function Set-SetupHostsText([string]$Path,[string]$Before,[string]$After) {
+    if((Read-SetupHosts $Path) -cne $Before){throw 'Windows hosts je izmenjen tokom provere. Pokušajte ponovo.'}
+    $pending=$Path+'.'+[guid]::NewGuid().ToString('N')+'.gmanager'
+    try{
+        [IO.File]::WriteAllBytes($pending,[Text.Encoding]::GetEncoding(28591).GetBytes($After))
+        [IO.File]::Replace($pending,$Path,[System.Management.Automation.Language.NullString]::Value)
+    }finally{if([IO.File]::Exists($pending)){[IO.File]::Delete($pending)}}
+    Clear-DnsClientCache
+}
+function Register-SetupHosts([string]$Address) {
+    $path=Get-SetupHostsPath
+    $journal=Join-Path $script:ClientState 'installed-hosts.json'
+    if(Test-Path -LiteralPath $journal){
+        $record=Get-Content -LiteralPath $journal -Encoding UTF8 -Raw | ConvertFrom-Json
+        if($record.phase -ne 'Removed'){throw 'Postoji aktivna G-Manager hosts evidencija. Prvo završite recovery ili deinstalaciju.'}
+    }
+    $before=Read-SetupHosts $path
+    if(@(Get-SetupHostEntries $before 'gmanager.test').Count){throw 'Postojeći hosts zapis nije izmenjen.'}
+    $token=[guid]::NewGuid().ToString('N')
+    $line="$Address gmanager.test # G-Manager Setup $token"
+    $separator=if($before.Length -and !$before.EndsWith("`n")){"`r`n"}else{''}
+    Write-AtomicJson $journal @{line=$line;token=$token;phase='Pending'}
+    Set-SetupHostsText $path $before ($before+$separator+$line+"`r`n")
+    Write-Operation 'LOCAL_HOSTS_ADDED' $Address
+}
+function Remove-OwnedSetupHosts {
+    $journal=Join-Path $script:ClientState 'installed-hosts.json'
+    if(!(Test-Path -LiteralPath $journal)){return}
+    $record=Get-Content -LiteralPath $journal -Encoding UTF8 -Raw | ConvertFrom-Json
+    if($record.phase -eq 'Removed'){return}
+    if($record.token -notmatch '^[a-f0-9]{32}$' -or $record.line -cnotmatch ('^\d{1,3}(?:\.\d{1,3}){3} gmanager\.test # G-Manager Setup '+$record.token+'$')){throw 'Neispravna G-Manager hosts evidencija.'}
+    $path=Get-SetupHostsPath
+    $before=Read-SetupHosts $path
+    $pattern='(?m)^'+[regex]::Escape($record.line)+'(?:\r?\n|$)'
+    $lines=[regex]::Matches($before,$pattern)
+    $markers=[regex]::Matches($before,[regex]::Escape($record.token))
+    if($lines.Count -gt 1 -or $lines.Count -ne $markers.Count){throw 'G-Manager hosts zapis je ručno izmenjen. Razrešite zapis bez uklanjanja tuđih unosa.'}
+    if($lines.Count){Set-SetupHostsText $path $before ([regex]::Replace($before,$pattern,''))}
+    $record.phase='Removed';Write-AtomicJson $journal $record
+    Write-Operation 'LOCAL_HOSTS_REMOVED' 'OWNED_ENTRY_ONLY'
+}
 function Assert-Signature([string]$Path,[string]$Subject,[string]$Thumbprint) {
     $sig=Get-AuthenticodeSignature -LiteralPath $Path
     if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -cne $Subject -or $sig.SignerCertificate.Thumbprint -ine $Thumbprint){throw "Nevažeći ili nepouzdan digitalni potpis: $([IO.Path]::GetFileName($Path))"}
@@ -358,6 +486,11 @@ function Resolve-ClientTransaction {
     }
     Remove-ClientTree $candidate
     if($journal.previousConfig){Write-AtomicJson (Join-Path $script:ClientState 'client.json') $journal.previousConfig}
+    elseif(!$journal.hadInstallation -and !(Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi'))){
+        $configPath=Join-Path $script:ClientState 'client.json'
+        Assert-NoReparse $configPath
+        [IO.File]::Delete($configPath)
+    }
     if($journal.hadInstallation -and $journal.previousConfig -and (Test-Path -LiteralPath (Join-Path $script:ClientState 'recovery\gmanagerctl.ps1'))){
         Save-RecoveryTools $script:ClientRoot $journal.previousConfig.Package.SigningSubject $journal.previousConfig.Package.SigningThumbprint
     }
@@ -367,12 +500,13 @@ function Resolve-ClientTransaction {
     # Commit last so an interrupted or failed service start remains retryable by the watchdog.
     $journal.phase='RolledBack';Write-AtomicJson $path $journal
 }
-function Assert-Healthy([int]$TimeoutSeconds=840,[switch]$RequireConnected) {
+function Assert-Healthy([int]$TimeoutSeconds=840,[switch]$RequireConnected,[switch]$RequireInstallationHeartbeat,[guid]$ExpectedStationId) {
     $until=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $expectedVersion=(Read-ClientConfig).Client.Version
     do{
         $healthPath=Join-Path $script:ClientState 'health.json'
-        if((Get-Service GManagerClient -ErrorAction SilentlyContinue).Status -eq 'Running' -and (Test-Path -LiteralPath $healthPath)){
+        $service=Get-Service GManagerClient -ErrorAction SilentlyContinue
+        if($service -and $service.Status -eq 'Running' -and (Test-Path -LiteralPath $healthPath)){
             $health=Get-Content -Encoding UTF8 -LiteralPath $healthPath -Raw|ConvertFrom-Json
             $verified=$health.PSObject.Properties.Name -contains 'enforcementVerified' -and $health.enforcementVerified
             $sameProcess=$true
@@ -380,13 +514,24 @@ function Assert-Healthy([int]$TimeoutSeconds=840,[switch]$RequireConnected) {
                 $running=Get-CimInstance Win32_Service -Filter "Name='GManagerClient'"
                 $sameProcess=$running -and $running.State -eq 'Running' -and $health.servicePid -eq $running.ProcessId
             }
-            if($sameProcess -and [DateTimeOffset]::Parse($health.timestamp) -gt [DateTimeOffset]::UtcNow.AddSeconds(-5) -and $health.initialized -and $health.version -eq $expectedVersion -and !$health.development -and $verified -and (!$RequireConnected -or ($health.PSObject.Properties.Name -contains 'serverConnected' -and $health.serverConnected -eq $true)) -and $health.errorCode -in @($null,'BACKEND_UNAVAILABLE','BACKEND_TIMEOUT','SESSION_RECONCILIATION_REQUIRED')){return}
+            if($sameProcess -and [DateTimeOffset]::Parse($health.timestamp) -gt [DateTimeOffset]::UtcNow.AddSeconds(-5) -and $health.initialized -and $health.version -eq $expectedVersion -and !$health.development -and $verified -and (!$RequireConnected -or ($health.PSObject.Properties.Name -contains 'serverConnected' -and $health.serverConnected -eq $true)) -and $health.errorCode -in @($null,'BACKEND_UNAVAILABLE','BACKEND_TIMEOUT','SESSION_RECONCILIATION_REQUIRED')){
+                if(!$RequireInstallationHeartbeat){return}
+                if($health.PSObject.Properties['servicePid'] -and $health.PSObject.Properties['installationHeartbeat'] -and $health.installationHeartbeat -and
+                    !$health.errorCode -and (Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi'))){
+                    $heartbeat=$health.installationHeartbeat
+                    if([guid]$heartbeat.identityId -ne [guid]::Empty -and [guid]$heartbeat.stationId -ne [guid]::Empty -and
+                        [DateTimeOffset]::Parse($heartbeat.acknowledgedAt) -ge [DateTimeOffset]::Parse($health.startedAt)){
+                        if($ExpectedStationId -ne [guid]::Empty -and [guid]$heartbeat.stationId -ne $ExpectedStationId){throw 'Backend heartbeat potvrđuje drugu stanicu. Instalacija je prekinuta.'}
+                        return $heartbeat
+                    }
+                }
+            }
         }
         Start-Sleep -Seconds 1
     }while([DateTime]::UtcNow -lt $until)
     throw 'Servis nema svež, ispravan health signal. Pokrenut je rollback.'
 }
-function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery) {
+function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery,[switch]$Setup) {
     Resolve-ClientTransaction
     $candidate=$script:ClientRoot+'.candidate';$previous=$script:ClientRoot+'.previous'
     Remove-ClientTree $candidate;Remove-ClientTree $previous
@@ -400,12 +545,13 @@ function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery
             ($packageManifest.PSObject.Properties.Name -notcontains 'policyProviders' -or 'CSP' -notin $packageManifest.policyProviders)){throw 'Izabrani paket ne može da oporavi instaliranu CSP politiku.'}
     }
     $tasks=@{}
-    foreach($name in @('GManagerClientShell','GManagerClientUpdate')){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){$tasks[$name]=Export-ScheduledTask -TaskName $name}}
+    foreach($name in @('GManagerClientShell','GManagerClientUpdate','GManagerClientRecovery')){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){$tasks[$name]=Export-ScheduledTask -TaskName $name}}
     $journal=@{phase='Prepared';hadInstallation=(Test-Path -LiteralPath $script:ClientRoot);previousConfig=$null;tasks=$tasks}
     $configPath=Join-Path $script:ClientState 'client.json'
     if(Test-Path -LiteralPath $configPath){$journal.previousConfig=Read-ClientConfig}
     Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal
     try{
+        if($Setup){Register-RecoveryTasks}
         if($Recovery){Stop-ClientService -Force;Stop-PlayerSessions $Config.Client.PlayerSid}
         elseif(Get-Service GManagerClient -ErrorAction SilentlyContinue){[void](Invoke-ClientPipe 'prepare-update' -Admin);Stop-ClientService}
         else{Stop-PlayerSessions $Config.Client.PlayerSid}
@@ -419,6 +565,24 @@ function Install-ClientFiles([string]$PackageDirectory,$Config,[switch]$Recovery
         }
         $journal.phase='Installed';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal
     }catch{Resolve-ClientTransaction;throw}
+}
+function Assert-InstalledClientTasks([string]$PlayerSid) {
+    $service=Get-CimInstance Win32_Service -Filter "Name='GManagerClient'"
+    if(!$service -or $service.State -ne 'Running' -or $service.StartName -notin @('LocalSystem','NT AUTHORITY\SYSTEM')){
+        throw 'G-Manager servis nije pokrenut pod LocalSystem nalogom.'
+    }
+    $shell=Get-ScheduledTask -TaskName 'GManagerClientShell'
+    $shellAccount=$shell.Principal.UserId
+    if($shellAccount -notmatch '^S-1-'){
+        $shellAccount=[Security.Principal.NTAccount]::new($shellAccount).Translate([Security.Principal.SecurityIdentifier]).Value
+    }
+    if($shell.State -eq 'Disabled' -or !$shell.Settings.Enabled -or $shellAccount -ne $PlayerSid -or $shell.Principal.RunLevel -ne 'Limited' -or
+        $shell.Principal.LogonType -ne 'Interactive' -or
+        (@($shell.Actions).Count -ne 1) -or $shell.Actions[0].Execute -ine (Join-Path $script:ClientRoot 'shell\GManager.Client.Shell.exe') -or
+        !@($shell.Triggers | Where-Object {$_.Enabled -and $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger'}).Count){
+        throw 'Shell zadatak nije potvrđen za izabrani standardni nalog.'
+    }
+    Assert-GManagerRecoveryTask $script:ClientState
 }
 
 function Stop-PlayerSessions([string]$PlayerSid) {
@@ -505,6 +669,33 @@ function Remove-OwnedPublisher {
     if(Test-Path -LiteralPath $cert){throw 'Uklanjanje privremenog poverenja izdavaču nije potvrđeno.'}
     $record.phase='Removed';Write-AtomicJson $path $record
     Write-Operation 'PUBLISHER_REMOVED' 'OWNED_CERTIFICATE_ONLY'
+}
+function Remove-PendingSetupTrust {
+    foreach($entry in @(
+        @{File='installed-ca.json';Remove={Remove-OwnedCa}}
+        @{File='installed-hosts.json';Remove={Remove-OwnedSetupHosts}}
+        @{File='publisher.json';Remove={Remove-OwnedPublisher}}
+    )){
+        $path=Join-Path $script:ClientState $entry.File
+        if((Test-Path -LiteralPath $path) -and (Get-Content -Encoding UTF8 -LiteralPath $path -Raw | ConvertFrom-Json).phase -eq 'Pending'){
+            & $entry.Remove
+        }
+    }
+}
+function Complete-SetupTrust {
+    $journalPath=Join-Path $script:ClientState 'deployment.json'
+    if(!(Test-Path -LiteralPath $journalPath)){return}
+    $journal=Get-Content -Encoding UTF8 -LiteralPath $journalPath -Raw | ConvertFrom-Json
+    if($journal.phase -ne 'Complete' -or !$journal.PSObject.Properties['setupTrustPending'] -or !$journal.setupTrustPending){return}
+    foreach($name in @('installed-ca.json','installed-hosts.json','publisher.json')){
+        $path=Join-Path $script:ClientState $name
+        if(Test-Path -LiteralPath $path){
+            $record=Get-Content -Encoding UTF8 -LiteralPath $path -Raw | ConvertFrom-Json
+            if($record.phase -eq 'Pending'){$record.phase='Added';Write-AtomicJson $path $record}
+        }
+    }
+    $journal.setupTrustPending=$false
+    Write-AtomicJson $journalPath $journal
 }
 function Repair-ClientFiles($Config) {
     try{[void](Assert-Package $script:ClientRoot $Config.Package.SigningSubject $Config.Package.SigningThumbprint);return}

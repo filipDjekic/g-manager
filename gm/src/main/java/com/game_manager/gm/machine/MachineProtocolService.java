@@ -15,6 +15,7 @@ import com.game_manager.gm.auth.RateLimitService;import com.game_manager.gm.comm
 
  @Transactional public EnrollResponse enroll(EnrollRequest request){Instant now=clock.instant();StationEnrollmentToken token=tokens.findByHashForUpdate(MachineCrypto.hash(request.enrollmentToken())).orElseThrow(this::invalidEnrollment);
   limits.checkMachine(token.getStationId(),"enroll");
+  if(request.expectedStationId()!=null&&!request.expectedStationId().equals(token.getStationId()))throw invalidEnrollment();
   if(token.getStatus()!=EnrollmentTokenStatus.ACTIVE||!token.getExpiresAt().isAfter(now))throw invalidEnrollment();GamingStationProfile station=stations.findByResourceId(token.getStationId()).filter(GamingStationProfile::isClientEnabled).orElseThrow(this::invalidEnrollment);
   PublicKey key;try{key=MachineCrypto.publicKey(request.publicKeyBase64());}catch(IllegalArgumentException e){throw new ApplicationException(HttpStatus.BAD_REQUEST,e.getMessage());}String fingerprint=MachineCrypto.fingerprint(key);if(identities.existsByPublicKeyFingerprint(fingerprint))throw new ApplicationException(HttpStatus.CONFLICT,"Machine public key is already enrolled");
   List<StationMachineIdentity> existing=identities.findByStationIdOrderByKeyVersionDesc(token.getStationId());boolean active=existing.stream().anyMatch(this::valid);

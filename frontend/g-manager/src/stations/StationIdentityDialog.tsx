@@ -58,6 +58,7 @@ export function StationIdentityDialog({ station, onClose }: { station: StationOv
     {confirmationDialog}
     <div className="gm-stations-identity-content">
       <p className="gm-stations-form-note">{station.resourceCode} · {connectionStatus(station).label}{station.lastHeartbeatAt && ` · poslednji kontakt ${formatBusinessDateTime(station.lastHeartbeatAt, false, 'sr-Latn-RS')}`}</p>
+      <p className="gm-stations-form-note">ID stanice za Windows Setup <code>{station.resourceId}</code></p>
       {error && <Alert tone="danger" role="alert">{error}</Alert>}
       {identities.isLoading ? <Skeleton lines={3} label="Učitavanje identiteta klijenta" /> : identities.isError
         ? <ErrorState message={stationError(identities.error, 'Identiteti klijenta nisu dostupni.')} action={<Button variant="secondary" type="button" onClick={() => identities.refetch()}>Pokušaj ponovo</Button>} />

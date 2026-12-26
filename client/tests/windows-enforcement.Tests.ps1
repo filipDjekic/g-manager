@@ -208,6 +208,8 @@ try{
     $deployment=Get-Content (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json
     $deployment.phase='Complete';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $deployment
     $script:hasService=$true
+    $identityPath=Join-Path $script:ClientState 'identity.dpapi'
+    [IO.File]::WriteAllBytes($identityPath,[byte[]]@(20,30,40))
     Set-Content -LiteralPath (Join-Path $package 'version.txt') -Value 'second'
     Install-ClientFiles $package $configuration
     Check ((Get-Content (Join-Path $script:ClientRoot 'version.txt')) -eq 'second') 'Reinstall/update binary swap'
@@ -218,6 +220,7 @@ try{
     $script:failStart=$false
     Resolve-ClientTransaction
     Check ((Get-Content (Join-Path $script:ClientRoot 'version.txt')) -eq 'first') 'Interrupted update rolls back binaries'
+    Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes($identityPath)) -eq 'FB4o') 'Rollback preserves the existing DPAPI identity byte for byte'
     Check $script:restarted 'Rollback restarts previous service'
     Check ((Get-Content (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json).phase -eq 'RolledBack') 'Recovery journal commit'
     $script:failStop=$true
@@ -251,6 +254,17 @@ try{
     $health.serverConnected=$true
     Write-AtomicJson (Join-Path $script:ClientState 'health.json') $health
     Assert-Healthy -TimeoutSeconds 0 -RequireConnected
+    Reject {Assert-Healthy -TimeoutSeconds 0 -RequireConnected -RequireInstallationHeartbeat} 'An open backend connection does not prove heartbeat or enrollment'
+    function Get-CimInstance {param($ClassName,$Filter) return @{ProcessId=4321;State='Running'}}
+    $station=[guid]::NewGuid()
+    $health.servicePid=4321
+    $health.startedAt=[DateTimeOffset]::UtcNow.AddSeconds(-2).ToString('o')
+    $health.timestamp=[DateTimeOffset]::UtcNow.ToString('o')
+    $health.installationHeartbeat=@{stationId=$station;identityId=[guid]::NewGuid();acknowledgedAt=[DateTimeOffset]::UtcNow.ToString('o')}
+    Write-AtomicJson (Join-Path $script:ClientState 'health.json') $health
+    Reject {Assert-Healthy -TimeoutSeconds 0 -RequireConnected -RequireInstallationHeartbeat -ExpectedStationId ([guid]::NewGuid())} 'Heartbeat for another station cannot finish Setup'
+    Check ((Assert-Healthy -TimeoutSeconds 0 -RequireConnected -RequireInstallationHeartbeat -ExpectedStationId $station).stationId -eq $station) 'Matching heartbeat finishes Setup'
+    Remove-Item Function:Get-CimInstance
     $release=[pscustomobject]@{minimumWindowsBuild=19041;enforcementProtocol=1}
     Assert-ReleaseCompatibility $release 19045
     Reject {Assert-ReleaseCompatibility $release 18363} 'Update must reject an unsupported Windows build before replacing files'
@@ -264,4 +278,5 @@ try{
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
 . (Join-Path $PSScriptRoot 'windows-policy-transaction.Tests.ps1')
+& (Join-Path $PSScriptRoot 'local-server-setup.Tests.ps1')
 Write-Output "PASS: $script:passed isolated Windows capability, policy, probe and deployment contract assertions. Physical Windows enforcement NOT tested."

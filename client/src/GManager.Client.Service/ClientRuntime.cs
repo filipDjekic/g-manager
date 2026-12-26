@@ -13,6 +13,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     public ClientViewState State { get; private set; } = ClientViewState.Locked();
     // UI telemetry only. Never used for lease validity, authorization or Windows enforcement.
     int serverConnection;
+    long acknowledgedHeartbeatUtcTicks;
     (int Pid,long StartTicks) gamingShell;
     (int Pid,long StartTicks) observedShell;
     int observedWindowsSession;
@@ -257,6 +258,7 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
     void WriteHealth()
     {
         bool shellAlive=observedShell.Pid>0 && WindowsProcessOwner.WTSGetActiveConsoleSessionId()==observedWindowsSession && ShellIsAlive(observedShell);
+        long heartbeatTicks=Interlocked.Read(ref acknowledgedHeartbeatUtcTicks);
         byte[] report=JsonSerializer.SerializeToUtf8Bytes(new {
             timestamp=DateTimeOffset.UtcNow, mode=State.Mode.ToString(), sessionState=State.SessionState.ToString(), version=environment.Version, initialized,
             servicePid=Environment.ProcessId, startedAt, operationalMode=OperationalMode, lockedVerified=policy.LockedVerified && !administrativeRecoveryRequired && pendingPrivacySession is null,
@@ -273,6 +275,8 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
             development=environment.Development, enforcementVerified=policy.EnforcementVerified, appLockerVerified=policy.AppLockerVerified, errorCode=ErrorCode, serverConnected=ServerConnected,
             apiFailure=environment.Development?DevelopmentFailure:null,
             stationId=environment.Development?Identity?.StationId:null, clientMode=environment.Development?"DEVELOPMENT":"PRODUCTION",
+            installationHeartbeat=!environment.Development && heartbeatTicks>0 && Identity is { } installed
+                ? new { installed.StationId, installed.IdentityId, acknowledgedAt=new DateTimeOffset(heartbeatTicks,TimeSpan.Zero) } : null,
             deadline=recovery?.Lease.GraceEndsAt
         });
         try
@@ -340,6 +344,8 @@ public sealed partial class ClientRuntime(ProtectedIdentityStore store, IMachine
             }
             ErrorCode=administrativeRecoveryRequired ? "ADMIN_DESKTOP_LOCK_FAILED" : recovery?.BlockedSessionId is Guid blocked && blocked==recovery.Lease.SessionId && recovery.Lease.Directive=="ACTIVE" ? "SESSION_RECONCILIATION_REQUIRED" : null;
             await protocol.HeartbeatAsync(token!,Heartbeat(),ct);
+            if(ErrorCode is null && !maintenance)
+                Interlocked.Exchange(ref acknowledgedHeartbeatUtcTicks,DateTimeOffset.UtcNow.UtcTicks);
             ObserveServerConnection(true);
             DevelopmentFailure=null;
         }

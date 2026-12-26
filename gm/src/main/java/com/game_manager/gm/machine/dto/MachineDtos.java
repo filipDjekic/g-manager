@@ -3,7 +3,10 @@ import com.game_manager.gm.machine.*;import jakarta.validation.constraints.*;imp
 public final class MachineDtos {private MachineDtos(){}
  public record EnrollmentTokenResponse(UUID tokenId,UUID stationId,EnrollmentPurpose purpose,String enrollmentToken,Instant expiresAt){@Override public String toString(){return "EnrollmentTokenResponse[REDACTED]";}}
  public record MachineIdentityView(UUID id,UUID stationId,long keyVersion,MachineIdentityStatus status,String publicKeyFingerprint,Instant enrolledAt,Instant overlapExpiresAt,Instant revokedAt,Instant lastAuthenticatedAt){}
- public record EnrollRequest(@NotBlank String enrollmentToken,@NotBlank String publicKeyBase64,@NotBlank @Size(max=60)String clientVersion){@Override public String toString(){return "EnrollRequest[REDACTED]";}}
+ public record EnrollRequest(@NotBlank String enrollmentToken,@NotBlank String publicKeyBase64,@NotBlank @Size(max=60)String clientVersion,UUID expectedStationId){
+  public EnrollRequest(String enrollmentToken,String publicKeyBase64,String clientVersion){this(enrollmentToken,publicKeyBase64,clientVersion,null);}
+  @Override public String toString(){return "EnrollRequest[REDACTED]";}
+ }
  public record EnrollResponse(UUID identityId,UUID stationId,long keyVersion,String algorithm){}
  public record ChallengeRequest(@NotNull UUID identityId){}
  public record ChallengeResponse(UUID challengeId,UUID identityId,String nonce,Instant expiresAt,String signingFormat){@Override public String toString(){return "ChallengeResponse[REDACTED]";}}

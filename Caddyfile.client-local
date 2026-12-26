@@ -1,4 +1,4 @@
-https://localhost:8443, https://gmanager.test:8443 {
+https://localhost:8443, https://{$GMANAGER_LAN_HOST:gmanager.test}:8443 {
     tls internal
     handle /downloads/gmanager-client/GManager.Client.zip {
         reverse_proxy frontend:8080

@@ -1,6 +1,28 @@
 # Lokalno razvojno okruženje
 
-Za početno pokretanje koristite [README Quick Start](../../README.md#quick-start-backend-i-frontend-na-hostu). Ovde su objašnjeni izbori i dodatni koraci. Sve komande su uputstva; u dokumentacionom pregledu nisu izvršavane.
+Za razvoj sa hot reload-om koristite [README Quick Start](../../README.md#quick-start-backend-i-frontend-na-hostu). Za lokalni server sa potpisanim Client-om na drugom računaru koristite automatizovani postupak ispod.
+
+## Priprema laptopa za instalaciju Client-a na drugom računaru
+
+Pokrenite Docker Desktop u Linux containers režimu i koristite nativni Windows PowerShell 5.1. Instalirajte .NET 10 SDK i OpenSSL sa podrškom za Ed25519. Skripta nalazi i OpenSSL iz standardne Git for Windows instalacije ili prihvata `-OpenSslPath`. Potreban je odobreni code-signing sertifikat sa privatnim ključem u `Cert:\CurrentUser\My` i pristup serveru za vremenski žig. Ciljni računar mora unapred verovati njegovom lancu izdavača u Windows-u.
+
+U root `.env` postavite `DB_PASSWORD` i `JWT_SECRET` od najmanje 32 UTF-8 bajta. Za novu bazu postavite i `INITIAL_OWNER_EMAIL` i `INITIAL_OWNER_PASSWORD` za web administraciju. Pokrenite komandu iz korena repozitorijuma, iz Windows naloga koji ima pristup code-signing ključu.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup-local-server.ps1 -CertificateThumbprint '<40-heksadecimalnih-znakova>' -Version '1.0.0' -AllowLocalDatabaseMigrations -InitializeLocalSigningKey
+```
+
+`-AllowLocalDatabaseMigrations` dozvoljava standardni Flyway pri pokretanju lokalnog profila. `-InitializeLocalSigningKey` dozvoljava generisanje samo kada ključ nedostaje i nema postojeće Compose instalacije ili relevantnih volume-a. Postojeći ključ se proverava i ponovo koristi. Ako je izgubljen uz postojeću bazu ili Caddy podatke, vratite ga iz sopstvene rezervne kopije. Postojeći MySQL i Caddy volume-i ostaju u upotrebi. Ako su build ulazi isti, skripta ponovo proverava prethodno potpisano izdanje bez nove objave. Svaki uspešan setup priprema zaseban transfer direktorijum. Za ARM64 ili x86 stanicu dodajte `-Runtime win-arm64` ili `-Runtime win-x86`.
+
+Skripta prepoznaje aktivnu fizičku LAN IPv4 adresu. Uz više adaptera možete izabrati adresu pomoću `-LanIPv4`. Koristi provereno DNS ime računara kada je dostupno ili ime koje navedete pomoću `-LanDnsName`. Bez odgovarajućeg DNS-a koristi `gmanager.test` i priprema opciju za potvrđeni hosts zapis na stanici. Rezervacija adrese u DHCP-u olakšava ponovljeno povezivanje. Skripta vezuje MySQL, backend HTTP i frontend za loopback, a Caddy HTTPS na portu 8443 za odabranu LAN adresu. Web administracija na laptopu je dostupna na `http://localhost:5173/`.
+
+Skripta ispisuje stanje Docker servisa, adresu i Windows Firewall profil. Ako pristup sa stanice zahteva firewall izmenu, iz povišene sesije istog naloga dodajte opciju `-AllowLanFirewallRule`. Pravilo važi za TCP 8443 na izabranom interfejsu i njegovom IPv4 subnetu, samo za profil Private. Vlasništvo je evidentirano u namenskom persistent pravilu. Uklanjanje je dostupno pomoću `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup-local-server.ps1 -RemoveLanFirewallRule`. Konačna provera sa stanice obuhvata DNS, TCP i Windows TLS.
+
+Prenesite samo ispisani direktorijum `client/artifacts/local-client-…`, sa poddirektorijumima `GManager` i `GManager.Local`. Zasebnim pouzdanim kanalom dostavite adresu servera, subject i thumbprint izdavača i ispisani SHA-256 fingerprint Caddy root CA. [Instalacija na stanici](../operations/WINDOWS_CLIENT.md#grafička-instalacija-na-windows-stanici)
+
+Dodajte `-SeedDevelopmentData` samo ako želite demo podatke u potvrđenoj lokalnoj Compose bazi. Seed koristi postojeći guard i vezuje upis za provereni MySQL kontejner.
+
+Ovaj postupak pokreće Spring profil `local` sa internim Caddy CA, a na stanici instalira potpisani Client u režimu `Production`. Za produkcioni server koristite [deployment postupak](../operations/DEPLOYMENT.md).
 
 ## Alati i dva režima rada
 
@@ -86,7 +108,7 @@ Opcioni [compose.client-https.yml](../../compose.client-https.yml) dodaje Caddy 
 docker compose -f docker-compose.yml -f compose.client-https.yml up -d client-https
 ```
 
-Na jednom laptopu koristite `https://localhost:8443/`. Caddy prosleđuje API backendu i putanju `/downloads/gmanager-client/GManager.Client.zip` postojećem frontend serveru sa release artefaktima. Web aplikacija ostaje na portu 5173. CA izvezite iz aktivnog Caddy volume-a. Za udaljenu stanicu postojeće ime `gmanager.test` mora pokazivati na adresu servera. [Lokalna konfiguracija](../../Caddyfile.client-local)
+Za ovaj ručni, podrazumevani Compose start na laptopu koristite `https://localhost:8443/`. Caddy prosleđuje API backendu i putanju `/downloads/gmanager-client/GManager.Client.zip` postojećem frontend serveru sa release artefaktima. Web aplikacija ostaje na portu 5173. Za drugi računar koristite automatizovani postupak i adresu koju skripta ispiše. [Lokalna konfiguracija](../../Caddyfile.client-local)
 
 ## Početni podaci i razvoj Client-a
 

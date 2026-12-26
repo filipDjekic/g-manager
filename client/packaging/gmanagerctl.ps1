@@ -63,6 +63,8 @@ try {
         if($Command -eq 'watchdog'){
             # The deployment journal is written before client.json on first install.
             Resolve-ClientTransaction
+            Complete-SetupTrust
+            Remove-PendingSetupTrust
             if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'client.json')) -and !(Get-Service GManagerClient -ErrorAction SilentlyContinue)){return}
         }
         if($Command -eq 'station-shell' -and $Action -eq 'disable' -and $Recovery){

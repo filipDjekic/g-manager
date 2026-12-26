@@ -1,4 +1,4 @@
-param([ValidateNotNullOrEmpty()][string]$OwnerEmail)
+param([ValidateNotNullOrEmpty()][string]$OwnerEmail,[ValidatePattern('^[a-f0-9]{12,64}$')][string]$ExpectedMysqlContainer)
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
@@ -14,6 +14,9 @@ try {
     $mysqlContainer = docker compose ps --status running -q mysql
     if ($LASTEXITCODE -ne 0 -or -not $mysqlContainer) {
         throw 'MySQL Compose service is not running. Run docker compose up --build -d first.'
+    }
+    if ($ExpectedMysqlContainer -and $mysqlContainer -cne $ExpectedMysqlContainer) {
+        throw 'Development seed refused a different MySQL container.'
     }
     if (-not $OwnerEmail) {
         $compose = docker compose config --format json | Out-String
@@ -34,10 +37,10 @@ try {
     $seed = $seed.Replace('seed_gmanager_playground', $routine)
     $mysql = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot gmanager'
     ("SET @gmanager_allow_dev_seed = 1, @gmanager_seed_owner_email = CONVERT(0x$emailHex USING utf8mb4);`n" + $seed) |
-        docker compose exec -T mysql sh -c $mysql
+        docker exec -i $mysqlContainer sh -c $mysql
     if ($LASTEXITCODE -ne 0) {
         # mysql stops on the failed CALL, so the DROP at the end may not run.
-        "DROP PROCEDURE IF EXISTS $routine;" | docker compose exec -T mysql sh -c $mysql
+        "DROP PROCEDURE IF EXISTS $routine;" | docker exec -i $mysqlContainer sh -c $mysql
         if ($LASTEXITCODE -ne 0) {
             throw "Development seed failed and could not clean up helper routine $routine. See the MySQL errors above."
         }

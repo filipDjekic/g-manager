@@ -2,7 +2,7 @@ using System.Net.Http.Headers;using System.Net.Http.Json;using System.Text.Json.
 namespace GManager.Client.Protocol;
 public interface IChallengeSigner { string PublicKeyBase64 {get;} string Sign(string value); }
 public interface IMachineProtocolClient {
- Task<EnrollmentResult> EnrollAsync(string token,IChallengeSigner signer,string version,CancellationToken ct);
+ Task<EnrollmentResult> EnrollAsync(string token,IChallengeSigner signer,string version,CancellationToken ct,Guid? expectedStationId=null);
  Task<MachineToken> AuthenticateAsync(Guid identityId,IChallengeSigner signer,CancellationToken ct);
  Task<SessionSnapshot> SnapshotAsync(string bearer,CancellationToken ct);
  Task<SignedStationPolicy> ConfigurationAsync(string bearer,CancellationToken ct);
@@ -51,7 +51,7 @@ public sealed record WindowsDiagnostics(string Version, string? Edition, string 
 internal sealed record ChallengeRequest(Guid IdentityId);internal sealed record Challenge(Guid ChallengeId,Guid IdentityId,string Nonce,DateTimeOffset ExpiresAt,string SigningFormat);internal sealed record TokenRequest(Guid IdentityId,Guid ChallengeId,string Nonce,string Signature);
 public sealed class MachineProtocolClient(HttpClient http, IMachineProtocolDiagnostics? diagnostics=null):IMachineProtocolClient {
  public Task ClaimUpdateAsync(string bearer,Guid? requestId,CancellationToken ct)=>Post<object>("api/v1/machine/client-update/claim",new{requestId},bearer,ct);
- public async Task<EnrollmentResult> EnrollAsync(string token,IChallengeSigner signer,string version,CancellationToken ct)=>await Post<EnrollmentResult>("api/v1/machine/enroll",new{enrollmentToken=token,publicKeyBase64=signer.PublicKeyBase64,clientVersion=version},null,ct);
+ public async Task<EnrollmentResult> EnrollAsync(string token,IChallengeSigner signer,string version,CancellationToken ct,Guid? expectedStationId=null)=>await Post<EnrollmentResult>("api/v1/machine/enroll",new{enrollmentToken=token,publicKeyBase64=signer.PublicKeyBase64,clientVersion=version,expectedStationId},null,ct);
  public async Task<MachineToken> AuthenticateAsync(Guid id,IChallengeSigner signer,CancellationToken ct){var c=await Post<Challenge>("api/v1/machine/auth/challenge",new ChallengeRequest(id),null,ct);var value=$"{c.ChallengeId}:{c.IdentityId}:{c.Nonce}";return await Post<MachineToken>("api/v1/machine/auth/token",new TokenRequest(id,c.ChallengeId,c.Nonce,signer.Sign(value)),null,ct);}
  public async Task<SessionSnapshot> SnapshotAsync(string bearer,CancellationToken ct){var value=await Get<MachineSnapshot>("api/v1/machine/snapshot",bearer,ct);return new(value.StationId,value.SessionId,value.SessionEndsAt,value.ServerTime,value.CommandCursor,value.StationStatus);}
  public Task<SignedStationPolicy> ConfigurationAsync(string bearer,CancellationToken ct)=>Get<SignedStationPolicy>("api/v1/machine/configuration",bearer,ct);

@@ -9,7 +9,12 @@
     [string]$MaintenanceAccount,
     [string]$LocalCaCertificate,
     [string]$ExpectedCaSha256,
-    [Security.SecureString]$EnrollmentToken
+    [Security.SecureString]$EnrollmentToken,
+    [guid]$ExpectedStationId,
+    [string]$ExpectedLanIPv4,
+    [switch]$ConfirmLocalHosts,
+    [switch]$ConfirmLocalCaTrust,
+    [switch]$InteractiveWizard
 )
 $ErrorActionPreference='Stop'
 if(!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Pokrenite GManager-Setup.cmd kroz Run as administrator iz zasebnog Windows administratorskog naloga.'}
@@ -25,7 +30,9 @@ if($bootstrap.Status -ne 'Valid' -or $bootstrap.SignerCertificate.Subject -cne $
 Assert-Administrator
 $mutex=[Threading.Mutex]::new($false,'Global\GManager.Client.Deployment')
 if(!(Enter-ClientMutex $mutex)){throw 'Instalacija ili ažuriranje je već u toku.'}
-$addedCertificate=$null
+$certificate=$null
+$setupTrustStarted=$false
+$setupCommitted=$false
 try {
     if(Get-ScheduledTask -TaskName GManagerCspProbeRollback -ErrorAction SilentlyContinue){throw 'Prvo završite rollback nezavisne CSP probe.'}
     $probeReport=Join-Path (Split-Path $script:ClientState -Parent) 'CspProbe\probe-result.json'
@@ -61,12 +68,13 @@ try {
         }
     }
     Write-Host 'G-MANAGER · Server Configuration'
-    if(!$PolicySigningPublicKey){$PolicySigningPublicKey=Read-Host 'Odobreni javni Ed25519 policy ključ (Base64)'}
-    if(!$PolicySigningKeyId){$PolicySigningKeyId=Read-Host 'Policy signing key ID'}
-    if(!$PolicySigningKeyId){throw 'Policy key ID je obavezan.'}
-    if(([Convert]::FromBase64String($PolicySigningPublicKey)).Length -ne 44){
-    	throw 'Ed25519 X.509/SPKI javni ključ mora imati 44 bajta.'
-	}
+    if(!$InteractiveWizard){
+        if(!$PolicySigningPublicKey){$PolicySigningPublicKey=Read-Host 'Odobreni javni Ed25519 policy ključ (Base64)'}
+        if(!$PolicySigningKeyId){$PolicySigningKeyId=Read-Host 'Policy signing key ID'}
+        if(!$PolicySigningKeyId -or ([Convert]::FromBase64String($PolicySigningPublicKey)).Length -ne 44){
+            throw 'Unesite policy key ID i javni Ed25519 X.509/SPKI ključ.'
+        }
+    }
     $PackageDirectory=(Resolve-Path -LiteralPath $PackageDirectory).Path
     $manifest=Assert-Package $PackageDirectory $SigningSubject $SigningThumbprint
     Assert-ReleaseCompatibility $manifest $capabilities.Build
@@ -86,29 +94,50 @@ try {
     Write-AtomicJson (Join-Path $script:ClientState 'windows-capabilities.json') $capabilities
     Write-Operation 'INSTALL_BEGIN' 'LOCAL_ADMIN'
     if(!$BackendUrl){$BackendUrl=Read-Host 'HTTPS adresa G-Manager servera'}
-    $backend=Assert-Https $BackendUrl
-    if(!$backend.AbsoluteUri.EndsWith('/')){$backend=[uri]($backend.AbsoluteUri+'/')}
+    $backend=Assert-SetupOrigin $BackendUrl
+    Resolve-ClientTransaction
+    # Recover trust changes from an interrupted Setup before opening a new transaction.
+    Complete-SetupTrust
+    Remove-PendingSetupTrust
+    $setupTrustStarted=$true
+    $hasIdentity=Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi')
+    if($InteractiveWizard){
+        if($ExpectedStationId -eq [guid]::Empty){throw 'Unesite ID očekivane stanice sa servera.'}
+        if(!$hasIdentity -and (!$EnrollmentToken -or !$EnrollmentToken.Length)){throw 'Unesite jednokratni enrollment kod.'}
+        $network=Get-SetupNetworkPlan $backend $ExpectedLanIPv4 -AllowHostsFallback:$ConfirmLocalHosts
+        if($network.AddHosts){Register-SetupHosts $network.Target}
+    }
     if($LocalCaCertificate){
-        if([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $LocalCaCertificate).Path)) -ne [Security.Cryptography.X509Certificates.X509ContentType]::Cert){throw 'Dozvoljen je samo javni CA sertifikat; PFX i privatni ključevi nisu dozvoljeni.'}
-        $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path -LiteralPath $LocalCaCertificate).Path)
+        $ca=Get-LocalCaCertificate $LocalCaCertificate $ExpectedCaSha256
+        $certificate=$ca.Certificate
+        if($InteractiveWizard -and !$ConfirmLocalCaTrust){throw 'Administratorska potvrda CA poverenja nije data.'}
         $ownedCaPath=Join-Path $script:ClientState 'installed-ca.json'
         if(Test-Path -LiteralPath $ownedCaPath){$ownedCa=Get-Content -Encoding UTF8 -LiteralPath $ownedCaPath -Raw|ConvertFrom-Json;if($ownedCa.phase -ne 'Removed' -and $ownedCa.thumbprint -ine $certificate.Thumbprint){throw 'Rotacija lokalnog CA zahteva prethodnu deinstalaciju bez brisanja identiteta, pa novu instalaciju.'}}
-        $sha=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($sha.ComputeHash($certificate.RawData))).Replace('-','')}finally{$sha.Dispose()}
-        if(!$ExpectedCaSha256 -or $actual -ine $ExpectedCaSha256.Replace(':','')){throw 'SHA-256 fingerprint lokalnog CA sertifikata se ne podudara.'}
-        $constraints=$certificate.Extensions|Where-Object { $_.Oid.Value -eq '2.5.29.19' }
-        if(!$constraints -or !$constraints.CertificateAuthority -or $certificate.Subject -ne $certificate.Issuer -or $certificate.NotAfter -lt (Get-Date)){throw 'Datoteka nije važeći root CA sertifikat.'}
         if(!(Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($certificate.Thumbprint)")){
-            $confirmation=Read-Host "Uvoz CA '$($certificate.Subject)' omogućava poverenje svim sertifikatima koje izdaje. Za potvrdu unesite SHA-256 $actual"
-            if($confirmation.Replace(':','') -ine $actual){throw 'Administratorska potvrda uvoza CA nije data.'}
-            $addedCertificate=$certificate.Thumbprint
-            Write-AtomicJson (Join-Path $script:ClientState 'installed-ca.json') @{thumbprint=$addedCertificate;sha256=$ExpectedCaSha256;phase='Pending'}
-            Import-Certificate -FilePath $LocalCaCertificate -CertStoreLocation Cert:\LocalMachine\Root|Out-Null
+            if(!$InteractiveWizard){
+                $confirmation=Read-Host "Uvoz CA '$($certificate.Subject)' omogućava poverenje svim sertifikatima koje izdaje. Za potvrdu unesite SHA-256 $($ca.Sha256)"
+                if($confirmation.Replace(':','') -ine $ca.Sha256){throw 'Administratorska potvrda uvoza CA nije data.'}
+            }
+            $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
+            try{
+                $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+                if(!$store.Certificates.Find('FindByThumbprint',$certificate.Thumbprint,$false).Count){
+                    Write-AtomicJson $ownedCaPath @{thumbprint=$certificate.Thumbprint;sha256=$ca.Sha256;phase='Pending'}
+                    $store.Add($certificate)
+                    Write-Operation 'LOCAL_CA_ADDED' $ca.Sha256
+                }
+            }finally{$store.Dispose()}
         }
     }
-    # This request uses normal OS TLS validation, without redirects or callback bypasses.
-    [void](Get-HttpsJson ([uri]::new($backend,'api/v1/stations/client-package').AbsoluteUri))
+    if($InteractiveWizard){
+        $serverRelease=Get-SetupServer $backend $SigningSubject $SigningThumbprint
+        if($PolicySigningKeyId -and ($PolicySigningKeyId -cne $serverRelease.policySigningKeyId -or
+            $PolicySigningPublicKey -cne $serverRelease.policySigningPublicKey)){throw 'Policy ključ servera je promenjen od provere.'}
+        $PolicySigningKeyId=$serverRelease.policySigningKeyId
+        $PolicySigningPublicKey=$serverRelease.policySigningPublicKey
+    }else{[void](Get-HttpsJson ([uri]::new($backend,'api/v1/stations/client-package').AbsoluteUri))}
+    Write-Host 'HTTPS provera servera je uspešna.'
     Trust-PackagePublisher $PackageDirectory $SigningSubject $SigningThumbprint
-    Resolve-ClientTransaction
     $config=@{Client=@{Mode='Production';Version=$manifest.version;PlayerSid=$player.SID.Value;VerificationSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;InstallRoot=$script:ClientRoot};Backend=@{BaseUrl=$backend.AbsoluteUri};Policy=@{SigningKeyId=$PolicySigningKeyId;SigningPublicKey=$PolicySigningPublicKey};Package=@{SigningSubject=$SigningSubject;SigningThumbprint=$SigningThumbprint};Logging=@{LogLevel=@{Default='Warning'}}}
     $policyJournalPath=Join-Path $script:ClientState 'policy-journal.json'
     $policyJournal=if(Test-Path -LiteralPath $policyJournalPath){Get-Content -LiteralPath $policyJournalPath -Raw -Encoding UTF8|ConvertFrom-Json}
@@ -130,9 +159,8 @@ try {
     if($maintenanceSid){$config.Client.MaintenanceSid=$maintenanceSid}
     $existingRecovery=Test-Path -LiteralPath (Join-Path $script:ClientState 'recovery\gmanagerctl.ps1')
     if(!$existingRecovery){Save-RecoveryTools $PackageDirectory $SigningSubject $SigningThumbprint}
-    Register-RecoveryTasks
     Write-Host 'G-MANAGER · Installation'
-    Install-ClientFiles $PackageDirectory $config
+    Install-ClientFiles $PackageDirectory $config -Setup
     if($existingRecovery){Save-RecoveryTools $script:ClientRoot $SigningSubject $SigningThumbprint}
     if(!(Get-Service GManagerClient -ErrorAction SilentlyContinue)){
         New-Service -Name GManagerClient -BinaryPathName ('"'+(Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe')+'"') -StartupType Automatic -DisplayName 'G-Manager Gaming Client'|Out-Null
@@ -143,16 +171,24 @@ try {
     Invoke-Native 'sc.exe' @('sdset','GManagerClient','D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;BU)')
     Write-AtomicJson (Join-Path $script:ClientState 'allowed-paths.json') @()
     Invoke-Policy 'Apply'
-    if(!(Test-Path -LiteralPath (Join-Path $script:ClientState 'identity.dpapi'))){
+    if(!$hasIdentity){
         Write-Host 'G-MANAGER · Station Enrollment'
         $secret=$EnrollmentToken;if(!$secret){$secret=Read-Host 'Jednokratni enrollment token' -AsSecureString}
         $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
         try{
-            $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe'),'--enroll-stdin');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true
+            $enrollArguments='--enroll-stdin'
+            if($ExpectedStationId -ne [guid]::Empty){$enrollArguments+=' '+$ExpectedStationId.ToString('D')}
+            $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $script:ClientRoot 'service\GManager.Client.Service.exe'),$enrollArguments);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true
             $process=[Diagnostics.Process]::Start($info)
-            try{$process.StandardInput.WriteLine([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr));$process.StandardInput.Close();if(!$process.WaitForExit(30000)){$process.Kill();throw 'Enrollment nije završen na vreme.'};if($process.ExitCode -ne 0){throw 'Enrollment nije uspeo; proverite server, token i signing konfiguraciju.'}}finally{$process.Dispose()}
-        }finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);$secret.Dispose()}
-    }
+            try{
+                $process.StandardInput.WriteLine([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr))
+                $process.StandardInput.Close()
+                if(!$process.WaitForExit(30000)){$process.Kill();throw 'Enrollment nije završen na vreme.'}
+                if($process.ExitCode -eq 5){throw 'Enrollment token pripada drugoj stanici.'}
+                if($process.ExitCode -ne 0){throw 'Enrollment nije uspeo. Proverite server, ID stanice i token.'}
+            }finally{$process.Dispose()}
+        }finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);if(!$EnrollmentToken){$secret.Dispose()}}
+    }else{Write-Host 'Zadržan je postojeći DPAPI identitet stanice.'}
     $shellAction=New-ScheduledTaskAction -Execute (Join-Path $script:ClientRoot 'shell\GManager.Client.Shell.exe')
     $shellTrigger=New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\$PlayerAccount"
     $shellPrincipal=New-ScheduledTaskPrincipal -UserId $player.SID.Value -LogonType Interactive -RunLevel Limited
@@ -163,25 +199,31 @@ try {
     Register-ScheduledTask -TaskName 'GManagerClientUpdate' -Action $updateAction -Trigger $updateTrigger -User SYSTEM -RunLevel Highest -Force|Out-Null
     Start-ClientService
     Write-Host 'G-MANAGER · Verification'
-    Assert-Healthy -RequireConnected
+    $heartbeat=Assert-Healthy -RequireConnected -RequireInstallationHeartbeat -ExpectedStationId $ExpectedStationId
+    Assert-InstalledClientTasks $player.SID.Value
+    Write-Host "Backend je prihvatio heartbeat stanice $($heartbeat.stationId) (identitet $($heartbeat.identityId)). Windows servis, Shell zadatak, recovery zadatak i lokalna zaštita su potvrđeni."
     Write-AtomicJson (Join-Path $script:ClientState 'update-status.json') @{status='CURRENT';timestamp=[DateTimeOffset]::UtcNow.ToString('o')}
-    $caRecord=Join-Path $script:ClientState 'installed-ca.json'
-    if(Test-Path -LiteralPath $caRecord){$ownedCa=Get-Content -Encoding UTF8 -LiteralPath $caRecord -Raw|ConvertFrom-Json;if($ownedCa.phase -eq 'Pending'){$ownedCa.phase='Added';Write-AtomicJson $caRecord $ownedCa}}
-    $publisherPath=Join-Path $script:ClientState 'publisher.json'
-    if(Test-Path -LiteralPath $publisherPath){$publisher=Get-Content -Encoding UTF8 -LiteralPath $publisherPath -Raw|ConvertFrom-Json;if($publisher.phase -eq 'Pending'){$publisher.phase='Added';Write-AtomicJson $publisherPath $publisher}}
+    $journalPath=Join-Path $script:ClientState 'deployment.json'
+    $journal=Get-Content -Encoding UTF8 -LiteralPath $journalPath -Raw | ConvertFrom-Json
+    $journal.phase='Complete'
+    $journal | Add-Member -NotePropertyName setupTrustPending -NotePropertyValue $true -Force
+    Write-AtomicJson $journalPath $journal
+    $setupCommitted=$true
+    Complete-SetupTrust
     Write-Operation 'INSTALL_COMPLETE' $manifest.version
-    $journal=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $script:ClientState 'deployment.json') -Raw|ConvertFrom-Json;$journal.phase='Complete';Write-AtomicJson (Join-Path $script:ClientState 'deployment.json') $journal
     Start-ScheduledTask -TaskName 'GManagerClientShell' -ErrorAction SilentlyContinue
     Write-Host "G-MANAGER · Finish. Instalacija je završena. Za upravljanje: `"$script:ClientRoot\gmanagerctl.cmd`" status"
 }catch{
     $failure=$_
+    try{if(Test-Path -LiteralPath $script:ClientState){Write-Operation 'INSTALL_FAILED' $failure.Exception.GetType().Name}}
+    catch{Write-Host 'Zaštićeni zapis greške trenutno nije dostupan.'}
+    if(!$setupCommitted){Write-Host 'Provera i oporavak prethodnog stanja instalacije…'}
     if(Test-Path -LiteralPath (Join-Path $script:ClientState 'deployment.json')){
         try{Resolve-ClientTransaction}catch{throw "Instalacija nije uspela ($($failure.Exception.Message)). Rollback čeka oporavak ($($_.Exception.Message)). Sačuvajte dnevnik i poverenje izdavača za recovery."}
     }
-    $caRecord=Join-Path $script:ClientState 'installed-ca.json'
-    if(Test-Path -LiteralPath $caRecord){$ownedCa=Get-Content -Encoding UTF8 -LiteralPath $caRecord -Raw|ConvertFrom-Json;if($ownedCa.phase -eq 'Pending'){Remove-OwnedCa}}
-    $publisherPath=Join-Path $script:ClientState 'publisher.json'
-    if(Test-Path -LiteralPath $publisherPath){$publisher=Get-Content -Encoding UTF8 -LiteralPath $publisherPath -Raw|ConvertFrom-Json;if($publisher.phase -eq 'Pending'){Remove-OwnedPublisher}}
-    if(Test-Path -LiteralPath $script:ClientState){Write-Operation 'INSTALL_FAILED' $failure.Exception.GetType().Name}
+    if($setupTrustStarted -and !$setupCommitted){
+        try{Remove-PendingSetupTrust}
+        catch{throw "Instalacija nije uspela ($($failure.Exception.Message)). Uklanjanje nepotvrđenih Windows izmena čeka oporavak ($($_.Exception.Message))."}
+    }
     throw $failure
-}finally{$mutex.ReleaseMutex();$mutex.Dispose()}
+}finally{if($certificate){$certificate.Dispose()};$mutex.ReleaseMutex();$mutex.Dispose()}

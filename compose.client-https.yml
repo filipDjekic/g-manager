@@ -2,8 +2,10 @@ services:
   client-https:
     image: caddy:2
     restart: unless-stopped
+    environment:
+      GMANAGER_LAN_HOST: ${GMANAGER_LAN_HOST:-gmanager.test}
     ports:
-      - "8443:8443"
+      - "${GMANAGER_HTTPS_BIND_IP:-0.0.0.0}:8443:8443"
     volumes:
       - ./Caddyfile.client-local:/etc/caddy/Caddyfile:ro
       - gmanager_client_https_data:/data

@@ -131,11 +131,24 @@ if (!enroll && !environment.Development) builder.Services.AddHostedService<Proce
 using var host = builder.Build();
 if (enroll)
 {
+    Guid? expectedStation = null;
+    if (args is ["--enroll-stdin", var stationArgument])
+    {
+        if (!Guid.TryParseExact(stationArgument, "D", out var stationId) || stationId == Guid.Empty)
+            throw new InvalidOperationException("Očekivani ID stanice nije važeći.");
+        expectedStation = stationId;
+    }
     var store = host.Services.GetRequiredService<ProtectedIdentityStore>();
     if (store.Load() is not null) return;
     string token = Console.ReadLine() ?? throw new InvalidOperationException("Enrollment token je obavezan na stdin.");
     using var signer = new Ed25519Signer();
-    var result = await host.Services.GetRequiredService<IMachineProtocolClient>().EnrollAsync(token, signer, environment.Version, CancellationToken.None);
+    var result = await host.Services.GetRequiredService<IMachineProtocolClient>().EnrollAsync(token, signer, environment.Version, CancellationToken.None, expectedStation);
+    if (expectedStation is Guid expected && result.StationId != expected)
+    {
+        Console.Error.WriteLine("Enrollment token pripada drugoj stanici. Proverite backend i izdajte novi token.");
+        Environment.ExitCode = 5;
+        return;
+    }
     store.Save(new(result.IdentityId, result.StationId, result.KeyVersion, signer.Export()));
     return;
 }

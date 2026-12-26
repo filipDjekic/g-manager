@@ -223,7 +223,7 @@ public sealed class PilotRecoveryTests
         public Task AckAsync(string bearer,long sequence,CancellationToken ct) { AckAttempts++;if(FailAck)throw new HttpRequestException("ACK response lost");if(PrunedAck&&sequence==1)throw new HttpRequestException("Retired command",null,HttpStatusCode.NotFound);return Task.CompletedTask; }
         public Task HeartbeatAsync(string bearer,Heartbeat value,CancellationToken ct)=>Task.CompletedTask;
         public Task LockAckAsync(string b,Guid s,long q,Guid? l,string r,CancellationToken ct)=>throw new InvalidOperationException("Physical ACK must never be sent by development enforcement");
-        public Task<EnrollmentResult> EnrollAsync(string t,IChallengeSigner s,string v,CancellationToken ct)=>throw new NotSupportedException();
+        public Task<EnrollmentResult> EnrollAsync(string t,IChallengeSigner s,string v,CancellationToken ct,Guid? expectedStationId=null)=>throw new NotSupportedException();
         public Task<SessionSnapshot> SnapshotAsync(string b,CancellationToken ct)=>throw new NotSupportedException();
         public Task<CustomerSession> LoginAsync(string b,string e,string p,CancellationToken ct) {
             var now=f.Clock.GetUtcNow();var customer=Guid.NewGuid();

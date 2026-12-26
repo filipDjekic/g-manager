@@ -2,9 +2,17 @@
 
 Za ručne komande od restore-a do deinstalacije, sa stvarnom CSP probom i lokalnim serverom na jednom laptopu, koristite [postupak A–H](WINDOWS_CLIENT_MANUAL_RUNBOOK.md).
 
-## Grafička instalacija i upravljani update — FAZA 4
+## Grafička instalacija na Windows stanici
 
-Preuzmite produkcioni paket iz web aplikacije, proverite očekivanog izdavača i raspakujte ZIP. Iz zasebnog administratorskog Windows naloga pokrenite `GManager-Setup.cmd` preko **Run as administrator**. Potpisani WPF wizard traži HTTPS origin, proverava TLS/publisher i javni policy pin, zatim standardni nalog igrača i jednokratni enrollment kod. Kod ostaje SecureString unutar procesa; ne stavljati ga u CLI, URL ili log. Privatni policy/signing ključ se ne kopira na stanicu.
+1. Za lokalni server prenesite ceo direktorijum koji je ispisala [skripta za pripremu laptopa](../development/LOCAL_SETUP.md#priprema-laptopa-za-instalaciju-client-a-na-drugom-računaru). Raspakovan potpisani paket je u `GManager`, a javni lokalni CA i predlog adrese su pored njega, u `GManager.Local`. Za produkcioni server raspakujte odobreni potpisani ZIP i pripremite njegovu HTTPS adresu.
+2. Iz zasebnog Windows administratorskog naloga pokrenite `GManager-Setup.cmd` preko **Run as administrator**. Proverite očekivanog izdavača u Windows promptu i unesite thumbprint koji ste dobili od release administratora pouzdanim kanalom. Lanac izdavača mora važiti i za LocalMachine radi pozadinskih zadataka.
+3. Potvrdite HTTPS adresu. Ako server koristi lokalni CA, proverite ponuđeni sertifikat ili ga izaberite i unesite SHA-256 fingerprint dobijen od administratora laptopa zasebnim pouzdanim kanalom. Potvrdite prikazanog izdavača CA i proširenje Windows poverenja. Wizard posebno traži potvrdu za dodavanje zapisa kada lokalni `gmanager.test` nema DNS. Konfliktni DNS ili hosts rešava administrator pre ponovnog pokušaja.
+4. U web aplikaciji dodajte stanicu ako je nova i uključite Gaming Client integraciju. Otvorite **Stanice → Identitet klijenta**, unesite prikazani ID stanice i jednokratni kod za upis u wizard i izaberite postojeći standardni lokalni nalog igrača. Kod se prenosi kao SecureString i preko stdin. Za ponovnu instalaciju sa očuvanim DPAPI identitetom potreban je isti ID stanice, uz postojeći nalog i server.
+5. Sačekajte da wizard potvrdi LocalSystem servis, Shell i recovery zadatke, lokalnu zaštitu i heartbeat koji je backend prihvatio za taj identitet i stanicu. U web prikazu proverite poslednji kontakt stanice. Fizičku proveru Shell-a, zaključavanja i oporavka izvršite na ciljnoj stanici pre prijema kupaca.
+
+Setup proverava HTTPS standardnom Windows TLS validacijom nakon potvrđenih mrežnih promena i eventualnog CA uvoza. Authenticode, CMS i hash manifest proveravaju potpisani paket. Potpisani paket, javni CA i javni Ed25519 ključ mogu se preneti na stanicu. Privatni ključevi ostaju na računaru koji ih koristi.
+
+Ako instalacija ne uspe, pregledajte `management.jsonl` i `deployment.json` u zaštićenom `%ProgramData%\GManager\Client`. Kontrolisani rollback uklanja samo sopstvene nepotvrđene trust i hosts izmene, a retry čuva upisani DPAPI identitet. Ako je povratak nedovršen, prvo pokrenite postojeći recovery. Za neuspešan upis sa isteklim ili iskorišćenim kodom proverite identitet u web prikazu pre izdavanja novog koda. Deinstalacija uklanja tačno evidentirani hosts zapis i sopstveni CA unos.
 
 ## Administratorske sesije
 
@@ -166,7 +174,7 @@ Offline repair proverava instalirani potpisani file manifest i, ako su fajlovi o
 
 ## Setup i zaseban administratorski panel
 
-Pri sledećem potpisanom publish-u ZIP uključuje `GManager-Setup.cmd` i `GManager-Management.ps1`. Iz zasebne Windows administratorske sesije pokrenite `GManager-Setup.cmd` kroz **Run as administrator**. Setup redom prikazuje System Check, Server Configuration, Installation, Station Enrollment, Verification i Finish. Interaktivno prikuplja odobreni code-signing subject/thumbprint, postojeći standardni nalog igrača, javni Ed25519 policy ključ/key ID i HTTPS backend adresu; enrollment token se i dalje unosi skriveno i prenosi kroz stdin. Parametarski Setup ostaje podržan za postojeće deployment procedure. AllSigned, CMS/file manifest, pin izdavača i eksplicitna CA potvrda ostaju obavezni.
+Potpisani ZIP uključuje `GManager-Setup.cmd` i `GManager-Management.ps1`. Wizard prikazuje dobrodošlicu, proveru računara, povezivanje sa serverom, bezbednosnu potvrdu, povezivanje stanice, instalaciju i završnu proveru. Parametarski Setup ostaje podržan za postojeće deployment procedure.
 
 Rezervni panel pokrenite iz povišene Windows administratorske sesije kada je potreban lokalni oporavak.
 
