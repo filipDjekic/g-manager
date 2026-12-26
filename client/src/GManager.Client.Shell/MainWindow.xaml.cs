@@ -126,22 +126,150 @@ public partial class MainWindow : Window
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool QueryServiceStatusEx(IntPtr service, int level, out ServiceStatus status, int size, out int needed);
     [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr handle);
     [StructLayout(LayoutKind.Sequential)] struct ServiceStatus { public uint ServiceType, State, Controls, Win32Exit, ServiceExit, CheckPoint, WaitHint, ProcessId, Flags; }
-    static void VerifyService(NamedPipeClientStream pipe)
+	[DllImport("advapi32.dll", EntryPoint = "QueryServiceConfigW",
+    SetLastError = true)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	static extern bool QueryServiceConfig(
+		IntPtr service,
+		IntPtr config,
+		uint bufferSize,
+		out uint bytesNeeded);
+
+	[StructLayout(LayoutKind.Sequential)]
+	struct ServiceConfig
+	{
+		public uint ServiceType;
+		public uint StartType;
+		public uint ErrorControl;
+		public IntPtr BinaryPathName;
+		public IntPtr LoadOrderGroup;
+		public uint TagId;
+		public IntPtr Dependencies;
+		public IntPtr ServiceStartName;
+		public IntPtr DisplayName;
+	}
+static void VerifyService(NamedPipeClientStream pipe)
+{
+    if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid)
+        || pid == 0)
     {
-        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid)) throw new UnauthorizedAccessException("Service peer unavailable");
-        var manager=OpenSCManager(null,null,1);
-        if(manager==IntPtr.Zero) throw new UnauthorizedAccessException("Service manager unavailable");
-        try {
-            var service=OpenService(manager,"GManagerClient",4);
-            if(service==IntPtr.Zero) throw new UnauthorizedAccessException("Installed Service unavailable");
-            try { if(!QueryServiceStatusEx(service,0,out var status,Marshal.SizeOf<ServiceStatus>(),out _) || status.ProcessId!=pid || status.State!=4) throw new UnauthorizedAccessException("Untrusted pipe server"); }
-            finally { CloseServiceHandle(service); }
-        } finally { CloseServiceHandle(manager); }
-        using var process = OpenProcess(0x1000, false, (int)pid);
-        var path = new StringBuilder(32768); uint length = (uint)path.Capacity;
-        if (process.IsInvalid || !QueryFullProcessImageName(process, 0, path, ref length) ||
-            !path.ToString().Equals(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GManager Client", "service", "GManager.Client.Service.exe"), StringComparison.OrdinalIgnoreCase)) throw new UnauthorizedAccessException("Untrusted Service peer");
+        throw new UnauthorizedAccessException(
+            "Service peer unavailable");
     }
+
+    const uint SC_MANAGER_CONNECT = 0x0001;
+    const uint SERVICE_QUERY_CONFIG = 0x0001;
+    const uint SERVICE_QUERY_STATUS = 0x0004;
+    const uint SERVICE_RUNNING = 0x0004;
+    const uint SERVICE_WIN32_OWN_PROCESS = 0x0010;
+
+    var manager = OpenSCManager(null, null, SC_MANAGER_CONNECT);
+
+    if (manager == IntPtr.Zero)
+        throw new UnauthorizedAccessException(
+            "Service manager unavailable");
+
+    try
+    {
+        var service = OpenService(
+            manager,
+            "GManagerClient",
+            SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS);
+
+        if (service == IntPtr.Zero)
+            throw new UnauthorizedAccessException(
+                "Installed Service unavailable");
+
+        try
+        {
+            // 1. Confirm the pipe belongs to the running service.
+            if (!QueryServiceStatusEx(
+                    service,
+                    0,
+                    out var status,
+                    Marshal.SizeOf<ServiceStatus>(),
+                    out _)
+                || status.State != SERVICE_RUNNING
+                || status.ProcessId != pid)
+            {
+                throw new UnauthorizedAccessException(
+                    "Untrusted pipe server");
+            }
+
+            // 2. Read the registered service configuration.
+            QueryServiceConfig(
+                service,
+                IntPtr.Zero,
+                0,
+                out uint needed);
+
+            int error = Marshal.GetLastWin32Error();
+
+            if (error != 122
+                || needed < Marshal.SizeOf<ServiceConfig>()
+                || needed > 65536)
+            {
+                throw new UnauthorizedAccessException(
+                    $"Service configuration unavailable. Win32: {error}");
+            }
+
+            IntPtr buffer = Marshal.AllocHGlobal((int)needed);
+
+            try
+            {
+                if (!QueryServiceConfig(
+                        service,
+                        buffer,
+                        needed,
+                        out _))
+                {
+                    throw new UnauthorizedAccessException(
+                        $"Cannot read Service configuration. Win32: {Marshal.GetLastWin32Error()}");
+                }
+
+                var config =
+                    Marshal.PtrToStructure<ServiceConfig>(buffer);
+
+                if (config.ServiceType != SERVICE_WIN32_OWN_PROCESS)
+                {
+                    throw new UnauthorizedAccessException(
+                        "Unexpected Service type");
+                }
+
+                string? actual =
+                    Marshal.PtrToStringUni(config.BinaryPathName);
+
+                string expected = "\"" + Path.Combine(
+                    Environment.GetFolderPath(
+                        Environment.SpecialFolder.ProgramFiles),
+                    "GManager Client",
+                    "service",
+                    "GManager.Client.Service.exe") + "\"";
+
+                if (!string.Equals(
+                        actual,
+                        expected,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new UnauthorizedAccessException(
+                        "Untrusted Service configuration");
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(service);
+        }
+    }
+    finally
+    {
+        CloseServiceHandle(manager);
+    }
+}
 
     async Task RefreshStatus()
     {
@@ -164,7 +292,30 @@ public partial class MainWindow : Window
                 if(development && response.Error is not null) Error.Text="Development: "+response.Error;
             }
         }
-        catch { if (!acting && version == actionVersion) ServiceUnavailable(); }
+		catch (Exception ex)
+		{
+			if (!acting && version == actionVersion)
+			{
+				try
+				{
+					string directory = Path.Combine(
+						Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+						"GManager", "Diagnostics");
+
+					Directory.CreateDirectory(directory);
+
+					File.AppendAllText(
+						Path.Combine(directory, "shell-ipc.log"),
+						$"{DateTimeOffset.UtcNow:O} | {ex.GetType().FullName} | {ex.Message}{Environment.NewLine}");
+				}
+				catch
+				{
+					// Dijagnostika ne sme prekinuti Shell.
+				}
+
+				ServiceUnavailable();
+			}
+		}
         finally { refreshing = false; }
     }
 
@@ -410,7 +561,14 @@ public partial class MainWindow : Window
     void UpdateControls()
     {
         bool available = serviceAvailable && !acting && !sessionExpired;
-        bool login = available && currentState.Mode is ClientMode.Login or ClientMode.AdministrativeLogin && currentState.SessionId is not null;
+		bool login = available &&
+			(
+				(currentState.Mode == ClientMode.Login &&
+				 currentState.SessionId is not null)
+				||
+				(currentState.Mode == ClientMode.AdministrativeLogin &&
+				 currentState.Administrative is not null)
+			);
         UpdateAdministrativeControls(available);
         Email.IsEnabled = Password.IsEnabled = RevealedPassword.IsEnabled = RevealPassword.IsEnabled = Login.IsEnabled = login;
         Dashboard.SetBusy(acting, serviceAvailable && !sessionExpired && sessionId is not null && currentState.Mode == ClientMode.Active);
