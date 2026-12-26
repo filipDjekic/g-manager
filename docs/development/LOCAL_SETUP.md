@@ -90,7 +90,7 @@ Na jednom laptopu koristite `https://localhost:8443/`. Caddy prosleđuje API bac
 
 ## Početni podaci i razvoj Client-a
 
-Migracije kreiraju šemu i ugrađene referentne podatke, ali ne pune kompletnu demo igraonicu. [Development seed](../DEVELOPMENT_SEED.md) je odvojen i zahteva postojeći `owner@example.com` nalog. Posle seed-a proverite konkretne resource dodele zaposlenih pre gaming operative.
+Migracije kreiraju šemu i ugrađene referentne podatke, ali ne pune kompletnu demo igraonicu. [Development seed](../DEVELOPMENT_SEED.md) zahteva aktivan bootstrap OWNER sa adresom iz `INITIAL_OWNER_EMAIL`. Posle seed-a proverite konkretne dodele resursa zaposlenima pre gaming operative.
 
 Skripta `start-development.ps1` priprema Debug Service i Shell i koristi simulirani enforcement. Za pripremu development stanice i pokretanje pogledajte [Windows Client vodič](../operations/WINDOWS_CLIENT.md).
 

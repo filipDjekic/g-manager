@@ -61,7 +61,7 @@ Komande su za PowerShell i izvršavaju se iz korena checkout-a. Ovo je developme
    DB_USERNAME=root
    DB_PASSWORD=<lokalna-DB-tajna>
    JWT_SECRET=<nasumicna-vrednost-od-najmanje-32-ASCII-znaka>
-   INITIAL_OWNER_EMAIL=owner@example.com
+   INITIAL_OWNER_EMAIL=owner@elitegaming.com
    INITIAL_OWNER_PASSWORD=<sopstvena-bootstrap-lozinka-najmanje-8-znakova>
    INITIAL_OWNER_NAME=Development Owner
    ```

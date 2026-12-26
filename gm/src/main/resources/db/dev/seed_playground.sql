@@ -3,6 +3,7 @@
 -- It is not a Flyway migration and must never be executed against production.
 
 SET NAMES utf8mb4;
+SET SESSION time_zone = '+00:00';
 
 DELIMITER $$
 
@@ -24,58 +25,173 @@ BEGIN
     DECLARE v_service INT;
     DECLARE v_duration INT;
     DECLARE v_order_total DECIMAL(12,2);
+    DECLARE v_owner_email VARCHAR(255);
+    DECLARE v_today DATE;
+    DECLARE v_next_monday DATE;
+    DECLARE v_lock_name VARCHAR(64);
+    DECLARE v_has_lock INT DEFAULT 0;
+    DECLARE v_cleanup_stage VARCHAR(40);
+    DECLARE EXIT HANDLER FOR 1451
+    BEGIN
+        ROLLBACK;
+        DO RELEASE_LOCK(v_lock_name);
+        SELECT CONCAT('Seed rollback during ', v_cleanup_stage,
+                      ': a dependent record is outside the cleanup scope.') AS seed_diagnostic;
+        RESIGNAL;
+    END;
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        IF v_has_lock = 1 THEN
+            DO RELEASE_LOCK(v_lock_name);
+        END IF;
+        RESIGNAL;
+    END;
 
     IF COALESCE(@gmanager_allow_dev_seed, 0) <> 1 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Refusing to seed: set @gmanager_allow_dev_seed = 1 in this development session';
     END IF;
 
-    SELECT password_hash INTO v_password_hash
-    FROM users
-    WHERE email = 'owner@elitegaming.com' AND deleted_at IS NULL
-    LIMIT 1;
-
-    IF v_password_hash IS NULL OR v_password_hash NOT LIKE '$2%' THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Development owner owner@elitegaming.com with a BCrypt password is required before seeding';
+    IF @@SESSION.foreign_key_checks <> 1 OR @@SESSION.unique_checks <> 1
+       OR FIND_IN_SET('STRICT_TRANS_TABLES', @@SESSION.sql_mode) + FIND_IN_SET('STRICT_ALL_TABLES', @@SESSION.sql_mode) = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Development seed requires strict SQL mode, foreign_key_checks=1 and unique_checks=1';
     END IF;
 
+    SET v_owner_email = COALESCE(NULLIF(TRIM(@gmanager_seed_owner_email), ''), 'owner@elitegaming.com');
+    SET v_lock_name = CONCAT('gmanager:dev-seed:', LEFT(DATABASE(), 46));
+    SELECT GET_LOCK(v_lock_name, 15) INTO v_has_lock;
+    IF COALESCE(v_has_lock, 0) <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Could not acquire development seed lock; another seed may be running';
+    END IF;
+    SET v_today = UTC_DATE();
     START TRANSACTION;
+
+    SELECT password_hash INTO v_password_hash
+    FROM users
+    WHERE email = v_owner_email AND role = 'OWNER' AND active = TRUE AND deleted_at IS NULL;
+
+    IF v_password_hash IS NULL OR v_password_hash NOT LIKE '$2%' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'An active bootstrap OWNER with BCrypt is required; check INITIAL_OWNER_EMAIL or @gmanager_seed_owner_email';
+    END IF;
 
     -- Make the cash gaming-time purchase flow available when no local price is configured yet.
     UPDATE gaming_time_price SET minute_price=2.50,time_price_version=time_price_version+1
     WHERE id=1 AND minute_price IS NULL;
 
-    -- Delete only deterministic demo rows, children before parents. Existing user data is untouched.
-    DELETE FROM notification_delivery_attempts WHERE notification_id LIKE '70000000-0000-0000-0000-%';
-    DELETE FROM notifications WHERE id LIKE '70000000-0000-0000-0000-%';
-    DELETE FROM notification_preferences WHERE recipient_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM search_preferences WHERE owner_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM dashboard_widget_preferences WHERE owner_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM saved_views WHERE owner_id LIKE '10000000-0000-0000-0000-%';
-    DELETE pt FROM customer_crm_profile_tags pt JOIN customer_crm_profiles p ON p.id=pt.profile_id WHERE p.customer_id LIKE '10000000-0000-0000-0000-%';
-    DELETE n FROM customer_crm_notes n JOIN customer_crm_profiles p ON p.id=n.profile_id WHERE p.customer_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM customer_crm_profiles WHERE customer_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM waitlist_offers WHERE id LIKE '84100000-0000-0000-0000-%';
-    DELETE FROM waitlist_offers WHERE resource_id LIKE '28200000-0000-0000-0000-%';
-    DELETE FROM waitlist_entries WHERE id LIKE '84000000-0000-0000-0000-%';
-    DELETE FROM waitlist_entries WHERE resource_id LIKE '28200000-0000-0000-0000-%';
-    DELETE FROM employee_time_off WHERE id LIKE '83000000-0000-0000-0000-%';
-    DELETE FROM report_schedules WHERE owner_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM report_templates WHERE owner_id LIKE '10000000-0000-0000-0000-%';
-    DELETE FROM audit_events WHERE id LIKE '60000000-0000-0000-0000-%';
-    DELETE FROM security_events WHERE id LIKE '62000000-0000-0000-0000-%';
-    DELETE FROM order_items WHERE id LIKE '51000000-0000-0000-0000-%';
-    DELETE FROM orders WHERE id LIKE '50000000-0000-0000-0000-%';
-    DELETE FROM reservations WHERE id LIKE '40000000-0000-0000-0000-%';
-    DELETE FROM reservations WHERE resource_id LIKE '28200000-0000-0000-0000-%';
-    DELETE FROM working_hours_exceptions WHERE location_id LIKE '28000000-0000-0000-0000-%';
-    DELETE FROM working_hours WHERE location_id LIKE '28000000-0000-0000-0000-%';
-    DELETE FROM user_location_assignments WHERE location_id LIKE '28000000-0000-0000-0000-%';
-    DELETE FROM user_resource_assignments WHERE id LIKE '28400000-0000-0000-0000-%';
-    DELETE FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%';
-    DELETE FROM areas WHERE id LIKE '28100000-0000-0000-0000-%';
-    DELETE FROM locations WHERE id LIKE '28000000-0000-0000-0000-%';
-    DELETE FROM reservation_recurrence_series WHERE id LIKE '30000000-0000-0000-0000-%';
-    DELETE FROM working_hours_exceptions WHERE id LIKE '22000000-0000-0000-0000-%';
+    -- The stable fixtures (users, catalog, locations, areas, resources and CRM profiles)
+    -- keep their keys. App sessions, orders, floor plans, identities, and other records
+    -- can safely keep their references, including orders.station_id (ON DELETE SET NULL).
+    -- Transient fixtures are reset using their exact allocated IDs, never a location
+    -- or resource prefix as a proxy for ownership.
+
+    -- Waitlist offers and timeline events are private children of a fixture entry
+    -- only when their optional links also stay inside the demo set.
+    SET v_cleanup_stage = 'waitlist cleanup';
+    DROP TEMPORARY TABLE IF EXISTS seed_demo_offers;
+    CREATE TEMPORARY TABLE seed_demo_offers (id CHAR(36) PRIMARY KEY) ENGINE=InnoDB;
+    INSERT INTO seed_demo_offers (id)
+    SELECT o.id
+    FROM waitlist_offers o
+    WHERE o.entry_id BETWEEN '84000000-0000-0000-0000-000000000001' AND '84000000-0000-0000-0000-000000000008'
+      AND (o.employee_id IS NULL OR o.employee_id BETWEEN '10000000-0000-0000-0000-000000000003' AND '10000000-0000-0000-0000-000000000007')
+      AND (o.reservation_id IS NULL
+           OR (o.reservation_id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208'
+               AND RIGHT(o.reservation_id,12) REGEXP '^[0-9]{12}$')
+           OR o.reservation_id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004')
+      AND (o.resource_id IS NULL
+           OR (o.resource_id BETWEEN '28200000-0000-0000-0000-000000000001' AND '28200000-0000-0000-0000-000000000012'
+               AND RIGHT(o.resource_id,12) REGEXP '^[0-9]{12}$')
+           OR o.resource_id BETWEEN '28200000-0000-0000-0000-000000000101' AND '28200000-0000-0000-0000-000000000103'
+           OR o.resource_id = '28200000-0000-0000-0000-000000000201')
+    FOR UPDATE;
+
+    DELETE e FROM waitlist_events e
+    LEFT JOIN seed_demo_offers o ON o.id = e.offer_id
+    WHERE e.entry_id BETWEEN '84000000-0000-0000-0000-000000000001' AND '84000000-0000-0000-0000-000000000008'
+      AND (e.offer_id IS NULL OR o.id IS NOT NULL)
+      AND (e.actor_id IS NULL
+           OR e.actor_id BETWEEN '10000000-0000-0000-0000-000000000001' AND '10000000-0000-0000-0000-000000000007'
+           OR (e.actor_id BETWEEN '10000000-0000-0000-0000-000000000101' AND '10000000-0000-0000-0000-000000000136'
+               AND RIGHT(e.actor_id,12) REGEXP '^[0-9]{12}$'));
+    DELETE o FROM waitlist_offers o JOIN seed_demo_offers d ON d.id = o.id;
+    DELETE FROM waitlist_entries
+    WHERE id BETWEEN '84000000-0000-0000-0000-000000000001' AND '84000000-0000-0000-0000-000000000008';
+    DROP TEMPORARY TABLE seed_demo_offers;
+
+    -- Clean completed demo administrative runs. Live access, command sequences,
+    -- and access involving a non-fixture administrator or grantor stay in place.
+    SET v_cleanup_stage = 'station administrative access cleanup';
+    DROP TEMPORARY TABLE IF EXISTS seed_demo_admin_access;
+    CREATE TEMPORARY TABLE seed_demo_admin_access (id CHAR(36) PRIMARY KEY, station_id CHAR(36) NOT NULL) ENGINE=InnoDB;
+    INSERT INTO seed_demo_admin_access (id, station_id)
+    SELECT a.id, a.station_id
+    FROM station_administrative_access a
+    WHERE a.status = 'ENDED'
+      AND a.administrator_id IN ('10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002')
+      AND a.granted_by IN ('10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002')
+      AND ((a.station_id BETWEEN '28200000-0000-0000-0000-000000000001' AND '28200000-0000-0000-0000-000000000012'
+            AND RIGHT(a.station_id,12) REGEXP '^[0-9]{12}$')
+           OR a.station_id BETWEEN '28200000-0000-0000-0000-000000000101' AND '28200000-0000-0000-0000-000000000103'
+           OR a.station_id = '28200000-0000-0000-0000-000000000201')
+    FOR UPDATE;
+
+    DELETE c FROM station_commands c
+    JOIN seed_demo_admin_access d ON d.id = c.administrative_access_id AND d.station_id = c.station_id;
+    DELETE a FROM station_administrative_action a JOIN seed_demo_admin_access d ON d.id = a.access_id;
+    DELETE a FROM station_administrative_access a JOIN seed_demo_admin_access d ON d.id = a.id AND a.status = 'ENDED';
+    DROP TEMPORARY TABLE seed_demo_admin_access;
+
+    -- Notification deliveries exist only for their parent notification.
+    SET v_cleanup_stage = 'notification and fixture cleanup';
+    DELETE a FROM notification_delivery_attempts a JOIN notifications n ON n.id = a.notification_id
+    WHERE n.id BETWEEN '70000000-0000-0000-0000-000000000001' AND '70000000-0000-0000-0000-000000000024'
+      AND RIGHT(n.id,12) REGEXP '^[0-9]{12}$';
+    DELETE FROM notifications
+    WHERE id BETWEEN '70000000-0000-0000-0000-000000000001' AND '70000000-0000-0000-0000-000000000024'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$';
+    DELETE FROM notification_preferences
+    WHERE id BETWEEN '71000000-0000-0000-0000-000000000001' AND '71000000-0000-0000-0000-000000000002';
+    DELETE FROM search_preferences
+    WHERE id BETWEEN '85000000-0000-0000-0000-000000000001' AND '85000000-0000-0000-0000-000000000002';
+    DELETE FROM dashboard_widget_preferences
+    WHERE id BETWEEN '85100000-0000-0000-0000-000000000001' AND '85100000-0000-0000-0000-000000000003';
+    DELETE FROM saved_views
+    WHERE id BETWEEN '85200000-0000-0000-0000-000000000001' AND '85200000-0000-0000-0000-000000000002';
+    DELETE FROM employee_time_off
+    WHERE id BETWEEN '83000000-0000-0000-0000-000000000001' AND '83000000-0000-0000-0000-000000000003';
+    DELETE FROM report_schedules
+    WHERE id = '86000000-0000-0000-0000-000000000001';
+    DELETE FROM report_templates
+    WHERE id BETWEEN '86100000-0000-0000-0000-000000000001' AND '86100000-0000-0000-0000-000000000002';
+    DELETE FROM audit_events
+    WHERE id BETWEEN '60000000-0000-0000-0000-000000000001' AND '60000000-0000-0000-0000-000000000208'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$';
+    DELETE FROM security_events
+    WHERE id BETWEEN '62000000-0000-0000-0000-000000000001' AND '62000000-0000-0000-0000-000000000002';
+    SET v_cleanup_stage = 'order cleanup';
+    DELETE FROM order_items
+    WHERE id BETWEEN '51000000-0000-0000-0000-000000000011' AND '51000000-0000-0000-0000-000000001202'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$'
+      AND (RIGHT(id,1) = '1' OR (RIGHT(id,1) = '2' AND SUBSTRING(id,35,1) IN ('0','2','4','6','8')));
+    DELETE FROM orders
+    WHERE id BETWEEN '50000000-0000-0000-0000-000000000001' AND '50000000-0000-0000-0000-000000000120'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$';
+    SET v_cleanup_stage = 'reservation and recurrence cleanup';
+    DELETE FROM reservations
+    WHERE (id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$')
+       OR id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004';
+    DELETE FROM reservation_recurrence_series
+    WHERE id = '30000000-0000-0000-0000-000000000001';
+    DELETE FROM working_hours_exceptions
+    WHERE id BETWEEN '22000000-0000-0000-0000-000000000001' AND '22000000-0000-0000-0000-000000000002';
+
+    -- CRM profiles may already contain app-created notes and tags.
+    DELETE FROM customer_crm_notes
+    WHERE id BETWEEN '82000000-0000-0000-0000-000000000003' AND '82000000-0000-0000-0000-000000000036'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$'
+      AND RIGHT(id,2) IN ('03','06','09','12','15','18','21','24','27','30','33','36');
+
     INSERT INTO users (id,name,email,password_hash,role,active,avatar_url,created_at,updated_at,version,deleted_at,deleted_by,deletion_reason) VALUES
     ('10000000-0000-0000-0000-000000000001','Miloš Jovanović','owner.demo@gmanager.test',v_password_hash,'OWNER',TRUE,NULL,UTC_TIMESTAMP(6)-INTERVAL 400 DAY,UTC_TIMESTAMP(6),0,NULL,NULL,NULL),
     ('10000000-0000-0000-0000-000000000002','Ana Petrović','admin.demo@gmanager.test',v_password_hash,'ADMIN',TRUE,NULL,UTC_TIMESTAMP(6)-INTERVAL 360 DAY,UTC_TIMESTAMP(6),0,NULL,NULL,NULL),
@@ -84,7 +200,11 @@ BEGIN
     ('10000000-0000-0000-0000-000000000005','Stefan Savić','stefan.employee@gmanager.test',v_password_hash,'EMPLOYEE',TRUE,NULL,UTC_TIMESTAMP(6)-INTERVAL 270 DAY,UTC_TIMESTAMP(6),0,NULL,NULL,NULL),
     ('10000000-0000-0000-0000-000000000006','Milica Ristić','milica.employee@gmanager.test',v_password_hash,'EMPLOYEE',TRUE,NULL,UTC_TIMESTAMP(6)-INTERVAL 240 DAY,UTC_TIMESTAMP(6),0,NULL,NULL,NULL),
     ('10000000-0000-0000-0000-000000000007','Bivši zaposleni','inactive.employee@gmanager.test',v_password_hash,'EMPLOYEE',FALSE,NULL,UTC_TIMESTAMP(6)-INTERVAL 220 DAY,UTC_TIMESTAMP(6)-INTERVAL 20 DAY,0,NULL,NULL,NULL)
-    ON DUPLICATE KEY UPDATE name=VALUES(name),email=VALUES(email),password_hash=VALUES(password_hash),role=VALUES(role),active=VALUES(active),deleted_at=NULL,deleted_by=NULL,deletion_reason=NULL,updated_at=UTC_TIMESTAMP(6);
+    AS fixture
+    -- Strict mode rejects NULL on a primary key. An email collision must never
+    -- turn an existing account with a different ID into a demo account.
+    ON DUPLICATE KEY UPDATE id=IF(users.id=fixture.id AND users.email=fixture.email, users.id, NULL),
+        name=fixture.name,role=fixture.role,active=fixture.active,deleted_at=NULL,deleted_by=NULL,deletion_reason=NULL,updated_at=UTC_TIMESTAMP(6);
 
     SET v_i = 1;
     WHILE v_i <= 36 DO
@@ -94,7 +214,9 @@ BEGIN
                        ELT(1+MOD(v_i*5,12),'Marković','Đorđević','Pavlović','Stojanović','Milošević','Lukić','Kostić','Tomić','Popović','Matić','Živković','Radić')),
                 CONCAT('kupac',LPAD(v_i,2,'0'),'@demo.gmanager.test'),v_password_hash,'CUSTOMER',
                 IF(v_i=36,FALSE,TRUE),NULL,UTC_TIMESTAMP(6)-INTERVAL (20+v_i*7) DAY,UTC_TIMESTAMP(6),0,NULL,NULL,NULL)
-        ON DUPLICATE KEY UPDATE name=VALUES(name),email=VALUES(email),password_hash=VALUES(password_hash),role='CUSTOMER',active=VALUES(active),deleted_at=NULL,deleted_by=NULL,deletion_reason=NULL,updated_at=UTC_TIMESTAMP(6);
+        AS fixture
+        ON DUPLICATE KEY UPDATE id=IF(users.id=fixture.id AND users.email=fixture.email, users.id, NULL),
+            name=fixture.name,role=fixture.role,active=fixture.active,deleted_at=NULL,deleted_by=NULL,deletion_reason=NULL,updated_at=UTC_TIMESTAMP(6);
         SET v_i = v_i + 1;
     END WHILE;
 
@@ -122,50 +244,78 @@ BEGIN
 
     INSERT INTO locations (id,code,name,address,description,timezone,active,created_at,updated_at,version) VALUES
     ('28000000-0000-0000-0000-000000000001','NOVI-BEOGRAD','G-Manager Arena Novi Beograd','Bulevar umetnosti 12, Beograd','Glavna igraonica sa PC, konzolnom i simulator zonom.','Europe/Belgrade',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('28000000-0000-0000-0000-000000000002','ZEMUN','G-Manager Arena Zemun','Glavna 88, Zemun','Kompaktna lokacija za konzole i timske sesije.','Europe/Belgrade',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
+    ('28000000-0000-0000-0000-000000000002','ZEMUN','G-Manager Arena Zemun','Glavna 88, Zemun','Kompaktna lokacija za konzole i timske sesije.','Europe/Belgrade',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0) AS fixture
+    ON DUPLICATE KEY UPDATE id=IF(locations.id=fixture.id, locations.id, NULL);
     INSERT INTO working_hours (id,location_id,day_of_week,open_time,close_time,active,created_at,updated_at,version)
-      SELECT UUID(),'28000000-0000-0000-0000-000000000001',day_of_week,open_time,close_time,active,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0 FROM working_hours WHERE location_id IS NULL;
-    INSERT INTO working_hours (id,location_id,day_of_week,open_time,close_time,active,created_at,updated_at,version)
-      SELECT UUID(),'28000000-0000-0000-0000-000000000002',day_of_week,CASE WHEN day_of_week IN ('SATURDAY','SUNDAY') THEN '11:00:00' ELSE '14:00:00' END,'23:00:00',active,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0 FROM working_hours WHERE location_id IS NULL;
+    SELECT CONCAT('28500000-0000-0000-0000-', LPAD(l.location_number * 10 + d.day_number,12,'0')),
+           l.id, d.day_of_week,
+           IF(d.day_number >= 6, '10:00:00', '12:00:00'),
+           IF(d.day_number IN (5,6), '01:00:00', '23:00:00'),
+           TRUE, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 0
+    FROM (
+        SELECT '28000000-0000-0000-0000-000000000001' AS id, 1 AS location_number
+        UNION ALL SELECT '28000000-0000-0000-0000-000000000002', 2
+    ) l
+    CROSS JOIN (
+        SELECT 'MONDAY' AS day_of_week, 1 AS day_number
+        UNION ALL SELECT 'TUESDAY', 2 UNION ALL SELECT 'WEDNESDAY', 3
+        UNION ALL SELECT 'THURSDAY', 4 UNION ALL SELECT 'FRIDAY', 5
+        UNION ALL SELECT 'SATURDAY', 6 UNION ALL SELECT 'SUNDAY', 7
+    ) d
+    WHERE NOT EXISTS (
+        SELECT 1 FROM working_hours h WHERE h.location_id=l.id AND h.day_of_week=d.day_of_week
+    );
     INSERT INTO areas (id,location_id,code,name,description,active,display_order,map_width,map_height,created_at,updated_at,version) VALUES
     ('28100000-0000-0000-0000-000000000001','28000000-0000-0000-0000-000000000001','PC-ARENA','PC Arena','Glavna sala sa 240 Hz stanicama.',TRUE,1,1200,700,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('28100000-0000-0000-0000-000000000002','28000000-0000-0000-0000-000000000001','CONSOLE','Console Lounge','PS5 i VIP deo.',TRUE,2,900,600,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('28100000-0000-0000-0000-000000000003','28000000-0000-0000-0000-000000000002','ZEMUN-LOUNGE','Zemun Lounge','Konzolna zona.',TRUE,1,900,520,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
+    ('28100000-0000-0000-0000-000000000003','28000000-0000-0000-0000-000000000002','ZEMUN-LOUNGE','Zemun Lounge','Konzolna zona.',TRUE,1,900,520,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0) AS fixture
+    ON DUPLICATE KEY UPDATE id=IF(areas.id=fixture.id, areas.id, NULL);
     SET v_i=1;
     WHILE v_i<=12 DO
       INSERT INTO physical_resources (id,area_id,service_id,code,name,resource_type,description,active,bookable,capacity,display_order,map_x,map_y,map_width,map_height,rotation,created_at,updated_at,version)
-      VALUES (CONCAT('28200000-0000-0000-0000-',LPAD(v_i,12,'0')),'28100000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',CONCAT('PC-',LPAD(v_i,2,'0')),CONCAT('Gaming PC ',LPAD(v_i,2,'0')),'GAMING_PC','Ryzen 7, RTX grafika, 240 Hz monitor',TRUE,TRUE,1,v_i,40+MOD(v_i-1,6)*185,60+FLOOR((v_i-1)/6)*260,150,100,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
+      VALUES (CONCAT('28200000-0000-0000-0000-',LPAD(v_i,12,'0')),'28100000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',CONCAT('PC-',LPAD(v_i,2,'0')),CONCAT('Gaming PC ',LPAD(v_i,2,'0')),'GAMING_PC','Ryzen 7, RTX grafika, 240 Hz monitor',TRUE,TRUE,1,v_i,40+MOD(v_i-1,6)*185,60+FLOOR((v_i-1)/6)*260,150,100,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0) AS fixture
+      ON DUPLICATE KEY UPDATE id=IF(physical_resources.id=fixture.id, physical_resources.id, NULL);
       SET v_i=v_i+1;
     END WHILE;
     INSERT INTO physical_resources (id,area_id,service_id,code,name,resource_type,description,active,bookable,capacity,display_order,map_x,map_y,map_width,map_height,rotation,created_at,updated_at,version) VALUES
     ('28200000-0000-0000-0000-000000000101','28100000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','PS5-01','PlayStation 5 Sofa 1','PLAYSTATION','PS5, OLED ekran i četiri kontrolera',TRUE,TRUE,4,1,60,80,240,140,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('28200000-0000-0000-0000-000000000102','28100000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000003','SIM-01','Racing Simulator 1','SIMULATOR','Direct-drive volan i ultrawide ekran',TRUE,TRUE,1,2,390,80,180,260,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('28200000-0000-0000-0000-000000000103','28100000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000004','VIP-01','VIP soba Alpha','VIP_ROOM','Privatna soba za tim i goste',TRUE,TRUE,8,3,620,70,230,300,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('28200000-0000-0000-0000-000000000201','28100000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000002','PS5-Z01','PlayStation Zemun 1','PLAYSTATION','PS5 stanica za četiri igrača',TRUE,TRUE,4,1,80,80,240,140,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
-    INSERT INTO user_location_assignments (id,user_id,location_id,active,created_at,updated_at,version) VALUES
-    ('28300000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000003','28000000-0000-0000-0000-000000000001',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('28300000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004','28000000-0000-0000-0000-000000000001',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('28300000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000005','28000000-0000-0000-0000-000000000002',TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
+    ('28200000-0000-0000-0000-000000000201','28100000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000002','PS5-Z01','PlayStation Zemun 1','PLAYSTATION','PS5 stanica za četiri igrača',TRUE,TRUE,4,1,80,80,240,140,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0) AS fixture
+    ON DUPLICATE KEY UPDATE id=IF(physical_resources.id=fixture.id, physical_resources.id, NULL);
+    INSERT INTO user_location_assignments (id,user_id,location_id,active,created_at,updated_at,version)
+    SELECT f.id,f.user_id,f.location_id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
+    FROM (
+        SELECT '28300000-0000-0000-0000-000000000001' AS id,
+               '10000000-0000-0000-0000-000000000003' AS user_id,
+               '28000000-0000-0000-0000-000000000001' AS location_id
+        UNION ALL SELECT '28300000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004','28000000-0000-0000-0000-000000000001'
+        UNION ALL SELECT '28300000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000005','28000000-0000-0000-0000-000000000002'
+    ) f
+    WHERE NOT EXISTS (
+        SELECT 1 FROM user_location_assignments a WHERE a.user_id=f.user_id AND a.location_id=f.location_id
+    );
 
     INSERT INTO user_resource_assignments (id,user_id,resource_id,active,created_at,updated_at,version)
-    SELECT CONCAT('28400000-0000-0000-0000-',RIGHT(id,12)),
-           '10000000-0000-0000-0000-000000000003',id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
-    FROM physical_resources WHERE id LIKE '28200000-0000-0000-0000-%' AND resource_type='GAMING_PC';
+    SELECT CONCAT('28400000-0000-0000-0000-',RIGHT(r.id,12)),
+           '10000000-0000-0000-0000-000000000003',r.id,TRUE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0
+    FROM physical_resources r
+    WHERE r.id BETWEEN '28200000-0000-0000-0000-000000000001' AND '28200000-0000-0000-0000-000000000012'
+      AND RIGHT(r.id,12) REGEXP '^[0-9]{12}$'
+      AND NOT EXISTS (
+        SELECT 1 FROM user_resource_assignments a
+        WHERE a.resource_id=r.id AND a.user_id='10000000-0000-0000-0000-000000000003'
+      );
 
-    UPDATE working_hours SET open_time='12:00:00',close_time='23:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week IN ('MONDAY','TUESDAY','WEDNESDAY','THURSDAY');
+    INSERT INTO working_hours_exceptions (id,location_id,exception_date,description,full_day_closed,override_open_time,override_close_time,created_at,updated_at,version) VALUES
+    ('22000000-0000-0000-0000-000000000001','28000000-0000-0000-0000-000000000001',v_today+INTERVAL 35 DAY,'Planirano održavanje',TRUE,NULL,NULL,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
+    ('22000000-0000-0000-0000-000000000002','28000000-0000-0000-0000-000000000001',v_today+INTERVAL 42 DAY,'Produženo radno vreme za turnir',FALSE,'10:00:00','02:00:00',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
 
-    UPDATE working_hours SET open_time='12:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='FRIDAY';
-    UPDATE working_hours SET open_time='10:00:00',close_time='01:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='SATURDAY';
-    UPDATE working_hours SET open_time='10:00:00',close_time='23:00:00',active=TRUE,updated_at=UTC_TIMESTAMP(6),version=version+1 WHERE day_of_week='SUNDAY';
-    INSERT INTO working_hours_exceptions (id,exception_date,description,full_day_closed,override_open_time,override_close_time,created_at,updated_at,version) VALUES
-    ('22000000-0000-0000-0000-000000000001',UTC_DATE()+INTERVAL 35 DAY,'Planirano održavanje',TRUE,NULL,NULL,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
-    ('22000000-0000-0000-0000-000000000002',UTC_DATE()+INTERVAL 42 DAY,'Produženo radno vreme za turnir',FALSE,'10:00:00','02:00:00',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
-
-    -- 224 non-overlapping reservations over 16 weeks. Weekend/evening demand is intentionally higher.
+    -- 208 non-overlapping reservations over 16 weeks. Weekend/evening demand is intentionally higher.
     SET v_day_offset = -90;
     SET v_sequence = 1;
     WHILE v_day_offset <= 21 DO
-        SET v_date = UTC_DATE() + INTERVAL v_day_offset DAY;
+        SET v_date = v_today + INTERVAL v_day_offset DAY;
         SET v_daily_count = CASE DAYOFWEEK(v_date) WHEN 7 THEN 4 WHEN 6 THEN 3 WHEN 1 THEN 2 ELSE 1 END;
         SET v_j = 0;
         WHILE v_j < v_daily_count DO
@@ -176,9 +326,9 @@ BEGIN
             SET v_start = TIMESTAMP(v_date) + INTERVAL (13 + v_j*2) HOUR;
             SET v_end = v_start + INTERVAL v_duration MINUTE;
             SET v_status = CASE
-                WHEN v_date < UTC_DATE() THEN CASE WHEN v_service=1 AND MOD(v_day_offset,7)=0 THEN 'NO_SHOW'
+                WHEN v_date < v_today THEN CASE WHEN v_service=1 AND MOD(v_day_offset,7)=0 THEN 'NO_SHOW'
                     ELSE CASE MOD(v_sequence,10) WHEN 8 THEN 'CANCELLED' WHEN 9 THEN 'REJECTED' ELSE 'COMPLETED' END END
-                WHEN v_date = UTC_DATE() THEN CASE WHEN v_end <= UTC_TIMESTAMP() THEN 'COMPLETED' WHEN v_j=0 THEN 'PENDING' ELSE 'CONFIRMED' END
+                WHEN v_date = v_today THEN CASE WHEN v_end <= UTC_TIMESTAMP() THEN 'COMPLETED' WHEN v_j=0 THEN 'PENDING' ELSE 'CONFIRMED' END
                 ELSE CASE WHEN MOD(v_sequence,10)<2 THEN 'PENDING' WHEN MOD(v_sequence,10)=9 THEN 'CANCELLED' ELSE 'CONFIRMED' END END;
             INSERT INTO reservations (id,customer_id,employee_id,service_id,start_time,end_time,status,note,created_at,updated_at,version,recurrence_series_id)
             VALUES (CONCAT('40000000-0000-0000-0000-',LPAD(v_sequence,12,'0')),
@@ -201,10 +351,10 @@ BEGIN
 
     INSERT INTO reservation_recurrence_series (id,customer_id,frequency,interval_value,requested_occurrences,conflict_policy,created_at,updated_at,version)
     VALUES ('30000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000101','WEEKLY',1,4,'ALL_OR_NOTHING',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
-    SET @next_monday = UTC_DATE()+INTERVAL (CASE WHEN MOD(9-DAYOFWEEK(UTC_DATE()),7)=0 THEN 7 ELSE MOD(9-DAYOFWEEK(UTC_DATE()),7) END) DAY;
+    SET v_next_monday = v_today+INTERVAL (CASE WHEN MOD(9-DAYOFWEEK(v_today),7)=0 THEN 7 ELSE MOD(9-DAYOFWEEK(v_today),7) END) DAY;
     SET v_i=0;
     WHILE v_i<4 DO
-        SET v_start=TIMESTAMP(@next_monday+INTERVAL (v_i*7) DAY)+INTERVAL 12 HOUR;
+        SET v_start=TIMESTAMP(v_next_monday+INTERVAL (v_i*7) DAY)+INTERVAL 12 HOUR;
         INSERT INTO reservations (id,customer_id,employee_id,service_id,start_time,end_time,status,note,created_at,updated_at,version,recurrence_series_id)
         VALUES (CONCAT('40000000-0000-0000-0001-',LPAD(v_i+1,12,'0')),'10000000-0000-0000-0000-000000000101','10000000-0000-0000-0000-000000000006',
                 '20000000-0000-0000-0000-000000000001',v_start,v_start+INTERVAL 60 MINUTE,'CONFIRMED','Nedeljni trening',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0,'30000000-0000-0000-0000-000000000001');
@@ -214,7 +364,8 @@ BEGIN
     INSERT INTO audit_events (id,actor_id,actor_role,action,resource_type,resource_id,before_data,after_data,reason,visibility,created_at,updated_at,version)
     SELECT CONCAT('60000000-0000-0000-0000-',RIGHT(id,12)),'10000000-0000-0000-0000-000000000001','OWNER','RESERVATION_STATUS_CHANGED','RESERVATION',id,
            '{"status":"CONFIRMED"}',CONCAT('{"status":"',status,'"}'),IF(status IN ('CANCELLED','REJECTED'),'Promena evidentirana u demo scenariju',NULL),'MANAGEMENT',updated_at,updated_at,0
-    FROM reservations WHERE id LIKE '40000000-0000-0000-0000-%' AND status IN ('COMPLETED','CANCELLED','REJECTED','NO_SHOW');
+    FROM reservations WHERE id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$' AND status IN ('COMPLETED','CANCELLED','REJECTED','NO_SHOW');
 
     -- 120 orders with non-uniform historic/current status and exact line totals.
     SET v_i=1;
@@ -227,7 +378,7 @@ BEGIN
         VALUES (CONCAT('50000000-0000-0000-0000-',LPAD(v_i,12,'0')),
                 CONCAT('10000000-0000-0000-0000-',LPAD(100+v_customer,12,'0')),
                 IF(v_status='CREATED',NULL,CONCAT('10000000-0000-0000-0000-',LPAD(3+MOD(v_i,3),12,'0'))),v_status,v_order_total,
-                TIMESTAMP(UTC_DATE()+INTERVAL v_day_offset DAY)+INTERVAL (10+MOD(v_i,10)) HOUR,UTC_TIMESTAMP(6),0);
+                TIMESTAMP(v_today+INTERVAL v_day_offset DAY)+INTERVAL (10+MOD(v_i,10)) HOUR,UTC_TIMESTAMP(6),0);
         INSERT INTO order_items (id,order_id,product_id,quantity,unit_price,line_total)
         VALUES (CONCAT('51000000-0000-0000-0000-',LPAD(v_i*10+1,12,'0')),CONCAT('50000000-0000-0000-0000-',LPAD(v_i,12,'0')),
                 '20000000-0000-0000-0000-000000000101',1+MOD(v_i,3),220.00,(1+MOD(v_i,3))*220.00);
@@ -244,13 +395,17 @@ BEGIN
     ('81000000-0000-0000-0000-000000000002','Turniri','turniri',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('81000000-0000-0000-0000-000000000003','VIP','vip',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0),
     ('81000000-0000-0000-0000-000000000004','Novi gost','novi gost',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0)
-    ON DUPLICATE KEY UPDATE name=VALUES(name),normalized_name=VALUES(normalized_name),updated_at=UTC_TIMESTAMP(6);
+    AS fixture
+    ON DUPLICATE KEY UPDATE id=IF(customer_crm_tags.id=fixture.id, customer_crm_tags.id, NULL),
+        name=fixture.name,normalized_name=fixture.normalized_name,updated_at=UTC_TIMESTAMP(6);
     SET v_i=1;
     WHILE v_i<=36 DO
         INSERT INTO customer_crm_profiles (id,customer_id,created_at,updated_at,version)
-        VALUES (CONCAT('80000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('10000000-0000-0000-0000-',LPAD(100+v_i,12,'0')),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0);
+        VALUES (CONCAT('80000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('10000000-0000-0000-0000-',LPAD(100+v_i,12,'0')),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),0) AS fixture
+        ON DUPLICATE KEY UPDATE id=IF(customer_crm_profiles.id=fixture.id, customer_crm_profiles.id, NULL);
         INSERT INTO customer_crm_profile_tags (profile_id,tag_id)
-        VALUES (CONCAT('80000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('81000000-0000-0000-0000-',LPAD(1+MOD(v_i,4),12,'0')));
+        VALUES (CONCAT('80000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('81000000-0000-0000-0000-',LPAD(1+MOD(v_i,4),12,'0')))
+        ON DUPLICATE KEY UPDATE tag_id=customer_crm_profile_tags.tag_id;
         IF MOD(v_i,3)=0 THEN
             INSERT INTO customer_crm_notes (id,profile_id,body,created_by,expires_at,created_at,updated_at,version)
             VALUES (CONCAT('82000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('80000000-0000-0000-0000-',LPAD(v_i,12,'0')),
@@ -266,10 +421,11 @@ BEGIN
 
     SET v_i=1;
     WHILE v_i<=8 DO
-        INSERT INTO waitlist_entries (id,customer_id,employee_id,service_id,desired_start,status,active_key,created_at,updated_at,version,queue_entered_at)
+        INSERT INTO waitlist_entries (id,customer_id,employee_id,service_id,desired_start,status,active_key,created_at,updated_at,version,queue_entered_at,created_by_id,status_changed_at)
         VALUES (CONCAT('84000000-0000-0000-0000-',LPAD(v_i,12,'0')),CONCAT('10000000-0000-0000-0000-',LPAD(100+v_i,12,'0')),
                 CONCAT('10000000-0000-0000-0000-',LPAD(3+MOD(v_i,3),12,'0')),'20000000-0000-0000-0000-000000000004',
-                TIMESTAMP(UTC_DATE()+INTERVAL (7+v_i) DAY)+INTERVAL 18 HOUR,IF(v_i<=6,'WAITING','CANCELLED'),IF(v_i<=6,CONCAT('demo-waitlist-',v_i),NULL),UTC_TIMESTAMP(6)-INTERVAL v_i DAY,UTC_TIMESTAMP(6),0,UTC_TIMESTAMP(6)-INTERVAL v_i DAY);
+                TIMESTAMP(v_today+INTERVAL (7+v_i) DAY)+INTERVAL 18 HOUR,IF(v_i<=6,'WAITING','CANCELLED'),IF(v_i<=6,CONCAT('demo-waitlist-',v_i),NULL),UTC_TIMESTAMP(6)-INTERVAL v_i DAY,UTC_TIMESTAMP(6),0,
+                UTC_TIMESTAMP(6)-INTERVAL v_i DAY,CONCAT('10000000-0000-0000-0000-',LPAD(100+v_i,12,'0')),UTC_TIMESTAMP(6)-INTERVAL v_i DAY);
         SET v_i=v_i+1;
     END WHILE;
 
@@ -309,33 +465,50 @@ BEGIN
     ('62000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002',NULL,'LOGIN_SUCCESS','Firefox on Linux',REPEAT('b',64),UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6)-INTERVAL 1 DAY,0);
 
     -- Executable integrity assertions. Any failure rolls the whole transaction back.
-    IF (SELECT COUNT(*) FROM reservations WHERE id LIKE '40000000-0000-0000-0000-%' OR id LIKE '40000000-0000-0000-0001-%') <> v_sequence+3 THEN
+    IF (SELECT COUNT(*) FROM reservations WHERE (id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208'
+      AND RIGHT(id,12) REGEXP '^[0-9]{12}$') OR id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004') <> v_sequence+3 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Seed validation failed: generated reservation count mismatch';
     END IF;
-    IF EXISTS (SELECT 1 FROM reservations r JOIN catalog_items c ON c.id=r.service_id WHERE r.id LIKE '40000000-%' AND TIMESTAMPDIFF(MINUTE,r.start_time,r.end_time)<>c.duration_minutes) THEN
+    IF EXISTS (SELECT 1 FROM reservations r JOIN catalog_items c ON c.id=r.service_id WHERE (r.id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208' AND RIGHT(r.id,12) REGEXP '^[0-9]{12}$' OR r.id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004') AND TIMESTAMPDIFF(MINUTE,r.start_time,r.end_time)<>c.duration_minutes) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Seed validation failed: reservation duration mismatch';
     END IF;
     IF EXISTS (SELECT 1 FROM reservations a JOIN reservations b ON a.employee_id=b.employee_id AND a.id<b.id AND a.start_time<b.end_time AND a.end_time>b.start_time
-               WHERE a.id LIKE '40000000-%' AND b.id LIKE '40000000-%' AND a.status NOT IN ('CANCELLED','REJECTED') AND b.status NOT IN ('CANCELLED','REJECTED')) THEN
+               WHERE (a.id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208' AND RIGHT(a.id,12) REGEXP '^[0-9]{12}$' OR a.id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004') AND (b.id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208' AND RIGHT(b.id,12) REGEXP '^[0-9]{12}$' OR b.id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004') AND a.status NOT IN ('CANCELLED','REJECTED') AND b.status NOT IN ('CANCELLED','REJECTED')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Seed validation failed: blocking reservations overlap';
     END IF;
     IF EXISTS (SELECT 1 FROM orders o LEFT JOIN (SELECT order_id,SUM(line_total) total FROM order_items GROUP BY order_id) i ON i.order_id=o.id
-               WHERE o.id LIKE '50000000-%' AND o.total_price<>COALESCE(i.total,0)) THEN
+               WHERE o.id BETWEEN '50000000-0000-0000-0000-000000000001' AND '50000000-0000-0000-0000-000000000120'
+      AND RIGHT(o.id,12) REGEXP '^[0-9]{12}$' AND o.total_price<>COALESCE(i.total,0)) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Seed validation failed: order total mismatch';
     END IF;
-    IF EXISTS (SELECT 1 FROM reservations r JOIN users c ON c.id=r.customer_id JOIN users e ON e.id=r.employee_id JOIN catalog_items s ON s.id=r.service_id
-               WHERE r.id LIKE '40000000-%' AND (c.role<>'CUSTOMER' OR e.role<>'EMPLOYEE' OR s.type<>'SERVICE')) THEN
+    IF EXISTS (SELECT 1 FROM reservations r JOIN users c ON c.id=r.customer_id LEFT JOIN users e ON e.id=r.employee_id JOIN catalog_items s ON s.id=r.service_id
+               WHERE (r.id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208' AND RIGHT(r.id,12) REGEXP '^[0-9]{12}$' OR r.id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004') AND (c.role<>'CUSTOMER' OR e.role<>'EMPLOYEE' OR s.type<>'SERVICE')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Seed validation failed: reservation role/type mismatch';
     END IF;
 
     COMMIT;
+    DO RELEASE_LOCK(v_lock_name);
 END$$
 
 CALL seed_gmanager_playground()$$
 DROP PROCEDURE seed_gmanager_playground$$
 DELIMITER ;
 
-SELECT role,COUNT(*) AS users FROM users WHERE id LIKE '10000000-%' GROUP BY role ORDER BY role;
-SELECT type,active,COUNT(*) AS catalog_items FROM catalog_items WHERE id LIKE '20000000-%' GROUP BY type,active ORDER BY type,active;
-SELECT status,COUNT(*) AS reservations FROM reservations WHERE id LIKE '40000000-%' GROUP BY status ORDER BY status;
-SELECT status,COUNT(*) AS orders FROM orders WHERE id LIKE '50000000-%' GROUP BY status ORDER BY status;
+SELECT role,COUNT(*) AS users FROM users
+WHERE id BETWEEN '10000000-0000-0000-0000-000000000001' AND '10000000-0000-0000-0000-000000000007'
+   OR (id BETWEEN '10000000-0000-0000-0000-000000000101' AND '10000000-0000-0000-0000-000000000136'
+       AND RIGHT(id,12) REGEXP '^[0-9]{12}$')
+GROUP BY role ORDER BY role;
+SELECT type,active,COUNT(*) AS catalog_items FROM catalog_items
+WHERE id BETWEEN '20000000-0000-0000-0000-000000000001' AND '20000000-0000-0000-0000-000000000006'
+   OR id BETWEEN '20000000-0000-0000-0000-000000000101' AND '20000000-0000-0000-0000-000000000108'
+GROUP BY type,active ORDER BY type,active;
+SELECT status,COUNT(*) AS reservations FROM reservations
+WHERE (id BETWEEN '40000000-0000-0000-0000-000000000001' AND '40000000-0000-0000-0000-000000000208'
+       AND RIGHT(id,12) REGEXP '^[0-9]{12}$')
+   OR id BETWEEN '40000000-0000-0000-0001-000000000001' AND '40000000-0000-0000-0001-000000000004'
+GROUP BY status ORDER BY status;
+SELECT status,COUNT(*) AS orders FROM orders
+WHERE id BETWEEN '50000000-0000-0000-0000-000000000001' AND '50000000-0000-0000-0000-000000000120'
+  AND RIGHT(id,12) REGEXP '^[0-9]{12}$'
+GROUP BY status ORDER BY status;

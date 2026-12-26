@@ -14,7 +14,7 @@ Početi od konkretnog release-a, profila, URL-a/porta i `X-Request-Id`/Support I
 | Flyway checksum mismatch | Uporediti release i primenjene migracije; ne menjati istoriju naslepo. Korekcija ide novom migracijom ili odobrenim oporavkom |
 | Prod context binding greška | Proveriti `CANONICAL_ORIGIN` kao HTTPS origin bez `/` putanje, `APP_RELEASE`, DB/JWT i S3 parametre. [Konfiguracija](../reference/CONFIGURATION.md) |
 | Port već zauzet | Ne pokretati host i Compose backend na istom 8080 ili Vite/Compose frontend na istom 5173 |
-| Seed zahteva owner | Potreban je postojeći `owner@example.com` sa BCrypt hash-om; proizvoljan `INITIAL_OWNER_EMAIL` nije dovoljan. [Seed](../DEVELOPMENT_SEED.md) |
+| Seed zahteva OWNER nalog | Potreban je aktivan bootstrap OWNER sa BCrypt hash-om i adresom iz `INITIAL_OWNER_EMAIL`. Opcija `-OwnerEmail` bira drugi postojeći OWNER nalog. [Seed](../DEVELOPMENT_SEED.md) |
 
 Lokalni Compose pregled iz korena:
 

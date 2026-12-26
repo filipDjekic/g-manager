@@ -1,46 +1,46 @@
 # Development seed
 
-[seed_playground.sql](../gm/src/main/resources/db/dev/seed_playground.sql) je eksplicitni development/test seed. Nije Flyway migracija i ne pokreće se pri startup-u. Sesija mora imati `@gmanager_allow_dev_seed=1`, što postavlja [seed-development.ps1](../scripts/seed-development.ps1). To je zaštita od slučajnog izvršavanja, ne provera identiteta production baze.
-
-## Preduslovi
-
-1. Isključivo razvojni MySQL iz root Compose-a, sa primenjenim aktuelnim migracijama do V51.
-2. Postojeći nedeleted nalog **`owner@example.com` sa BCrypt hash-om**. SQL ga traži baš tim email-om; proizvoljan bootstrap owner nije dovoljan. Napraviti ga svojim `INITIAL_OWNER_EMAIL`/`INITIAL_OWNER_PASSWORD` pre seed-a.
-3. Proveren backup ako u razvojnoj bazi već ima korisnih podataka. Seed briše/obnavlja redove sa sopstvenim determinističkim demo ID prefiksima i povezane demo podatke.
-
-Demo nalozi dobijaju kopiju hash-a naloga `owner@example.com`. To nije nužno trenutno upisana vrednost `INITIAL_OWNER_PASSWORD`: provisioner ne menja već postojeću lozinku. Koristite poznatu lokalno postavljenu lozinku tog naloga; ne upisujte je u dokumentaciju.
-
-## Pokretanje
-
-Posle lokalnog starta, uspešnih migracija i bootstrap-a, iz korena:
+Seed se pokreće ručno nad lokalnim razvojnim MySQL-om, posle Flyway migracija V1–V57, uključujući Java migraciju V51. Potreban je aktivan OWNER sa BCrypt hash-om. PowerShell čita `INITIAL_OWNER_EMAIL` iz Compose konfiguracije, a podrazumevana adresa je `owner@elitegaming.com`. Ako je postojeći bootstrap nalog na drugoj adresi, prosledite `-OwnerEmail 'druga-adresa@example.test'`.
 
 ```powershell
-powershell.exe -NoProfile -File scripts/seed-development.ps1
+powershell.exe -NoProfile -File .\scripts\seed-development.ps1
 ```
 
-Bash ekvivalent nad istom razvojnom Compose bazom:
+Novi demo korisnici dobijaju kopiju postojećeg hash-a bootstrap naloga. Pri ponovnom pokretanju postojeće lozinke ostaju važeće. Primeri demo naloga su `owner.demo@gmanager.test`, `admin.demo@gmanager.test`, `marko.employee@gmanager.test` i `kupac01@demo.gmanager.test`.
+
+Za direktno izvršavanje SQL-a preko MySQL klijenta postavite `@gmanager_allow_dev_seed=1` i, kada je potrebno, `@gmanager_seed_owner_email` u istoj sesiji. Pokrenite skriptu u posebnoj konekciji bez otvorene transakcije. `CREATE PROCEDURE` i `DROP PROCEDURE` su odvojeni od transakcije nad podacima. Greška u proceduri aktivira `ROLLBACK` i vraća originalnu MySQL grešku. PowerShell potom uklanja pomoćnu proceduru kroz novu konekciju ako je klijent prekinuo obradu pre završnog `DROP PROCEDURE`. [SQL seed](../gm/src/main/resources/db/dev/seed_playground.sql)
+
+Iz korena repozitorijuma, Bash komanda koristi podrazumevanu bootstrap adresu.
 
 ```bash
 (printf 'SET @gmanager_allow_dev_seed = 1;\n'; cat gm/src/main/resources/db/dev/seed_playground.sql) \
   | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot gmanager'
 ```
 
-Skripta ne pokreće Docker ili migracije umesto korisnika. Navedene komande nisu izvršavane u dokumentacionom pregledu.
+## Podaci i ponovljeno izvršavanje
 
-## Podaci i granice
+Seed upisuje 43 demo korisnika, 14 kataloških stavki, dve lokacije, tri zone, 16 resursa, 14 termina nedeljnog radnog vremena, dva izuzetka, 212 rezervacija (četiri iz ponavljajuće serije), 120 narudžbina i 180 stavki narudžbina. Uključuje i CRM, listu čekanja, odsustva, izveštaje, obaveštenja i podešavanja. Demo izuzeci pripadaju lokaciji Novi Beograd. Cena gaming vremena podešava se na 2,50 RSD po minutu kada nema podešene cene. Marko dobija dodelu za 12 demo gaming računara. Konfiguracija i enrollment klijenta ostaju zaseban korak.
 
-SQL kreira 43 demo korisnika (OWNER, ADMIN, pet EMPLOYEE i 36 CUSTOMER), 14 kataloških stavki, radno vreme/izuzetke, relativno datirane rezervacije i 120 narudžbina. Sadrži i recurrence, audit, notifications/preferences, saved views, CRM, waitlist, time-off i report template/schedule podatke. Broj i datumi rezervacija zavise od petlje/UTC datuma; završni SQL upiti prikazuju stvarno generisane brojeve.
+Korisnici, katalog, lokacije, zone, stanice i CRM profili zadržavaju identitete. Tako ostaju postojeće reference iz sesija i gaming dodela, finansijskih evidencija, narudžbina, planova lokacija, stanica i klijentske telemetrije. Postojeće dodele i radno vreme lokacije zadržavaju svoje redove po poslovnom ključu, uključujući redove sa ranije generisanim UUID-ovima.
 
-Fizički model **postoji**: seed uključuje lokacije, zone i PC/PS5/simulator/VIP resurse, kao i location dodele. Ne seeduje potpisane Client identitete ili stvarne document objekte. Ne postoji MANAGER rola; demo menadžer smene je EMPLOYEE.
+Ovo su dolazni strani ključevi u V57 za tabele iz kojih seed briše redove.
 
-Seed postavlja demo cenu od 2,50 RSD po minutu samo kada cena još nije podešena. Uplate za demo klijente evidentiraju se kroz isti gotovinski tok kao ostale uplate.
+| Roditelj | Zavisne tabele | Postupak |
+| --- | --- | --- |
+| `waitlist_offers` | `waitlist_events` | Prvo događaji, zatim ponude. |
+| `waitlist_entries` | `waitlist_events`, `waitlist_offers` | Prijava se briše posle njenih događaja i ponuda. Čišćenje zahteva determinističku demo prijavu i veze unutar demo skupa. |
+| `station_administrative_access` | `station_commands`, `station_administrative_action` | Komande i akcije prethode završenom pristupu na demo stanici. Administrator i dodeljivač moraju biti demo OWNER ili ADMIN. |
+| `notifications` | `notification_delivery_attempts` | Pokušaji dostave brišu se pre svog demo obaveštenja. |
+| `orders` | `order_items` | Prvo determinističke demo stavke. Dodatna stavka blokira brisanje svoje narudžbine. |
+| `reservations` | `waitlist_offers`, `gaming_sessions`, `gaming_station_assignments` | Demo ponude se čiste prve. Aplikativna ponuda, sesija ili dodela koja još upućuje na rezervaciju blokira brisanje. Time ostaju i posredne veze iz komandi, narudžbina i gaming finansijskih evidencija. |
+| `reservation_recurrence_series` | `reservations` | Prvo rezervacije iz demo serije. |
 
-Važno: seed upisuje `user_location_assignments`, ali ne `user_resource_assignments`. V38 migracija prenosi samo dodele koje postoje u trenutku migracije; seed pokrenut posle V38 ne daje sam te resource grant-ove. OWNER/ADMIN mora kroz upravljanje resursima dodeliti konkretne resurse zaposlenima. Station readiness/application profiles/enrollment podesiti posebno pre stvarnog gaming toka.
+Ako spoljašnja veza blokira brisanje, seed vraća fazu čišćenja i sporno MySQL ograničenje i poništava ceo upis. Primer je gaming sesija vezana za demo rezervaciju. Kolizija sa jedinstvenim ključem takođe prekida seed i čuva postojeći red.
 
-Demo prijave su `owner.demo@gmanager.test`, `admin.demo@gmanager.test`, `marko.employee@gmanager.test`, `jelena.employee@gmanager.test` i `kupac01@demo.gmanager.test` do `kupac36@demo.gmanager.test`; poslednji kupac i jedan zaposleni su neaktivni. Ove adrese su primeri iz SQL fixture-a, ne stvarni korisnici.
+## Regresioni test
 
-## Ponovno izvršavanje i reset
+Iz direktorijuma `gm` pokrenite fokusirani test na novom Testcontainers MySQL-u.
 
-Ponovno izvršavanje osvežava demo skup, a ne kompletnu bazu. Validacije proveravaju broj generisanih rezervacija, trajanje, overlap, uloge/usluge i zbir narudžbina. Ne tvrditi da su proverile svaki constraint ili da je seed uspešno izvršen bez stvarnog rezultata.
-
-Ne koristiti `docker compose down -v` kao uobičajen reset: briše sve podatke named volume-a, uključujući upload. Za namerni potpuni reset razvojne baze najpre sačuvati potrebne podatke, zatim ponoviti lokalno pokretanje/migracije/bootstrap/seed. Seed nikada ne uključivati u produkcioni pipeline.
+```powershell
+.\mvnw.cmd -Pmysql-it test-compile failsafe:integration-test failsafe:verify "-Dit.test=DevelopmentSeedIT"
+```
